@@ -3,7 +3,7 @@
 // @namespace    binance.orderbook.trade
 // @icon         data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2064%2064%22%3E%3Crect%20width%3D%2264%22%20height%3D%2264%22%20rx%3D%2214%22%20fill%3D%22%23f0b90b%22%2F%3E%3Ctext%20x%3D%2232%22%20y%3D%2249%22%20text-anchor%3D%22middle%22%20font-family%3D%22Arial%2C%20sans-serif%22%20font-size%3D%2242%22%20font-weight%3D%22800%22%20fill%3D%22%23111827%22%3EJ%3C%2Ftext%3E%3C%2Fsvg%3E
 // @icon64       data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2064%2064%22%3E%3Crect%20width%3D%2264%22%20height%3D%2264%22%20rx%3D%2214%22%20fill%3D%22%23f0b90b%22%2F%3E%3Ctext%20x%3D%2232%22%20y%3D%2249%22%20text-anchor%3D%22middle%22%20font-family%3D%22Arial%2C%20sans-serif%22%20font-size%3D%2242%22%20font-weight%3D%22800%22%20fill%3D%22%23111827%22%3EJ%3C%2Ftext%3E%3C%2Fsvg%3E
-// @version      2.7.256
+// @version      2.7.257
 // @author       jackhai9
 // @description  单击订单簿价格，按当前开仓/平仓 tab 自动填数量并执行下单，内置数量倍率面板
 // @match        https://www.binance.com/*/futures/*
@@ -5934,16 +5934,16 @@ const hasCancellationAccountStream = installOrderSoundScope(
   const reportedCancelDialogBreaks = new Set();
   const reportCancelDialogDependency = reportDependencyBreak('cancel-dialog');
   /** Keep the first observation per reason for this page, independent of transient task status. */
-  function reportCancelDialogBreak(reason) {
+  function reportCancelDialogBreak(reason, diagnostics) {
     if (reportedCancelDialogBreaks.has(reason)) return;
     reportedCancelDialogBreaks.add(reason);
     reportCancelDialogDependency({
       reason,
-      detail: JSON.stringify(readCancelDialogDiagnostics(document, isVisibleElement)),
+      detail: JSON.stringify(diagnostics),
     });
   }
 
-  function createBinanceCancelAllDialogDecisionWatcher(options = null) {
+  function createBinanceCancelAllDialogDecisionWatcher(symbol, options = null) {
     const { onConfirmed } = options || {};
     if (onConfirmed !== undefined && typeof onConfirmed !== 'function') {
       throw new Error('撤单确认回调无效');
@@ -5955,16 +5955,31 @@ const hasCancellationAccountStream = installOrderSoundScope(
       action: null,
       error: null,
       seenDialog: false,
+      diagnostics: null,
+      inspectDialog,
       dialogSignal,
     };
 
+    // A manual click can dismiss an unrecognized modal before the discovery deadline.
+    function inspectDialog() {
+      const contract = findBinanceCancelAllDialog(document, isVisibleElement, symbol);
+      if (!contract) {
+        const sample = readCancelDialogDiagnostics(document, isVisibleElement, symbol);
+        const previous = watcher.diagnostics;
+        if (!previous || sample.actionCounts.some(action => action.buttons > 0)
+          || (!previous.actionCounts.some(action => action.buttons > 0) && sample.visibleCandidates > 0)) {
+          watcher.diagnostics = sample;
+        }
+      }
+      return contract;
+    }
     const recordResolvedAction = (action) => {
       if (!action || watcher.action) return;
       if (action === 'confirmed') onConfirmed?.();
       watcher.action = action;
     };
     const recordAction = (eventTarget) => {
-      const contract = findBinanceCancelAllDialog(document, isVisibleElement);
+      const contract = inspectDialog();
       if (!contract) return;
       watcher.seenDialog = true;
       recordResolvedAction(classifyBinanceCancelAllDialogAction(contract, eventTarget));
@@ -5987,7 +6002,7 @@ const hasCancellationAccountStream = installOrderSoundScope(
     const handleKeydown = (event) => {
       if (event.key !== 'Escape' && event.key !== 'Enter' && event.key !== ' ') return;
       try {
-        const contract = findBinanceCancelAllDialog(document, isVisibleElement);
+        const contract = inspectDialog();
         if (!contract) return;
         watcher.seenDialog = true;
         const action = classifyBinanceCancelAllDialogKeyboardAction(
@@ -6032,7 +6047,7 @@ const hasCancellationAccountStream = installOrderSoundScope(
       const observedVersion = watcher.dialogSignal.version;
       if (lifecycleSignal.aborted) return { status: 'aborted' };
       if (watcher.error) throw watcher.error;
-      const contract = findBinanceCancelAllDialog(document, isVisibleElement);
+      const contract = watcher.inspectDialog();
       if (contract) {
         watcher.seenDialog = true;
         if (!reportedDialog) {
@@ -6420,7 +6435,7 @@ const hasCancellationAccountStream = installOrderSoundScope(
       }
       cancelAllButton = findCurrentSymbolCancelAllButton(openOrdersScope);
       if (!cancelAllButton) throw new Error('Cancel control changed while waiting for chart marker saves');
-      const dialogDecisionWatcher = createBinanceCancelAllDialogDecisionWatcher({
+      const dialogDecisionWatcher = createBinanceCancelAllDialogDecisionWatcher(symbol, {
         onConfirmed: armChartSaveCoalescing,
       });
       let dialogDecision;
@@ -6434,7 +6449,7 @@ const hasCancellationAccountStream = installOrderSoundScope(
       } catch (error) {
         restoreTemporaryUiState = false;
         const chartSaveSetupFailed = error?.name === 'ChartSaveCoalescingError';
-        if (!chartSaveSetupFailed) reportCancelDialogBreak('dialog-structure');
+        if (!chartSaveSetupFailed) reportCancelDialogBreak('dialog-structure', readCancelDialogDiagnostics(document, isVisibleElement, symbol));
         emit('ERR', chartSaveSetupFailed
           ? '撤单图表保存合并启动失败'
           : '币安撤单确认弹窗结构异常', error);
@@ -6463,7 +6478,7 @@ const hasCancellationAccountStream = installOrderSoundScope(
         return { ok: false, status: 'symbol_changed', message };
       }
       if (dialogDecision.status === 'not_found') {
-        reportCancelDialogBreak('dialog-not-observed');
+        reportCancelDialogBreak('dialog-not-observed', dialogDecisionWatcher.watcher.diagnostics);
         const message = '未识别到撤单确认弹窗，无法确认撤单结果，请核对当前委托';
         setLadderStatus(message);
         return { ok: false, status: 'dialog_not_found', message };

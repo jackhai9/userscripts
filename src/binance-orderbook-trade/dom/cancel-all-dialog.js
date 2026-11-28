@@ -1,7 +1,4 @@
-import {
-  BINANCE_PAGE_TEXT,
-  includesBinancePageText,
-} from '../contracts/binance-page-text.js';
+import { matchesCancelAllQuestion } from '../contracts/binance-page-text.js';
 import {
   throwIfAborted,
   waitForPromiseOrAbort,
@@ -19,12 +16,10 @@ const DIALOG_MUTATION_CANDIDATE_SELECTOR = [
 const PRIMARY_BUTTON_SELECTOR = 'button.bn-button.bn-button__primary';
 
 /** Capture only structure: an unrelated modal may contain private account or authentication text. */
-export function readCancelDialogDiagnostics(document, isVisibleElement) {
+export function readCancelDialogDiagnostics(document, isVisibleElement, symbol) {
   const candidates = Array.from(document.querySelectorAll(CANCEL_ALL_DIALOG_CANDIDATE_SELECTOR))
     .filter(isVisibleElement);
-  const matched = candidates.filter(dialog => includesBinancePageText(
-    normalizeText(dialog.textContent), BINANCE_PAGE_TEXT.cancelAllDialog,
-  ));
+  const matched = candidates.filter(dialog => hasCancellationQuestion(dialog, isVisibleElement, symbol));
   return {
     visibleCandidates: candidates.length,
     matchedCandidates: matched.length,
@@ -35,16 +30,18 @@ export function readCancelDialogDiagnostics(document, isVisibleElement) {
   };
 }
 
-function normalizeText(value) {
-  return String(value || '').replace(/\s+/g, ' ').trim();
+/** The generic modal title also appears above other cancellation scopes. Match the question itself. */
+function hasCancellationQuestion(dialog, isVisibleElement, symbol) {
+  const walker = dialog.ownerDocument.createTreeWalker(dialog, dialog.ownerDocument.defaultView.NodeFilter.SHOW_TEXT);
+  for (let text = walker.nextNode(); text; text = walker.nextNode()) {
+    if (matchesCancelAllQuestion(text.nodeValue, symbol)
+      && !text.parentElement.closest('button') && isVisibleElement(text.parentElement)) return true;
+  }
+  return false;
 }
 
-function getDialogContract(dialog, isVisibleElement) {
-  if (!isVisibleElement(dialog)) return null;
-  if (!includesBinancePageText(
-    normalizeText(dialog.textContent),
-    BINANCE_PAGE_TEXT.cancelAllDialog,
-  )) return null;
+function getDialogContract(dialog, isVisibleElement, symbol) {
+  if (!isVisibleElement(dialog) || !hasCancellationQuestion(dialog, isVisibleElement, symbol)) return null;
 
   const buttons = Array.from(dialog.querySelectorAll('button')).filter(isVisibleElement);
   if (!buttons.length) return null;
@@ -60,9 +57,9 @@ function getDialogContract(dialog, isVisibleElement) {
   return { dialog, confirmButton, cancelButton };
 }
 
-export function findBinanceCancelAllDialog(document, isVisibleElement) {
+export function findBinanceCancelAllDialog(document, isVisibleElement, symbol) {
   const contracts = Array.from(document.querySelectorAll(CANCEL_ALL_DIALOG_CANDIDATE_SELECTOR))
-    .map((dialog) => getDialogContract(dialog, isVisibleElement))
+    .map((dialog) => getDialogContract(dialog, isVisibleElement, symbol))
     .filter(Boolean);
   if (!contracts.length) return null;
 

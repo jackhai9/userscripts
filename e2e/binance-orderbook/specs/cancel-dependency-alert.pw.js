@@ -9,23 +9,36 @@ const STATUS = '#jh-binance-ladder-status';
 const UNKNOWN_STATUS = '未识别到撤单确认弹窗，无法确认撤单结果，请核对当前委托';
 
 /** Model a provider copy change after its own handler renders the native dialog. */
-async function changeNativePrompt(page, text) {
-  await page.evaluate(text => {
+async function changeNativePrompt(page, text, title = null) {
+  await page.evaluate(({ text, title }) => {
     document.addEventListener('click', event => {
       if (event.target.closest('[data-cancel-all]')) {
-        document.querySelector('.bn-modal-title').textContent = text;
+        const heading = document.querySelector('.bn-modal-title');
+        heading.textContent = title ?? text;
+        if (title) {
+          heading.className = 'bn-modal-confirm-title';
+          const description = document.createElement('div');
+          description.className = 'bn-modal-confirm-desc';
+          description.textContent = text;
+          heading.after(description);
+        }
       }
     });
-  }, text);
+  }, { text, title });
 }
 
-for (const text of ['确定取消所有基础委托？', 'Are you sure you want to cancel all basic orders?']) {
+for (const [text, title] of [
+  ['确定取消所有基础委托？'],
+  ['Are you sure you want to cancel all basic orders?'],
+  ['您确定要取消 HYPEUSDT 的全部 1 个未成交基础订单吗？', '取消全部 HYPEUSDT 基础订单'],
+  ['Are you sure you want to cancel all 1 Basic open orders for HYPEUSDT?', 'Cancel All HYPEUSDT Basic Orders'],
+]) {
   test(`user completes cancellation with the current basic-order prompt: ${text}`, async ({ page }) => {
     // Given the native provider uses its current Basic-order copy.
     const { errors } = await openUserscriptScenario(page, createCancelScenario({
       orders: ORDER_SETS.current, positions: POSITION_SETS.current,
     }));
-    await changeNativePrompt(page, text);
+    await changeNativePrompt(page, text, title);
     // When the user opens and confirms the native dialog.
     await page.locator(CANCEL).click();
     await expect(page.locator(STATUS)).toHaveText('撤单确认弹窗已打开');
@@ -48,6 +61,14 @@ test('user retains a dependency warning when unknown copy is manually confirmed 
   await page.locator(CANCEL).click();
   await expect(page.getByRole('dialog')).toBeVisible();
   await pauseScenarioClock(page);
+  await page.locator('[data-dialog-action="confirm"]').evaluate(button => {
+    button.addEventListener('click', () => {
+      const shell = document.createElement('div');
+      shell.className = 'bn-modal-root';
+      shell.style.height = '1px';
+      document.body.append(shell);
+    }, { once: true });
+  });
   // When the user confirms successfully before the script discovery deadline.
   await page.locator('[data-dialog-action="confirm"]').click();
   await page.clock.runFor(2000);
@@ -56,6 +77,7 @@ test('user retains a dependency warning when unknown copy is manually confirmed 
   expect((await readFixtureState(page)).orders).toEqual([]);
   await expect(page.locator(ALERT)).toBeVisible();
   await expect(page.locator(ALERT)).toHaveAttribute('title', /撤单弹窗跟踪.*未观察到符合约定的弹窗.*无法确认/);
+  await expect(page.locator(ALERT)).toHaveAttribute('title', /"matchedCandidates":0,"actionCounts":\[\{"buttons":2,"primary":1\}/);
   // When the page switches to English without changing symbol or reloading.
   await page.evaluate(() => history.pushState({}, '', location.pathname.replace('/zh-CN/', '/en/')));
   await page.clock.runFor(1000);

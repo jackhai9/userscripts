@@ -363,14 +363,18 @@ contract, so `龙虾BTCUSDT` cannot match `BTCUSDT` or `龙虾USDT`.
 ### Cancellation dialog dependency alerts
 
 The native current-symbol cancellation flow requires a recognized question and
-exactly two visible actions with one primary button. Current Binance
-`trd-openOrder-actionAllMsg` and `trd-openOrder-actionAllBasicMsg` translations
-are tracked in `contracts/binance-page-text.js`; conditional-order prompts are
-not accepted. The generic branch still exists in Binance's current source.
-The public translation resources are
-[Chinese](https://bin.bnbstatic.com/api/i18n/-/web/cms/zh-CN/trade-ui) and
-[English](https://bin.bnbstatic.com/api/i18n/-/web/cms/en/trade-ui)
-(verified 2026-11-16).
+exactly two visible actions with one primary button. On 2026-11-28 two open futures tabs loaded different Binance builds. The
+[current header](https://bin.bnbstatic.com/static/chunks/63805.afeaaa36.js)
+opens a [counted confirmation](https://bin.bnbstatic.com/static/chunks/17106.e61df931.js).
+For filtered Basic orders its question includes the order count and display
+symbol. The script requires that symbol to equal the contract captured before
+the native click. Conditional, unfiltered and other-symbol counted questions
+cannot identify this cancellation. A shared title alone cannot identify it either.
+See the [Chinese](https://bin.bnbstatic.com/api/i18n/-/web/cms/zh-CN/futures-ui)
+and [English](https://bin.bnbstatic.com/api/i18n/-/web/cms/en/futures-ui)
+`futures-trade-openOrder-cancelAllSymbolBasicOrdersMsg` resources.
+The [other active build](https://bin.bnbstatic.com/static/chunks/17106.1a8e8dea.js)
+uses the static Basic or generic question from trade-ui.
 
 Unrecognized copy or a missing dialog reaches the existing 1.8-second discovery
 deadline. This means tracking failed, not that Binance failed to cancel orders:
@@ -383,7 +387,9 @@ Both failures report to the persistent dependency alert under `cancel-dialog`,
 once per reason per page. The tooltip distinguishes `dialog-not-observed` from
 `dialog-structure`, explains possible provider changes or late appearance, and
 retains structural counts (including nested modal wrappers and titles; these
-are not a count of distinct dialogs). Only the first four candidate action
+are not a count of distinct dialogs). If an unrecognized candidate disappears
+before the deadline, a later empty shell cannot overwrite a sample with visible buttons.
+Only the first four candidate action
 counts are retained. No modal content, input values, or account payloads are
 captured. Later task status changes do not clear the warning; page reload does.
 Normal user dismissal, successful cancellation, lifecycle interruption, and

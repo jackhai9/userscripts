@@ -3,7 +3,7 @@
 // @namespace    binance.orderbook.trade
 // @icon         data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2064%2064%22%3E%3Crect%20width%3D%2264%22%20height%3D%2264%22%20rx%3D%2214%22%20fill%3D%22%23f0b90b%22%2F%3E%3Ctext%20x%3D%2232%22%20y%3D%2249%22%20text-anchor%3D%22middle%22%20font-family%3D%22Arial%2C%20sans-serif%22%20font-size%3D%2242%22%20font-weight%3D%22800%22%20fill%3D%22%23111827%22%3EJ%3C%2Ftext%3E%3C%2Fsvg%3E
 // @icon64       data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2064%2064%22%3E%3Crect%20width%3D%2264%22%20height%3D%2264%22%20rx%3D%2214%22%20fill%3D%22%23f0b90b%22%2F%3E%3Ctext%20x%3D%2232%22%20y%3D%2249%22%20text-anchor%3D%22middle%22%20font-family%3D%22Arial%2C%20sans-serif%22%20font-size%3D%2242%22%20font-weight%3D%22800%22%20fill%3D%22%23111827%22%3EJ%3C%2Ftext%3E%3C%2Fsvg%3E
-// @version      2.7.256
+// @version      2.7.257
 // @author       jackhai9
 // @description  单击订单簿价格，按当前开仓/平仓 tab 自动填数量并执行下单，内置数量倍率面板
 // @match        https://www.binance.com/*/futures/*
@@ -40,10 +40,10 @@
     closeableQuantity: freezeLabels(["可平"]),
     /** Current actionAllMsg/actionAllBasicMsg branches; do not accept conditional-order prompts. */
     cancelAllDialog: freezeLabels([
-      "确定取消全部订单",
-      "Cancel all orders",
+      "确定取消全部订单？",
+      "Cancel all orders?",
       "Are you sure you want to cancel all?",
-      "确定取消所有基础委托",
+      "确定取消所有基础委托？",
       "Are you sure you want to cancel all basic orders?"
     ]),
     accountOrders: Object.freeze({
@@ -97,6 +97,12 @@
   function matchesBinancePageText(value, labels) {
     const normalized = normalizeForComparison(value);
     return labels.some((label) => normalizeForComparison(label) === normalized);
+  }
+  function matchesCancelAllQuestion(value, symbol) {
+    if (matchesBinancePageText(value, BINANCE_PAGE_TEXT.cancelAllDialog)) return true;
+    const text = normalizeBinancePageText(value);
+    const match = /^您确定要取消 (\S+) 的全部 [1-9]\d* 个未成交基础订单吗？$/u.exec(text) || /^Are you sure you want to cancel all [1-9]\d* Basic open orders for (\S+)\?$/.exec(text);
+    return match !== null && match[1] === symbol;
   }
   function includesBinancePageText(value, labels) {
     const normalized = normalizeForComparison(value);
@@ -5686,12 +5692,9 @@
     '[class*="Drawer"]'
   ].join(", ");
   var PRIMARY_BUTTON_SELECTOR = "button.bn-button.bn-button__primary";
-  function readCancelDialogDiagnostics(document2, isVisibleElement) {
+  function readCancelDialogDiagnostics(document2, isVisibleElement, symbol) {
     const candidates = Array.from(document2.querySelectorAll(CANCEL_ALL_DIALOG_CANDIDATE_SELECTOR)).filter(isVisibleElement);
-    const matched = candidates.filter((dialog) => includesBinancePageText(
-      normalizeText2(dialog.textContent),
-      BINANCE_PAGE_TEXT.cancelAllDialog
-    ));
+    const matched = candidates.filter((dialog) => hasCancellationQuestion(dialog, isVisibleElement, symbol));
     return {
       visibleCandidates: candidates.length,
       matchedCandidates: matched.length,
@@ -5701,15 +5704,15 @@
       })
     };
   }
-  function normalizeText2(value) {
-    return String(value || "").replace(/\s+/g, " ").trim();
+  function hasCancellationQuestion(dialog, isVisibleElement, symbol) {
+    const walker = dialog.ownerDocument.createTreeWalker(dialog, dialog.ownerDocument.defaultView.NodeFilter.SHOW_TEXT);
+    for (let text = walker.nextNode(); text; text = walker.nextNode()) {
+      if (matchesCancelAllQuestion(text.nodeValue, symbol) && !text.parentElement.closest("button") && isVisibleElement(text.parentElement)) return true;
+    }
+    return false;
   }
-  function getDialogContract(dialog, isVisibleElement) {
-    if (!isVisibleElement(dialog)) return null;
-    if (!includesBinancePageText(
-      normalizeText2(dialog.textContent),
-      BINANCE_PAGE_TEXT.cancelAllDialog
-    )) return null;
+  function getDialogContract(dialog, isVisibleElement, symbol) {
+    if (!isVisibleElement(dialog) || !hasCancellationQuestion(dialog, isVisibleElement, symbol)) return null;
     const buttons = Array.from(dialog.querySelectorAll("button")).filter(isVisibleElement);
     if (!buttons.length) return null;
     if (buttons.length !== 2) {
@@ -5723,8 +5726,8 @@
     const cancelButton = buttons.find((button) => button !== confirmButton);
     return { dialog, confirmButton, cancelButton };
   }
-  function findBinanceCancelAllDialog(document2, isVisibleElement) {
-    const contracts = Array.from(document2.querySelectorAll(CANCEL_ALL_DIALOG_CANDIDATE_SELECTOR)).map((dialog) => getDialogContract(dialog, isVisibleElement)).filter(Boolean);
+  function findBinanceCancelAllDialog(document2, isVisibleElement, symbol) {
+    const contracts = Array.from(document2.querySelectorAll(CANCEL_ALL_DIALOG_CANDIDATE_SELECTOR)).map((dialog) => getDialogContract(dialog, isVisibleElement, symbol)).filter(Boolean);
     if (!contracts.length) return null;
     const actionPairs = [];
     for (const contract of contracts) {
@@ -11742,15 +11745,15 @@
     }
     const reportedCancelDialogBreaks = /* @__PURE__ */ new Set();
     const reportCancelDialogDependency = reportDependencyBreak("cancel-dialog");
-    function reportCancelDialogBreak(reason) {
+    function reportCancelDialogBreak(reason, diagnostics) {
       if (reportedCancelDialogBreaks.has(reason)) return;
       reportedCancelDialogBreaks.add(reason);
       reportCancelDialogDependency({
         reason,
-        detail: JSON.stringify(readCancelDialogDiagnostics(document, isVisibleElement))
+        detail: JSON.stringify(diagnostics)
       });
     }
-    function createBinanceCancelAllDialogDecisionWatcher(options = null) {
+    function createBinanceCancelAllDialogDecisionWatcher(symbol, options = null) {
       const { onConfirmed } = options || {};
       if (onConfirmed !== void 0 && typeof onConfirmed !== "function") {
         throw new Error("撤单确认回调无效");
@@ -11762,15 +11765,28 @@
         action: null,
         error: null,
         seenDialog: false,
+        diagnostics: null,
+        inspectDialog,
         dialogSignal
       };
+      function inspectDialog() {
+        const contract = findBinanceCancelAllDialog(document, isVisibleElement, symbol);
+        if (!contract) {
+          const sample = readCancelDialogDiagnostics(document, isVisibleElement, symbol);
+          const previous = watcher.diagnostics;
+          if (!previous || sample.actionCounts.some((action) => action.buttons > 0) || !previous.actionCounts.some((action) => action.buttons > 0) && sample.visibleCandidates > 0) {
+            watcher.diagnostics = sample;
+          }
+        }
+        return contract;
+      }
       const recordResolvedAction = (action) => {
         if (!action || watcher.action) return;
         if (action === "confirmed") onConfirmed?.();
         watcher.action = action;
       };
       const recordAction = (eventTarget) => {
-        const contract = findBinanceCancelAllDialog(document, isVisibleElement);
+        const contract = inspectDialog();
         if (!contract) return;
         watcher.seenDialog = true;
         recordResolvedAction(classifyBinanceCancelAllDialogAction(contract, eventTarget));
@@ -11792,7 +11808,7 @@
       const handleKeydown = (event) => {
         if (event.key !== "Escape" && event.key !== "Enter" && event.key !== " ") return;
         try {
-          const contract = findBinanceCancelAllDialog(document, isVisibleElement);
+          const contract = inspectDialog();
           if (!contract) return;
           watcher.seenDialog = true;
           const action = classifyBinanceCancelAllDialogKeyboardAction(
@@ -11834,7 +11850,7 @@
         const observedVersion = watcher.dialogSignal.version;
         if (lifecycleSignal.aborted) return { status: "aborted" };
         if (watcher.error) throw watcher.error;
-        const contract = findBinanceCancelAllDialog(document, isVisibleElement);
+        const contract = watcher.inspectDialog();
         if (contract) {
           watcher.seenDialog = true;
           if (!reportedDialog) {
@@ -12176,7 +12192,7 @@
         }
         cancelAllButton = findCurrentSymbolCancelAllButton(openOrdersScope);
         if (!cancelAllButton) throw new Error("Cancel control changed while waiting for chart marker saves");
-        const dialogDecisionWatcher = createBinanceCancelAllDialogDecisionWatcher({
+        const dialogDecisionWatcher = createBinanceCancelAllDialogDecisionWatcher(symbol, {
           onConfirmed: armChartSaveCoalescing
         });
         let dialogDecision;
@@ -12190,7 +12206,7 @@
         } catch (error) {
           restoreTemporaryUiState = false;
           const chartSaveSetupFailed = error?.name === "ChartSaveCoalescingError";
-          if (!chartSaveSetupFailed) reportCancelDialogBreak("dialog-structure");
+          if (!chartSaveSetupFailed) reportCancelDialogBreak("dialog-structure", readCancelDialogDiagnostics(document, isVisibleElement, symbol));
           emit("ERR", chartSaveSetupFailed ? "撤单图表保存合并启动失败" : "币安撤单确认弹窗结构异常", error);
           const message = chartSaveSetupFailed ? "未能准备撤单图表保存，未执行撤单" : "撤单确认弹窗结构异常，未执行弹窗操作";
           setLadderStatus(message);
@@ -12215,7 +12231,7 @@
           return { ok: false, status: "symbol_changed", message };
         }
         if (dialogDecision.status === "not_found") {
-          reportCancelDialogBreak("dialog-not-observed");
+          reportCancelDialogBreak("dialog-not-observed", dialogDecisionWatcher.watcher.diagnostics);
           const message = "未识别到撤单确认弹窗，无法确认撤单结果，请核对当前委托";
           setLadderStatus(message);
           return { ok: false, status: "dialog_not_found", message };
