@@ -69,6 +69,34 @@ for (const text of ['确定取消所有条件委托？', 'Are you sure you want 
   });
 }
 
+test('user keeps conditional orders outside the Basic confirmation contract despite a generic title', () => {
+  // Given the conditional confirmation shares the generic English title and primary button.
+  const dom = loadFixtureDom(createDialogMarkup({ text: 'Cancel All Orders' }));
+  const description = dom.window.document.createElement('div');
+  description.textContent = 'Are you sure you want to cancel all conditional orders?';
+  dom.window.document.querySelector('[role="dialog"]').prepend(description);
+  // When the Basic cancellation watcher inspects the visible modal.
+  const contract = findBinanceCancelAllDialog(dom.window.document, isVisibleElement);
+  // Then no button is attributed to the Basic cancellation.
+  assert.equal(contract, null);
+});
+
+for (const text of [
+  '您确定要取消 BTCUSDT 的全部 12 个未成交基础订单吗？',
+  '您确定要取消 HYPEUSDT 的全部 12 个条件单吗？',
+  'Are you sure you want to cancel all 12 Basic open orders?',
+  'Are you sure you want to cancel all 12 orders of HYPEUSDT?',
+]) {
+  test(`user does not attribute a different cancellation scope to the current Basic orders: ${text}`, () => {
+    // Given the active task was limited to HYPEUSDT Basic orders.
+    const dom = loadFixtureDom(createDialogMarkup({ text }));
+    // When Binance shows a confirmation for another scope.
+    const contract = findBinanceCancelAllDialog(dom.window.document, isVisibleElement, 'HYPEUSDT');
+    // Then the new dialog is not accepted as this task's confirmation.
+    assert.equal(contract, null);
+  });
+}
+
 test("user finds one semantic Binance cancel-all action pair through nested modal wrappers", () => {
   // Given the native cancellation dialog and caller state are available
   const dom = loadFixtureDom(createDialogMarkup());
