@@ -3,7 +3,7 @@
 // @namespace    binance.orderbook.trade
 // @icon         data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2064%2064%22%3E%3Crect%20width%3D%2264%22%20height%3D%2264%22%20rx%3D%2214%22%20fill%3D%22%23f0b90b%22%2F%3E%3Ctext%20x%3D%2232%22%20y%3D%2249%22%20text-anchor%3D%22middle%22%20font-family%3D%22Arial%2C%20sans-serif%22%20font-size%3D%2242%22%20font-weight%3D%22800%22%20fill%3D%22%23111827%22%3EJ%3C%2Ftext%3E%3C%2Fsvg%3E
 // @icon64       data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2064%2064%22%3E%3Crect%20width%3D%2264%22%20height%3D%2264%22%20rx%3D%2214%22%20fill%3D%22%23f0b90b%22%2F%3E%3Ctext%20x%3D%2232%22%20y%3D%2249%22%20text-anchor%3D%22middle%22%20font-family%3D%22Arial%2C%20sans-serif%22%20font-size%3D%2242%22%20font-weight%3D%22800%22%20fill%3D%22%23111827%22%3EJ%3C%2Ftext%3E%3C%2Fsvg%3E
-// @version      2.7.257
+// @version      2.7.258
 // @author       jackhai9
 // @description  单击订单簿价格，按当前开仓/平仓 tab 自动填数量并执行下单，内置数量倍率面板
 // @match        https://www.binance.com/*/futures/*
@@ -644,6 +644,8 @@ const hasCancellationAccountStream = installOrderSoundScope(
   let activeLadderSubmitCapture = null;
   const multiplierPressFeedbackTimers = new WeakMap();
   let orderbookPrecisionSelectionTask = null;
+  let precisionPreferenceContext = null;
+  let pendingNativePrecisionChoice = null;
   let orderbookPrecisionOptionsLoadRequestedSymbol = null;
   let orderbookPrecisionOptionsLoadAttemptedSymbol = null;
   let orderbookPrecisionObserver = null;
@@ -2074,6 +2076,73 @@ const hasCancellationAccountStream = installOrderSoundScope(
     return findOrderbookPrecisionTrigger()?.value || null;
   }
 
+  /** A new visit owns its own pending work, even when switching from OPEN to CLOSE and back. */
+  function currentPrecisionPreferenceContext() {
+    const symbol = getCurrentSymbol();
+    const mode = getActiveTradeMode();
+    if (!isCurrentObservedSymbol(symbol) || mode === 'UNKNOWN') {
+      precisionPreferenceContext = null;
+    } else if (precisionPreferenceContext?.symbol !== symbol || precisionPreferenceContext.mode !== mode) {
+      precisionPreferenceContext = {
+        symbol, mode, key: `jh_binance_orderbook_precision:${symbol}:${mode}`, restorePending: true,
+      };
+    }
+    return precisionPreferenceContext;
+  }
+
+  function precisionRestoreBlocked() {
+    return ladderTask || continuousLadderTask || singleOrderTask || cancelCurrentSymbolOpenOrdersTask;
+  }
+
+  function restoreModePrecision() {
+    const context = currentPrecisionPreferenceContext();
+    if (!context?.restorePending || document.hidden || orderbookPrecisionSelectionTask
+      || pendingNativePrecisionChoice || precisionRestoreBlocked()) return;
+    const value = localStorage.getItem(context.key);
+    if (value) {
+      if (!findOrderbookPrecisionTrigger()) return;
+      if (orderbookPrecisionState.symbol !== context.symbol || !orderbookPrecisionState.nativeOptions.length) {
+        queueOrderbookPrecisionOptionsLoad(context.symbol);
+        return;
+      }
+    }
+    context.restorePending = false;
+    if (value && readCurrentOrderbookPrecisionValue() !== value) {
+      void runOrderbookPrecisionSelectionTask(() => runSelectOrderbookPrecision(value, context, true));
+    }
+  }
+
+  async function rememberNativePrecisionClick(event) {
+    const option = event.isTrusted && event.target.closest?.('.bn-select-option[role="option"]');
+    if (!option) return;
+    const trigger = findOrderbookPrecisionTrigger();
+    if (!trigger) return;
+    const context = currentPrecisionPreferenceContext();
+    if (!context) return;
+    try {
+      if (!getVisibleOrderbookPrecisionOptionNodes(trigger.element).includes(option)) return;
+    } catch (error) {
+      if (!(error instanceof OrderbookPrecisionDomError)) throw error;
+      recordOrderbookPrecisionDomFailure(context.symbol, error);
+      return;
+    }
+    // An explicit native choice supersedes any pending restore for this visit.
+    const choice = { ...context, restorePending: false };
+    precisionPreferenceContext = choice;
+    const targetPrecision = readOrderbookPrecisionOptionValue(option);
+    pendingNativePrecisionChoice = choice;
+    try {
+      await delay(0);
+      const selected = await waitForOrderbookPrecisionValue({
+        symbol: choice.symbol, triggerElement: trigger.element, startPrecision: trigger.value, targetPrecision,
+      });
+      if (selected && currentPrecisionPreferenceContext() === choice) localStorage.setItem(choice.key, targetPrecision);
+    } finally {
+      if (pendingNativePrecisionChoice === choice) pendingNativePrecisionChoice = null;
+      scheduleRenderPanel();
+    }
+  }
+
   function handleOrderbookPrecisionChange() {
     const precision = readCurrentOrderbookPrecisionValue();
     const symbol = getCurrentSymbol();
@@ -2245,11 +2314,14 @@ const hasCancellationAccountStream = installOrderSoundScope(
   }
 
   async function waitForOrderbookPrecisionValue(options, timeoutMs = ORDERBOOK_PRECISION_OPTION_WAIT_MS) {
-    const { symbol, startPrecision, targetPrecision } = options;
+    const { symbol, triggerElement, startPrecision, targetPrecision } = options;
     const deadline = Date.now() + Math.max(0, Number(timeoutMs) || 0);
     while (!document.hidden && isFuturesTradingPage()) {
-      if (!isCurrentObservedSymbol(symbol)) return false;
-      const current = readCurrentOrderbookPrecisionValue();
+      // A dispatched click may commit after a mode switch. Let it settle before the next restore.
+      if (!isCurrentObservedSymbol(symbol) || !triggerElement.isConnected) return false;
+      const trigger = findOrderbookPrecisionTrigger();
+      if (trigger && trigger.element !== triggerElement) return false;
+      const current = trigger?.value;
       if (current === targetPrecision) return true;
       if (current && current !== startPrecision) return false;
       if (Date.now() >= deadline) return false;
@@ -2374,7 +2446,7 @@ const hasCancellationAccountStream = installOrderSoundScope(
       status,
     };
 
-    const selectionBusy = Boolean(orderbookPrecisionSelectionTask);
+    const selectionBusy = Boolean(orderbookPrecisionSelectionTask || pendingNativePrecisionChoice);
     const controlsBusy = selectionBusy;
     const nativeOptions = orderbookPrecisionState.symbol === symbol
       ? orderbookPrecisionState.nativeOptions
@@ -2402,14 +2474,6 @@ const hasCancellationAccountStream = installOrderSoundScope(
     if (el.innerHTML !== recommendationHtml) {
       el.innerHTML = recommendationHtml;
     }
-  }
-
-  async function clickAndConfirmOrderbookPrecisionOption(options) {
-    const { symbol, startPrecision, targetPrecision, triggerElement } = options;
-    if (!isCurrentObservedSymbol(symbol) || readCurrentOrderbookPrecisionValue() !== startPrecision) return false;
-    const option = findVisibleOrderbookPrecisionOption(targetPrecision, triggerElement);
-    if (!option || !clickDomTarget(option)) return false;
-    return waitForOrderbookPrecisionValue({ symbol, startPrecision, targetPrecision });
   }
 
   /**
@@ -2493,57 +2557,47 @@ const hasCancellationAccountStream = installOrderSoundScope(
     return true;
   }
 
-  async function runSelectOrderbookPrecision(targetPrecision) {
-    const symbol = getCurrentSymbol();
-    if (!isCurrentObservedSymbol(symbol)) return false;
+  async function runSelectOrderbookPrecision(targetPrecision, context, restoring = false) {
     const trigger = findOrderbookPrecisionTrigger();
-    if (!symbol || !trigger?.element) {
-      orderbookPrecisionState = { ...orderbookPrecisionState, status: '未找到价格精度下拉' };
-      scheduleRenderPanel();
-      return false;
-    }
+    if (!context || !trigger || currentPrecisionPreferenceContext() !== context) return false;
     const startPrecision = trigger.value;
     if (targetPrecision === startPrecision) return true;
-    const options = await ensureVisibleOrderbookPrecisionOptions(trigger.element);
-    if (!isCurrentObservedSymbol(symbol) || readCurrentOrderbookPrecisionValue() !== startPrecision) return false;
-    const values = readVisibleOrderbookPrecisionOptionValues(trigger.element);
-    if (!options.length || !values.includes(startPrecision)) {
-      orderbookPrecisionState = { ...orderbookPrecisionState, status: '读取价格精度选项失败' };
-      scheduleRenderPanel();
-      return false;
-    }
-    const shortcutOptions = getOrderbookPrecisionShortcutOptions(
-      values,
-      ORDERBOOK_PRECISION_SHORTCUT_LIMIT
-    );
-    orderbookPrecisionState = {
-      ...orderbookPrecisionState,
-      symbol,
-      nativeOptions: values,
-      nativeOptionsStatus: null,
-    };
-    if (!options.length || !shortcutOptions.includes(targetPrecision)) {
-      orderbookPrecisionState = { ...orderbookPrecisionState, status: `未找到快捷精度 ${targetPrecision}` };
-      scheduleRenderPanel();
-      return false;
-    }
-
-    const selected = await clickAndConfirmOrderbookPrecisionOption({
-      symbol,
-      startPrecision,
-      targetPrecision,
-      triggerElement: trigger.element,
-    });
-    if (!selected) {
-      if (isCurrentObservedSymbol(symbol)) {
-        orderbookPrecisionState = { ...orderbookPrecisionState, status: `价格精度未切换到 ${targetPrecision}` };
-        scheduleRenderPanel();
+    const initiallyOpen = isNativeOrderbookPrecisionMenuOpen(trigger.element);
+    let clicked = false;
+    try {
+      await ensureVisibleOrderbookPrecisionOptions(trigger.element);
+      if (currentPrecisionPreferenceContext() !== context) return false;
+      const current = findOrderbookPrecisionTrigger();
+      if (current?.element !== trigger.element || (restoring && precisionRestoreBlocked())) {
+        context.restorePending = restoring;
+        return false;
       }
-      return false;
+      if (current.value !== startPrecision) return false;
+      const values = readVisibleOrderbookPrecisionOptionValues(trigger.element);
+      if (!values.includes(startPrecision)) {
+        orderbookPrecisionState = { ...orderbookPrecisionState, status: '读取价格精度选项失败' };
+        return false;
+      }
+      orderbookPrecisionState = { ...orderbookPrecisionState, symbol: context.symbol, nativeOptions: values, nativeOptionsStatus: null };
+      const option = findVisibleOrderbookPrecisionOption(targetPrecision, trigger.element);
+      if (!option) {
+        orderbookPrecisionState = { ...orderbookPrecisionState, status: `未找到快捷精度 ${targetPrecision}` };
+        return false;
+      }
+      clicked = clickDomTarget(option);
+      const selected = clicked && await waitForOrderbookPrecisionValue({
+        symbol: context.symbol, triggerElement: trigger.element, startPrecision, targetPrecision,
+      });
+      if (currentPrecisionPreferenceContext() !== context) return false;
+      if (!selected) {
+        orderbookPrecisionState = { ...orderbookPrecisionState, status: `价格精度未切换到 ${targetPrecision}` };
+        return false;
+      }
+      orderbookPrecisionState = { ...orderbookPrecisionState, current: targetPrecision, status: 'ready' };
+      return true;
+    } finally {
+      if (!clicked && !initiallyOpen) await closeOrderbookPrecisionOptions(trigger.element);
     }
-    orderbookPrecisionState = { ...orderbookPrecisionState, current: targetPrecision, status: 'ready' };
-    scheduleRenderPanel();
-    return true;
   }
 
   async function runOrderbookPrecisionSelectionTask(operation) {
@@ -2569,7 +2623,14 @@ const hasCancellationAccountStream = installOrderSoundScope(
     if (!targetPrecision || !isPositiveDecimalString(targetPrecision)) {
       throw new Error(`无效的价格精度快捷值: ${value}`);
     }
-    return runOrderbookPrecisionSelectionTask(() => runSelectOrderbookPrecision(targetPrecision));
+    return runOrderbookPrecisionSelectionTask(async () => {
+      const context = currentPrecisionPreferenceContext();
+      if (!context) return false;
+      context.restorePending = false;
+      const selected = await runSelectOrderbookPrecision(targetPrecision, context);
+      if (selected && currentPrecisionPreferenceContext() === context) localStorage.setItem(context.key, targetPrecision);
+      return selected;
+    });
   }
 
   function queueOrderbookPrecisionOptionsLoad(symbol, force = false) {
@@ -9443,6 +9504,7 @@ const hasCancellationAccountStream = installOrderSoundScope(
     ensureTradeModeTabObserver();
     ensureAccountPositionObserver();
     ensureOrderbookPrecisionObserver();
+    restoreModePrecision();
     const panel = ensurePanel();
     const input = panel.querySelector(`#${INPUT_ID}`);
     const symbol = getCurrentSymbol() || '-';
@@ -9571,6 +9633,7 @@ const hasCancellationAccountStream = installOrderSoundScope(
 
   function handleTradeModeTabTransition(tab, isEnteringClose, isEnteringOpen, source) {
     if (!isEnteringClose && !isEnteringOpen) return false;
+    if (source === 'mutation') currentPrecisionPreferenceContext();
     stopMultiplierEdit();
     if (isEnteringClose) {
       invalidateTradeButtonCache();
@@ -9644,6 +9707,7 @@ const hasCancellationAccountStream = installOrderSoundScope(
   }
 
   function installUiSyncObservers() {
+    document.addEventListener('click', rememberNativePrecisionClick, true);
     document.addEventListener('click', (event) => {
       const tab = event.target instanceof Element ? event.target.closest('[role="tab"]') : null;
       if (!isTradeModeTab(tab)) return;
@@ -9916,6 +9980,7 @@ const hasCancellationAccountStream = installOrderSoundScope(
 
   // ── 切换币种 / 首次进入时触发杠杆重置 ──
   function clearSymbolOwnedRuntimeState(symbol) {
+    precisionPreferenceContext = null;
     stopDepthProfileSession();
     depthProfileData = null;
     depthProfileFailedSymbol = null;
