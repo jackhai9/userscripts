@@ -235,3 +235,35 @@ test('user starts only one native selection when two precision shortcut events a
   await expectNoFinancialActions(page);
   expect(host.errors).toEqual([]);
 });
+
+test('user returning to open mode keeps its precision after a late close-mode selection commits', async ({ page }) => {
+  // Given the user has saved the displayed open precision and the native host holds a close-mode click.
+  const host = await openReady(page, { hold: true });
+  await page.locator('[data-orderbook-precision-value="0.1"]').click();
+  await page.locator('[data-trade-mode="CLOSE"]').click();
+  await page.clock.runFor(32);
+  await page.locator(SHORTCUT).click();
+  await page.clock.runFor(32);
+  expect(await page.evaluate(() => window.__NATIVE_PRECISION_SELECTION__.snapshot().map(item => item.value)))
+    .toEqual(['0.01']);
+
+  // When the user switches back to open and the native host finally commits the old close selection.
+  await page.locator('[data-trade-mode="OPEN"]').click();
+  await page.clock.runFor(200);
+  await page.evaluate(() => {
+    window.__NATIVE_PRECISION_SELECTION__.commit();
+    window.__NATIVE_PRECISION_SELECTION__.dispose();
+    delete window.__NATIVE_PRECISION_SELECTION__;
+  });
+  await page.clock.runFor(200);
+
+  // Then the native field settles on the user's saved open precision after the late change.
+  expect(await selections(page)).toEqual([
+    { symbol: CURRENT_SYMBOL, value: '0.01' },
+    { symbol: CURRENT_SYMBOL, value: '0.1' },
+  ]);
+  await expect(page.locator(CURRENT)).toHaveText('0.1');
+  await expect(page.locator('[data-orderbook-precision-value="0.1"]')).toHaveAttribute('aria-pressed', 'true');
+  await expectNoFinancialActions(page);
+  expect(host.errors).toEqual([]);
+});

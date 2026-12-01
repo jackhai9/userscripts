@@ -160,3 +160,103 @@ test('user restores symbol-specific precision shortcuts after switching from A t
     .toEqual([]);
   expect(errors).toEqual([]);
 });
+
+test('user recovers the last open and close precision independently for each contract', async ({ page }) => {
+  // Given the first contract opens with no saved preference for either mode.
+  const options = ['0.01', '0.1', '1', '10', '100'];
+  const { errors } = await openUserscriptScenario(page, createCancelScenario({
+    positions: [{ symbol: CURRENT_SYMBOL, side: 'LONG', quantity: '2' }],
+    ui: { tradeMode: 'OPEN', orderbookPrecision: '0.1' },
+    host: { precisionOptions: options },
+  }));
+  const field = page.locator(NATIVE_ROOT_SELECTOR + ' .tick-content');
+  const tab = mode => page.locator('#position-direction [data-trade-mode="' + mode + '"]');
+  const shortcut = value => page.locator('[data-orderbook-precision-value="' + value + '"]');
+  const changeContract = (symbol, value) => page.evaluate(input =>
+    window.__BINANCE_FIXTURE__.replacePrecisionControl(input), { scope: 'root', symbol, value, options });
+
+  // When the user chooses 1 for opening and 10 in the native menu for closing.
+  await shortcut('1').click();
+  await expect(field).toHaveText('1');
+  await tab('CLOSE').click();
+  await expect(shortcut('1')).toHaveAttribute('aria-pressed', 'true');
+  await page.locator(NATIVE_ROOT_SELECTOR + ' .bn-select-trigger').click();
+  await page.getByRole('option', { name: '10', exact: true }).click();
+  await expect(field).toHaveText('10');
+
+  // Then switching modes restores each native precision and its corresponding panel selection.
+  await tab('OPEN').click();
+  await expect(field).toHaveText('1');
+  await expect(shortcut('1')).toHaveAttribute('aria-pressed', 'true');
+  await tab('CLOSE').click();
+  await expect(field).toHaveText('10');
+  await expect(shortcut('10')).toHaveAttribute('aria-pressed', 'true');
+
+  // When the user chooses the already displayed value for a second contract's close mode.
+  await changeContract(OTHER_SYMBOL, '0.1');
+  await expect(shortcut('0.1')).toHaveAttribute('aria-pressed', 'true');
+  await shortcut('0.1').click();
+  await changeContract(CURRENT_SYMBOL, '0.01');
+
+  // Then each contract restores its own close preference, and reloading restores the opening preference.
+  await expect(field).toHaveText('10');
+  await changeContract(OTHER_SYMBOL, '0.01');
+  await expect(field).toHaveText('0.1');
+  await page.goto('https://www.binance.com/zh-CN/futures/' + CURRENT_SYMBOL);
+  await expect(field).toHaveText('1');
+  expect((await readFixtureState(page)).events.filter(event => event.type === 'order-submitted'
+    || event.type === 'cancel-requested')).toEqual([]);
+  expect(errors).toEqual([]);
+});
+
+test('user restores a native-only precision while supported and keeps the current value when it disappears', async ({ page }) => {
+  // Given the fifth native precision is beyond the four panel shortcuts.
+  const options = ['0.01', '0.1', '1', '10', '100'];
+  const { errors } = await openUserscriptScenario(page, createCancelScenario({
+    positions: [{ symbol: CURRENT_SYMBOL, side: 'LONG', quantity: '2' }],
+    ui: { tradeMode: 'OPEN', orderbookPrecision: '1' },
+    host: { precisionOptions: options },
+  }));
+  const field = page.locator(NATIVE_ROOT_SELECTOR + ' .tick-content');
+  await expectPrecisionOptions(page, options.slice(0, 4), '1');
+  await page.locator(NATIVE_ROOT_SELECTOR + ' .bn-select-trigger').click();
+  await page.getByRole('option', { name: '100', exact: true }).click();
+  await expect(field).toHaveText('100');
+
+  // When the user chooses 10 for closing and then returns to opening.
+  await page.locator('[data-trade-mode="CLOSE"]').click();
+  await page.locator('[data-orderbook-precision-value="10"]').click();
+  await expect(field).toHaveText('10');
+  await page.locator('[data-trade-mode="OPEN"]').click();
+
+  // Then the native field restores 100 even though no shortcut offers it.
+  await expect(field).toHaveText('100');
+  await expect(page.locator('[data-orderbook-precision-value="100"]')).toHaveCount(0);
+
+  // When Binance later removes the saved open precision from this contract's native menu.
+  await page.locator('[data-trade-mode="CLOSE"]').click();
+  await expect(field).toHaveText('10');
+  const replacement = await page.evaluate(({ symbol, options }) => window.__BINANCE_FIXTURE__.replacePrecisionControl({
+    scope: 'root', symbol, value: '10', options,
+  }), { symbol: CURRENT_SYMBOL, options: options.slice(0, 4) });
+  await page.locator('[data-trade-mode="OPEN"]').click();
+
+  // Then the unsupported choice leaves the displayed precision intact and the owned menu closed.
+  await expect.poll(async () => (await readFixtureState(page)).events.filter(event =>
+    event.listboxId === replacement.listboxId && event.type.startsWith('precision-overlay-')).map(event => event.type))
+    .toEqual(['precision-overlay-opened', 'precision-overlay-closed']);
+  await expectPrecisionOptions(page, options.slice(0, 4), '10');
+  await expect(field).toHaveText('10');
+  await expect(page.getByRole('listbox')).toHaveCount(0);
+  // When the native host offers 100 again without opening its new menu.
+  await page.locator('[data-trade-mode="CLOSE"]').click();
+  await expect(page.locator('[data-trade-mode="CLOSE"]')).toHaveAttribute('aria-selected', 'true');
+  await page.evaluate(({ symbol, options }) => window.__BINANCE_FIXTURE__.replacePrecisionControl({
+    scope: 'root', symbol, value: '10', options,
+  }), { symbol: CURRENT_SYMBOL, options });
+  await page.locator('[data-trade-mode="OPEN"]').click();
+
+  // Then the original preference is restored from the current menu.
+  await expect(field).toHaveText('100');
+  expect(errors).toEqual([]);
+});
