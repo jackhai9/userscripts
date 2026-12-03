@@ -49,6 +49,7 @@ function createRecord(symbol) {
     symbol,
     book: createDepthProfileBook(symbol),
     snapshotRequest: null,
+    awaitingSupportedSnapshot: false,
     profile: null,
     profileUpdateId: null,
     profileBuildCount: 0,
@@ -162,6 +163,7 @@ export function installBinanceNativeDepthSource(globalObject) {
     cancelPendingProfile(record);
     record.book = createDepthProfileBook(symbol);
     record.snapshotRequest = {};
+    record.awaitingSupportedSnapshot = false;
     clearProfile(record);
     notifyStatus(record, 'synchronizing');
     for (const [otherSymbol, otherRecord] of records) {
@@ -189,6 +191,9 @@ export function installBinanceNativeDepthSource(globalObject) {
   function acceptUpdate(symbol, payload) {
     if (restored) return;
     const record = ensureRecord(symbol);
+    // The next snapshot request replaces the book, so updates cannot help until it starts;
+    // keep the unsupported-contract failure visible instead of reporting synchronization.
+    if (record.awaitingSupportedSnapshot) return;
     try {
       const previousUpdateId = record.book.previousFinalUpdateId;
       const ready = pushDepthProfileUpdate(record.book, payload);
@@ -241,7 +246,8 @@ export function installBinanceNativeDepthSource(globalObject) {
       if (restored) return;
       for (const symbol of socketSymbols.get(socket) || []) {
         const record = records.get(symbol);
-        if (record) {
+        // An unsupported-contract failure stays the visible status until the next snapshot request.
+        if (record && !record.awaitingSupportedSnapshot) {
           cancelPendingProfile(record);
           clearProfile(record);
           notifyStatus(record, 'reconnecting', 'Binance native depth socket closed');
@@ -263,9 +269,12 @@ export function installBinanceNativeDepthSource(globalObject) {
       const symbol = observation?.symbol || null;
       let snapshot = null;
       if (observation?.error) {
-        // A newer request with an unsupported contract also supersedes earlier responses.
+        // An unsupported request still starts a new native snapshot cycle: it supersedes earlier
+        // responses and discards the old book, so only a supported snapshot can make depth ready.
         const record = ensureRecord(symbol);
         record.snapshotRequest = {};
+        record.book = createDepthProfileBook(symbol);
+        record.awaitingSupportedSnapshot = true;
         failRecord(record, observation.error);
       } else if (symbol) snapshot = beginSnapshot(symbol);
       let result;

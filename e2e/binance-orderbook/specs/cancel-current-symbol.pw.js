@@ -655,3 +655,91 @@ test('user gets no conditional cancellation when both sub-tabs disappear after l
   expect(state.events.filter(({ type }) => type === 'cancel-requested')).toEqual([]);
   expect(errors).toEqual([]);
 });
+
+test('user gets no conditional cancellation when sub-tabs are hidden from the first check', async ({ page }) => {
+  // Given a current-symbol conditional order is selected and the sub-tabs are not visible.
+  const conditionalOrders = ORDER_SETS.current.map((order) => ({
+    ...order, id: 'conditional-' + order.id, kind: 'conditional',
+  }));
+  const scenario = createCancelScenario({
+    orders: [...ORDER_SETS.both, ...conditionalOrders],
+    ui: { accountTab: 'openOrders', openOrdersSubTab: 'conditional', hideOtherSymbols: false },
+  });
+  const { errors } = await openUserscriptScenario(page, scenario);
+  await page.addStyleTag({ content: '.sub-tabs { display: none !important; }' });
+
+  // When the user requests cancellation.
+  await page.getByRole('button', { name: '撤单', exact: true }).click();
+
+  // Then Basic cannot be confirmed, no native confirmation opens, and every order remains.
+  await expect(page.getByText('未找到当前委托基础单')).toBeVisible();
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+  const state = await readFixtureState(page);
+  expect(state.orders).toEqual(scenario.orders);
+  expect(state.events.filter(({ type }) => type === 'cancel-requested')).toEqual([]);
+  expect(errors).toEqual([]);
+});
+
+test('user keeps a sub-tab chosen while cleanup restores the symbol filter', async ({ page }) => {
+  // Given the view starts on Basic with other symbols visible and the user will dismiss cancellation.
+  const scenario = createCancelScenario({
+    orders: ORDER_SETS.both,
+    ui: { accountTab: 'openOrders', openOrdersSubTab: 'basic', hideOtherSymbols: false },
+  });
+  const { errors } = await openUserscriptScenario(page, scenario);
+  await page.evaluate(() => {
+    // The user selects Conditional at the moment cleanup clears the script's symbol filter.
+    document.addEventListener('click', (event) => {
+      const filter = event.target.closest?.('[name="hideOtherSymbol"]');
+      if (!filter || filter.getAttribute('aria-checked') !== 'true' || window.__userChoseConditional) return;
+      window.__userChoseConditional = true;
+      document.querySelector('[data-open-orders-sub-tab="conditional"]').click();
+    }, true);
+  });
+
+  // When the user opens the native confirmation and dismisses it.
+  await page.getByRole('button', { name: '撤单', exact: true }).click();
+  await expect(page.getByRole('dialog')).toBeVisible();
+  await page.getByRole('button', { name: '取消', exact: true }).click();
+
+  // Then the filter is restored, the chosen sub-tab stays, and no order is cancelled.
+  await expect.poll(async () => {
+    const { accountTab, openOrdersSubTab, hideOtherSymbols } = await readFixtureState(page);
+    return { accountTab, openOrdersSubTab, hideOtherSymbols };
+  }).toEqual({ accountTab: 'openOrders', openOrdersSubTab: 'conditional', hideOtherSymbols: false });
+  expect(await page.evaluate(() => window.__userChoseConditional)).toBe(true);
+  const state = await readFixtureState(page);
+  expect(state.orders).toEqual(scenario.orders);
+  expect(errors).toEqual([]);
+});
+
+test('user keeps a chosen conditional sub-tab even when it is hidden during cleanup', async ({ page }) => {
+  // Given Basic and conditional current-symbol orders load slowly while the view starts on Basic.
+  const conditionalOrders = ORDER_SETS.current.map((order) => ({
+    ...order, id: 'conditional-' + order.id, kind: 'conditional',
+  }));
+  const scenario = createCancelScenario({
+    orders: [...ORDER_SETS.both, ...conditionalOrders],
+    ui: { accountTab: 'openOrders', openOrdersSubTab: 'basic', hideOtherSymbols: false },
+    host: { orderRowsMountDelayMs: 400 },
+  });
+  const { errors } = await openUserscriptScenario(page, scenario);
+
+  // When the user selects Conditional during loading and only that tab becomes hidden.
+  await page.getByRole('button', { name: '撤单', exact: true }).click();
+  await expect.poll(async () => (await readFixtureState(page)).hideOtherSymbols).toBe(true);
+  await page.locator('[data-open-orders-sub-tab="conditional"]').click();
+  await expect.poll(async () => (await readFixtureState(page)).openOrdersSubTab).toBe('conditional');
+  await page.addStyleTag({ content: '[data-open-orders-sub-tab="conditional"] { display: none !important; }' });
+
+  // Then the workflow stops and cleanup does not switch the user back to Basic.
+  await expect(page.getByText('读取挂单时当前委托已离开基础单')).toBeVisible();
+  await expect.poll(async () => {
+    const { openOrdersSubTab, hideOtherSymbols } = await readFixtureState(page);
+    return { openOrdersSubTab, hideOtherSymbols };
+  }).toEqual({ openOrdersSubTab: 'conditional', hideOtherSymbols: false });
+  const state = await readFixtureState(page);
+  expect(state.events.filter(({ type, value }) => type === 'open-orders-sub-tab' && value === 'basic')).toEqual([]);
+  expect(state.orders).toEqual(scenario.orders);
+  expect(errors).toEqual([]);
+});
