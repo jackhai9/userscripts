@@ -153,24 +153,46 @@ for (const rule of [
   });
 }
 
-test('user switches contracts in the same tab without another exchange-rules request', async ({ page }) => {
-  // Given the page loaded its exchange table for the current contract.
+test('user switches between contracts with different minimums from one exchange table', async ({ page }) => {
+  // Given one refreshed table gives three contracts different lot minimums and increments.
   await installScenarioClock(page);
-  const host = await openUserscriptScenario(page, createCancelScenario());
+  const scenario = createCancelScenario();
+  const host = await openUserscriptScenario(page, scenario);
   await expect(page.locator(FINAL_QUANTITY)).toHaveText('0.07');
+  await pauseScenarioClock(page);
+  const contracts = [
+    { symbol: scenario.currentSymbol, filters: FILTERS, quantity: '0.07' },
+    { symbol: OTHER_SYMBOL, filters: [{ filterType: 'LOT_SIZE', minQty: '0.3', stepSize: '0.1' }, ...FILTERS.slice(1)], quantity: '0.3' },
+    { symbol: 'ETHUSDT', filters: [{ filterType: 'LOT_SIZE', minQty: '1', stepSize: '1' }, ...FILTERS.slice(1)], quantity: '1' },
+  ];
   let requests = 0;
   await page.route(`${RULES_URL}**`, async route => {
+    expectWholeTableRequest(route);
     requests += 1;
-    await route.fallback();
+    await route.fulfill({ json: { symbols: contracts.map(({ symbol, filters }) => ({ symbol, filters })) } });
   });
-
-  // When the user switches to another contract listed in that table.
-  await switchSymbol(page, OTHER_SYMBOL);
+  await page.clock.fastForward(10 * 60 * 1000);
   await renderPanel(page);
+  await expect.poll(() => requests).toBe(1);
+  await page.clock.resume();
 
-  // Then its quantity rules come from the loaded table without a new request.
-  await expect(page.locator(FINAL_QUANTITY)).toHaveText('0.07');
-  expect(requests).toBe(0);
+  // When the user switches through every contract and back in the same tab.
+  const shown = [];
+  for (const contract of [contracts[1], contracts[2], contracts[0], contracts[1]]) {
+    await page.evaluate(symbol => window.__BINANCE_FIXTURE__.switchSymbol(symbol), contract.symbol);
+    await expect(page.locator(FINAL_QUANTITY)).toHaveText(contract.quantity);
+    shown.push([contract.symbol, await page.locator('[data-multiplier-formula-prefix]').textContent()]);
+  }
+
+  // Then each contract showed its own minimum from the same single table request.
+  expect(shown).toEqual([
+    [OTHER_SYMBOL, '0.3 × 1 ='],
+    ['ETHUSDT', '1 × 1 ='],
+    [scenario.currentSymbol, '0.07 × 1 ='],
+    [OTHER_SYMBOL, '0.3 × 1 ='],
+  ]);
+  expect(requests).toBe(1);
+  expect(await orderSubmissions(page)).toEqual([]);
   expect(host.errors).toEqual([]);
 });
 
