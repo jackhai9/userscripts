@@ -528,6 +528,30 @@ test('user receives an incomplete-cancellation result when confirmed orders neve
   expect(errors).toEqual([]);
 });
 
+test('user is told the Basic list has not finished loading instead of having no orders', async ({ page }) => {
+  // Given current-symbol orders whose loading Basic list shows the empty text and no Cancel All for 2.5 s.
+  test.setTimeout(20_000);
+  const scenario = createCancelScenario({
+    orders: ORDER_SETS.both,
+    ui: { accountTab: 'positions', hideOtherSymbols: true },
+    host: { orderRowsMountDelayMs: 2500, loadingRendersEmptyState: true },
+  });
+  const { errors } = await openUserscriptScenario(page, scenario);
+
+  // When the user starts cancellation and the list is still loading at the final order read.
+  await page.getByRole('button', { name: '撤单', exact: true }).click();
+
+  // Then the script reports the unconfirmed list, opens no dialog and restores the original view.
+  await expect(page.getByText('读取挂单时未确认当前委托列表已加载完成')).toBeVisible({ timeout: 10_000 });
+  await expect(page.getByText('当前交易对无挂单')).toHaveCount(0);
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+  const state = await readFixtureState(page);
+  expect(state.orders).toEqual(ORDER_SETS.both);
+  expect(state.events.filter(({ type }) => type === 'dialog-opened')).toEqual([]);
+  await expect.poll(async () => (await readFixtureState(page)).accountTab).toBe('positions');
+  expect(errors).toEqual([]);
+});
+
 test('user does not see cancellation completed while the reloading Basic list still hides a remaining order', async ({ page }) => {
   // Given other-symbol orders keep the tab count non-zero, the symbol filter is on and every Basic list render loads for 2 s.
   test.setTimeout(20_000);

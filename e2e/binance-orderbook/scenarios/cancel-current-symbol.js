@@ -68,6 +68,8 @@ export function createCancelScenario(overrides = {}) {
       rowCancelDelayMs: 0,
       orderRowsPageSize: null,
       orderRowsMountDelayMs: 0,
+      // true models a loading Basic list that shows the empty text and no Cancel All until rows mount.
+      loadingRendersEmptyState: false,
       openableQuantityAfterRowCancel: null,
       submitApiResponses: Array.from({ length: 5 }, () => ({
         outcome: 'success', delivery: 'immediate',
@@ -115,6 +117,9 @@ export function createCancelScenario(overrides = {}) {
   }
   if (!Number.isInteger(scenario.host.orderRowsMountDelayMs) || scenario.host.orderRowsMountDelayMs < 0) {
     throw new Error('Native row mount delay must be a non-negative integer');
+  }
+  if (typeof scenario.host.loadingRendersEmptyState !== 'boolean') {
+    throw new Error('Native loading empty state must be explicitly enabled or disabled');
   }
   if (scenario.host.orderRowsPageSize !== null
     && (!Number.isInteger(scenario.host.orderRowsPageSize) || scenario.host.orderRowsPageSize <= 0)) {
