@@ -25,6 +25,25 @@ function otherSymbolOrders(scenario) {
   return scenario.orders.filter((order) => order.symbol !== scenario.currentSymbol);
 }
 
+/**
+ * Selects Conditional while Basic rows are still loading. The paused page clock owns the
+ * fixture's row-mount timer, so the script's filter render cannot race past that window.
+ * The clock stays paused so the caller can change the view before resuming it.
+ */
+async function selectConditionalBeforeBasicRowsMount(page) {
+  await expect.poll(async () => (await readFixtureState(page)).events
+    .filter(({ type }) => type === 'order-rows-mounted').length).toBe(1);
+  await pauseScenarioClock(page);
+  await page.getByRole('button', { name: '撤单', exact: true }).click();
+  await expect.poll(async () => {
+    await page.clock.runFor(20);
+    return (await readFixtureState(page)).hideOtherSymbols;
+  }).toBe(true);
+  await page.locator('[data-open-orders-sub-tab="conditional"]').click();
+  await page.clock.runFor(20);
+  await expect.poll(async () => (await readFixtureState(page)).openOrdersSubTab).toBe('conditional');
+}
+
 async function expectRestoredState(page, scenario) {
   await expect.poll(async () => {
     const state = await readFixtureState(page);
@@ -653,12 +672,12 @@ for (const conditional of ['current-symbol', 'other-symbol']) {
       ui: { accountTab: 'openOrders', openOrdersSubTab: 'basic', hideOtherSymbols: false },
       host: { orderRowsMountDelayMs: 400 },
     });
+    await installScenarioClock(page);
     const { errors } = await openUserscriptScenario(page, scenario);
 
     // When the user selects conditional orders after the script has limited Basic to the current symbol.
-    await page.getByRole('button', { name: '撤单', exact: true }).click();
-    await expect.poll(async () => (await readFixtureState(page)).hideOtherSymbols).toBe(true);
-    await page.locator('[data-open-orders-sub-tab="conditional"]').click();
+    await selectConditionalBeforeBasicRowsMount(page);
+    await page.clock.resume();
 
     // Then neither a conditional confirmation nor a no-order result is produced and every order remains.
     await expect(page.getByText('读取挂单时当前委托已离开基础单')).toBeVisible();
@@ -709,14 +728,13 @@ test('user gets no conditional cancellation when both sub-tabs disappear after l
     ui: { accountTab: 'openOrders', openOrdersSubTab: 'basic', hideOtherSymbols: false },
     host: { orderRowsMountDelayMs: 400 },
   });
+  await installScenarioClock(page);
   const { errors } = await openUserscriptScenario(page, scenario);
 
   // When the user selects conditional orders and both sub-tabs are hidden while its rows load.
-  await page.getByRole('button', { name: '撤单', exact: true }).click();
-  await expect.poll(async () => (await readFixtureState(page)).hideOtherSymbols).toBe(true);
-  await page.locator('[data-open-orders-sub-tab="conditional"]').click();
-  await expect.poll(async () => (await readFixtureState(page)).openOrdersSubTab).toBe('conditional');
+  await selectConditionalBeforeBasicRowsMount(page);
   await page.locator('.sub-tabs').evaluate((tabs) => { tabs.style.display = 'none'; });
+  await page.clock.resume();
 
   // Then missing tabs cannot stand in for Basic and the conditional order remains.
   await expect(page.getByText('读取挂单时当前委托已离开基础单')).toBeVisible();
@@ -794,14 +812,13 @@ test('user keeps a chosen conditional sub-tab even when it is hidden during clea
     ui: { accountTab: 'openOrders', openOrdersSubTab: 'basic', hideOtherSymbols: false },
     host: { orderRowsMountDelayMs: 400 },
   });
+  await installScenarioClock(page);
   const { errors } = await openUserscriptScenario(page, scenario);
 
   // When the user selects Conditional during loading and only that tab becomes hidden.
-  await page.getByRole('button', { name: '撤单', exact: true }).click();
-  await expect.poll(async () => (await readFixtureState(page)).hideOtherSymbols).toBe(true);
-  await page.locator('[data-open-orders-sub-tab="conditional"]').click();
-  await expect.poll(async () => (await readFixtureState(page)).openOrdersSubTab).toBe('conditional');
+  await selectConditionalBeforeBasicRowsMount(page);
   await page.addStyleTag({ content: '[data-open-orders-sub-tab="conditional"] { display: none !important; }' });
+  await page.clock.resume();
 
   // Then the workflow stops and cleanup does not switch the user back to Basic.
   await expect(page.getByText('读取挂单时当前委托已离开基础单')).toBeVisible();
