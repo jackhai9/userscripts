@@ -380,6 +380,14 @@ and [English](https://bin.bnbstatic.com/api/i18n/-/web/cms/en/futures-ui)
 The [other active build](https://bin.bnbstatic.com/static/chunks/17106.1a8e8dea.js)
 uses the static Basic or generic question from trade-ui.
 
+Binance inserts its `bn-modal-wrap` with `visibility: hidden` and makes it visible
+about 90 ms later through CSS alone, without a DOM mutation (leverage modal,
+2026-12-03). A user cannot click the hidden dialog, so the click handler's own
+inspection still sees the visible dialog. Live automation must wait until the
+dialog is visible before clicking: on 2026-12-03 a programmatic confirm sent
+2 ms after insertion cancelled the order but produced `dialog-not-observed`
+with zero visible candidates.
+
 Unrecognized copy or a missing dialog reaches the existing 1.8-second discovery
 deadline. This means tracking failed, not that Binance failed to cancel orders:
 the user may already have confirmed the native dialog. Report an unknown result
