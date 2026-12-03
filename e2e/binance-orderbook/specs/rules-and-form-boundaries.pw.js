@@ -15,30 +15,43 @@ async function orderSubmissions(page) {
   return (await readFixtureState(page)).events.filter(({ type }) => type === 'order-submitted');
 }
 
-async function switchToUncachedSymbol(page) {
-  await page.evaluate(symbol => window.__BINANCE_FIXTURE__.switchSymbol(symbol), OTHER_SYMBOL);
+const RULES_URL = 'https://fapi.binance.com/fapi/v1/exchangeInfo';
+
+async function switchSymbol(page, symbol) {
+  await page.evaluate(next => window.__BINANCE_FIXTURE__.switchSymbol(next), symbol);
   await page.clock.runFor(100);
 }
 
-for (const failure of ['http', 'missing symbol', 'invalid json', 'network']) {
-  test(`user waits through the rule cooldown after a ${failure} failure before the next request recovers`, async ({ page }) => {
-    // Given the current symbol is ready and the next symbol has one explicit exchange-info failure.
+async function renderPanel(page) {
+  await page.evaluate(() => window.dispatchEvent(new Event('resize')));
+  await page.clock.runFor(16);
+}
+
+/** Binance ignores query parameters on this endpoint and returns every contract. */
+function expectWholeTableRequest(route) {
+  expect(route.request().url()).toBe(RULES_URL);
+}
+
+for (const failure of ['http', 'no symbols array', 'invalid json', 'network']) {
+  test(`user waits through the rule cooldown after a ${failure} table failure before the next request recovers`, async ({ page }) => {
+    // Given the loaded rules have passed their one-hour usable age and the next table request fails once.
     await installScenarioClock(page);
-    const host = await openUserscriptScenario(page, createCancelScenario());
+    const scenario = createCancelScenario();
+    const host = await openUserscriptScenario(page, scenario);
     await expect(page.locator(FINAL_QUANTITY)).toHaveText('0.07');
     await pauseScenarioClock(page);
     let requests = 0;
     const recoveredRules = Promise.withResolvers();
-    await page.route('https://fapi.binance.com/fapi/v1/exchangeInfo**', async route => {
-      expect(new URL(route.request().url()).searchParams.get('symbol')).toBe(OTHER_SYMBOL);
+    await page.route(`${RULES_URL}**`, async route => {
+      expectWholeTableRequest(route);
       requests += 1;
       if (requests > 1) {
         await recoveredRules.promise;
-        await route.fulfill({ json: { symbols: [{ symbol: OTHER_SYMBOL, filters: FILTERS }] } });
+        await route.fulfill({ json: { symbols: [{ symbol: scenario.currentSymbol, filters: FILTERS }] } });
       } else if (failure === 'http') {
         await route.fulfill({ status: 503, json: { message: 'Exchange info unavailable' } });
-      } else if (failure === 'missing symbol') {
-        await route.fulfill({ json: { symbols: [] } });
+      } else if (failure === 'no symbols array') {
+        await route.fulfill({ json: { code: -1000 } });
       } else if (failure === 'invalid json') {
         await route.fulfill({ contentType: 'application/json', body: '{' });
       } else {
@@ -47,30 +60,29 @@ for (const failure of ['http', 'missing symbol', 'invalid json', 'network']) {
     });
 
     try {
-      // When navigation loads the failed rules and a real price click occurs within the cooldown.
-      await switchToUncachedSymbol(page);
+      // When the panel refreshes the expired table and a real price click occurs within the cooldown.
+      await page.clock.fastForward(61 * 60 * 1000);
+      await renderPanel(page);
       await expect.poll(() => requests).toBe(1);
       await page.clock.runFor(100);
       await page.locator('#futuresOrderbook .bid-light').first().click();
 
-      // Then the real click reports unavailable rules and cannot submit an order.
+      // Then the real click reports loading rules and cannot submit an order.
       await expect(page.locator(FINAL_QUANTITY)).toHaveText('最小量读取中');
       await expect(page.locator(STATUS)).toHaveText('单击下单未执行：数量规则读取中');
       expect(await orderSubmissions(page)).toEqual([]);
 
-      // When several normal refreshes occur within the five-second rule cooldown.
+      // When several normal renders occur within the five-second rule cooldown.
       await page.clock.runFor(4000);
-      await page.evaluate(() => window.dispatchEvent(new Event('resize')));
-      await page.clock.runFor(16);
+      await renderPanel(page);
 
-      // Then no additional rules request or order can be produced during that cooldown.
+      // Then no additional table request or order can be produced during that cooldown.
       expect(requests).toBe(1);
       expect(await orderSubmissions(page)).toEqual([]);
 
       // When the cooldown ends but the recovery response is still held beyond the next browser frames.
       await page.clock.runFor(1100);
-      await page.evaluate(() => window.dispatchEvent(new Event('resize')));
-      await page.clock.runFor(100);
+      await renderPanel(page);
       await expect.poll(() => requests).toBe(2);
       await page.clock.runFor(100);
 
@@ -78,7 +90,7 @@ for (const failure of ['http', 'missing symbol', 'invalid json', 'network']) {
       await expect(page.locator(FINAL_QUANTITY)).toHaveText('最小量读取中');
       expect(await orderSubmissions(page)).toEqual([]);
 
-      // When the successful response is released and normal browser frame scheduling resumes.
+      // When the successful table is released and normal browser frame scheduling resumes.
       recoveredRules.resolve();
       await page.clock.resume();
 
@@ -100,17 +112,23 @@ for (const rule of [
   { label: 'missing lot minimum', entry: { filters: [{ filterType: 'LOT_SIZE', stepSize: '0.01' }] } },
   { label: 'missing lot increment', entry: { filters: [{ filterType: 'LOT_SIZE', minQty: '0.01' }] } },
 ]) {
-  test(`user cannot submit a ladder while exchange rules contain ${rule.label}`, async ({ page }) => {
-    // Given an uncached symbol will return an incomplete minimum-quantity contract.
+  test(`user cannot submit a ladder while the contract's table row contains ${rule.label}`, async ({ page }) => {
+    // Given the earlier rules have expired and the refreshed table has an incomplete row for this contract only.
     await installScenarioClock(page);
-    const host = await openUserscriptScenario(page, createCancelScenario());
+    const scenario = createCancelScenario();
+    const host = await openUserscriptScenario(page, scenario);
+    await expect(page.locator(FINAL_QUANTITY)).toHaveText('0.07');
     await pauseScenarioClock(page);
     let requests = 0;
-    await page.route('https://fapi.binance.com/fapi/v1/exchangeInfo**', async route => {
+    await page.route(`${RULES_URL}**`, async route => {
       requests += 1;
-      await route.fulfill({ json: { symbols: [{ symbol: OTHER_SYMBOL, ...rule.entry }] } });
+      await route.fulfill({ json: { symbols: [
+        { symbol: scenario.currentSymbol, ...rule.entry },
+        { symbol: OTHER_SYMBOL, filters: FILTERS },
+      ] } });
     });
-    await switchToUncachedSymbol(page);
+    await page.clock.fastForward(61 * 60 * 1000);
+    await renderPanel(page);
     await expect.poll(() => requests).toBe(1);
     await page.clock.runFor(100);
 
@@ -119,31 +137,159 @@ for (const rule of [
     await page.clock.runFor(300);
     await page.clock.resume();
 
-    // Then the incomplete response is not accepted as rules and no order is sent.
-    await expect(page.locator(FINAL_QUANTITY)).toHaveText('最小量读取中');
-    await expect(page.locator(STATUS)).toContainText('交易规则尚未就绪');
+    // Then the malformed row is reported as invalid rules, not as a missing contract, and no order is sent.
+    await expect(page.locator(FINAL_QUANTITY)).toHaveText('合约规则无效');
+    await expect(page.locator(STATUS)).toContainText('此合约交易规则无效');
     expect(requests).toBe(1);
     expect(await orderSubmissions(page)).toEqual([]);
+
+    // When the user switches to the other contract from the same table.
+    await switchSymbol(page, OTHER_SYMBOL);
+
+    // Then that contract is unaffected by the malformed row.
+    await expect(page.locator(FINAL_QUANTITY)).toHaveText('0.07');
+    expect(requests).toBe(1);
     expect(host.errors).toEqual([]);
   });
 }
+
+test('user switches between contracts with different minimums from one exchange table', async ({ page }) => {
+  // Given one refreshed table gives three contracts different lot minimums and increments.
+  await installScenarioClock(page);
+  const scenario = createCancelScenario();
+  const host = await openUserscriptScenario(page, scenario);
+  await expect(page.locator(FINAL_QUANTITY)).toHaveText('0.07');
+  await pauseScenarioClock(page);
+  const contracts = [
+    { symbol: scenario.currentSymbol, filters: FILTERS, quantity: '0.07' },
+    { symbol: OTHER_SYMBOL, filters: [{ filterType: 'LOT_SIZE', minQty: '0.3', stepSize: '0.1' }, ...FILTERS.slice(1)], quantity: '0.3' },
+    { symbol: 'ETHUSDT', filters: [{ filterType: 'LOT_SIZE', minQty: '1', stepSize: '1' }, ...FILTERS.slice(1)], quantity: '1' },
+  ];
+  let requests = 0;
+  await page.route(`${RULES_URL}**`, async route => {
+    expectWholeTableRequest(route);
+    requests += 1;
+    await route.fulfill({ json: { symbols: contracts.map(({ symbol, filters }) => ({ symbol, filters })) } });
+  });
+  await page.clock.fastForward(10 * 60 * 1000);
+  await renderPanel(page);
+  await expect.poll(() => requests).toBe(1);
+  await page.clock.resume();
+
+  // When the user switches through every contract and back in the same tab.
+  const shown = [];
+  for (const contract of [contracts[1], contracts[2], contracts[0], contracts[1]]) {
+    await page.evaluate(symbol => window.__BINANCE_FIXTURE__.switchSymbol(symbol), contract.symbol);
+    await expect(page.locator(FINAL_QUANTITY)).toHaveText(contract.quantity);
+    shown.push([contract.symbol, await page.locator('[data-multiplier-formula-prefix]').textContent()]);
+  }
+
+  // Then each contract showed its own minimum from the same single table request.
+  expect(shown).toEqual([
+    [OTHER_SYMBOL, '0.3 × 1 ='],
+    ['ETHUSDT', '1 × 1 ='],
+    [scenario.currentSymbol, '0.07 × 1 ='],
+    [OTHER_SYMBOL, '0.3 × 1 ='],
+  ]);
+  expect(requests).toBe(1);
+  expect(await orderSubmissions(page)).toEqual([]);
+  expect(host.errors).toEqual([]);
+});
+
+test('user cannot trade a contract that the refreshed exchange table no longer lists', async ({ page }) => {
+  // Given the refreshed table lists only the current contract.
+  await installScenarioClock(page);
+  const scenario = createCancelScenario();
+  const host = await openUserscriptScenario(page, scenario);
+  await expect(page.locator(FINAL_QUANTITY)).toHaveText('0.07');
+  await pauseScenarioClock(page);
+  let requests = 0;
+  await page.route(`${RULES_URL}**`, async route => {
+    requests += 1;
+    await route.fulfill({ json: { symbols: [{ symbol: scenario.currentSymbol, filters: FILTERS }] } });
+  });
+  await page.clock.fastForward(10 * 60 * 1000);
+  await renderPanel(page);
+  await expect.poll(() => requests).toBe(1);
+  await page.clock.runFor(100);
+
+  // When the user switches to the removed contract, renders repeatedly and clicks the orderbook.
+  await switchSymbol(page, OTHER_SYMBOL);
+  await page.clock.runFor(6000);
+  await renderPanel(page);
+  await page.locator('#futuresOrderbook .bid-light').first().click();
+
+  // Then its earlier rules are not inherited, the page says the table has no such contract, and nothing is requested or sent.
+  await expect(page.locator(FINAL_QUANTITY)).toHaveText('无此合约规则');
+  await expect(page.locator(STATUS)).toHaveText('单击下单未执行：交易规则中无此合约');
+  expect(requests).toBe(1);
+  expect(await orderSubmissions(page)).toEqual([]);
+  expect(host.errors).toEqual([]);
+});
+
+test('user shares one pending exchange-table request across renders and clicks', async ({ page }) => {
+  // Given the loaded rules have expired and the next table response is held.
+  await installScenarioClock(page);
+  const host = await openUserscriptScenario(page, createCancelScenario());
+  await expect(page.locator(FINAL_QUANTITY)).toHaveText('0.07');
+  await pauseScenarioClock(page);
+  let requests = 0;
+  const released = Promise.withResolvers();
+  await page.route(`${RULES_URL}**`, async route => {
+    requests += 1;
+    await released.promise;
+    await route.fallback();
+  });
+
+  try {
+    // When renders, orderbook clicks and a contract switch happen while the request is pending.
+    await page.clock.fastForward(61 * 60 * 1000);
+    await renderPanel(page);
+    await page.locator('#futuresOrderbook .bid-light').first().click();
+    await switchSymbol(page, OTHER_SYMBOL);
+    await renderPanel(page);
+    await page.locator('#futuresOrderbook .bid-light').first().click();
+
+    // Then only one table request is in flight and no order is sent.
+    await expect.poll(() => requests).toBe(1);
+    expect(await orderSubmissions(page)).toEqual([]);
+
+    // When the table arrives.
+    released.resolve();
+    await page.clock.resume();
+
+    // Then the switched contract is ready from that single request.
+    await expect(page.locator(FINAL_QUANTITY)).toHaveText('0.07');
+    expect(requests).toBe(1);
+    expect(host.errors).toEqual([]);
+  } finally {
+    released.resolve();
+  }
+});
 
 for (const rules of [
   { label: 'market-specific increments', filters: FILTERS, quantity: '0.2' },
   { label: 'the declared lot increment when market filters are absent', filters: [FILTERS[0]], quantity: '0.01' },
 ]) {
   test(`user sees market quantity calculated from ${rules.label}`, async ({ page }) => {
-    // Given the next symbol has an explicit exchange quantity contract.
+    // Given the refreshed exchange table gives the other contract an explicit quantity contract and the user switches to it.
     await installScenarioClock(page);
-    const host = await openUserscriptScenario(page, createCancelScenario());
+    const scenario = createCancelScenario();
+    const host = await openUserscriptScenario(page, scenario);
+    await expect(page.locator(FINAL_QUANTITY)).toHaveText('0.07');
     await pauseScenarioClock(page);
     let requests = 0;
-    await page.route('https://fapi.binance.com/fapi/v1/exchangeInfo**', async route => {
+    await page.route(`${RULES_URL}**`, async route => {
       requests += 1;
-      await route.fulfill({ json: { symbols: [{ symbol: OTHER_SYMBOL, filters: rules.filters }] } });
+      await route.fulfill({ json: { symbols: [
+        { symbol: scenario.currentSymbol, filters: FILTERS },
+        { symbol: OTHER_SYMBOL, filters: rules.filters },
+      ] } });
     });
-    await switchToUncachedSymbol(page);
+    await page.clock.fastForward(10 * 60 * 1000);
+    await renderPanel(page);
     await expect.poll(() => requests).toBe(1);
+    await switchSymbol(page, OTHER_SYMBOL);
 
     // When the native page selects its Market order tab.
     await page.evaluate(() => {
@@ -234,11 +380,6 @@ test('user sees the amount constraint separated from the formula only while an o
   expect(host.errors).toEqual([]);
 });
 
-async function renderPanel(page) {
-  await page.evaluate(() => window.dispatchEvent(new Event('resize')));
-  await page.clock.runFor(16);
-}
-
 test('user gets refreshed exchange rules after ten minutes while earlier rules keep serving clicks', async ({ page }) => {
   // Given the current symbol's rules were loaded and Binance later raises its minimum notional.
   await installScenarioClock(page);
@@ -248,8 +389,8 @@ test('user gets refreshed exchange rules after ten minutes while earlier rules k
   await pauseScenarioClock(page);
   let requests = 0;
   const released = Promise.withResolvers();
-  await page.route('https://fapi.binance.com/fapi/v1/exchangeInfo**', async route => {
-    expect(new URL(route.request().url()).searchParams.get('symbol')).toBe(scenario.currentSymbol);
+  await page.route(`${RULES_URL}**`, async route => {
+    expectWholeTableRequest(route);
     requests += 1;
     await released.promise;
     await route.fulfill({ json: { symbols: [{ symbol: scenario.currentSymbol, filters: [
@@ -287,7 +428,7 @@ test('user cannot click-trade on exchange rules older than one hour while every 
   await expect(page.locator(FINAL_QUANTITY)).toHaveText('0.07');
   await pauseScenarioClock(page);
   let requests = 0;
-  await page.route('https://fapi.binance.com/fapi/v1/exchangeInfo**', async route => {
+  await page.route(`${RULES_URL}**`, async route => {
     requests += 1;
     await route.fulfill({ status: 503, json: { message: 'Exchange info unavailable' } });
   });
@@ -322,20 +463,20 @@ for (const refresh of [
   { label: 'a corrupted minimum notional', filters: [...FILTERS.slice(0, 2), { filterType: 'MIN_NOTIONAL', notional: 'invalid' }] },
   { label: 'a corrupted market lot increment', filters: [FILTERS[0], { filterType: 'MARKET_LOT_SIZE', minQty: '0.2', stepSize: '-0.1' }, FILTERS[2]] },
 ]) {
-  test(`user keeps loaded exchange rules when a refresh returns ${refresh.label}`, async ({ page }) => {
-    // Given the current symbol's rules were loaded and the next refresh returns an unusable lot contract.
+  test(`user keeps loaded exchange rules only within their original hour when a refresh returns ${refresh.label}`, async ({ page }) => {
+    // Given the current contract's rules were loaded and every refreshed table has an unusable row for it.
     await installScenarioClock(page);
     const scenario = createCancelScenario();
     const host = await openUserscriptScenario(page, scenario);
     await expect(page.locator(FINAL_QUANTITY)).toHaveText('0.07');
     await pauseScenarioClock(page);
     let requests = 0;
-    await page.route('https://fapi.binance.com/fapi/v1/exchangeInfo**', async route => {
+    await page.route(`${RULES_URL}**`, async route => {
       requests += 1;
       await route.fulfill({ json: { symbols: [{ symbol: scenario.currentSymbol, filters: refresh.filters }] } });
     });
 
-    // When the rules become ten minutes old and the panel renders.
+    // When the table becomes ten minutes old and the panel renders.
     await page.clock.fastForward(10 * 60 * 1000);
     await renderPanel(page);
     await expect.poll(() => requests).toBe(1);
@@ -344,13 +485,25 @@ for (const refresh of [
     // Then the loaded rules still size the click quantity.
     await expect(page.locator(FINAL_QUANTITY)).toHaveText('0.07');
 
-    // When the five-second cooldown passes and the panel renders again.
+    // When the five-second failure cooldown passes and the panel renders again.
     await page.clock.fastForward(5100);
     await renderPanel(page);
 
-    // Then the refresh is retried instead of waiting for the next ten-minute refresh.
-    await expect.poll(() => requests).toBe(2);
+    // Then the successful table is not refetched before its ten-minute refresh age.
+    expect(requests).toBe(1);
     await expect(page.locator(FINAL_QUANTITY)).toHaveText('0.07');
+
+    // When the earlier rules pass one hour since their own load and the refreshed row is still unusable.
+    await page.clock.fastForward(51 * 60 * 1000);
+    await renderPanel(page);
+    await expect.poll(() => requests).toBe(2);
+    await renderPanel(page);
+    await page.locator('#futuresOrderbook .bid-light').first().click();
+
+    // Then the refresh did not extend their age, so the contract reports invalid rules and no order is sent.
+    await expect(page.locator(FINAL_QUANTITY)).toHaveText('合约规则无效');
+    await expect(page.locator(STATUS)).toHaveText('单击下单未执行：此合约交易规则无效');
+    expect(await orderSubmissions(page)).toEqual([]);
     expect(host.errors).toEqual([]);
   });
 }
@@ -363,7 +516,7 @@ test('user can stop a ladder that is waiting for expired exchange rules to load'
   await pauseScenarioClock(page);
   let requests = 0;
   const released = Promise.withResolvers();
-  await page.route('https://fapi.binance.com/fapi/v1/exchangeInfo**', async route => {
+  await page.route(`${RULES_URL}**`, async route => {
     requests += 1;
     await released.promise;
     await route.fulfill({ status: 503, json: { message: 'Exchange info unavailable' } });

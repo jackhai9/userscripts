@@ -118,17 +118,18 @@ export async function openAccountLifecycleHost(page, {
     }
     await route.fulfill({ status: response.status, contentType: 'application/json', body: JSON.stringify(response.body) });
   });
+  // Binance returns every USD-M contract regardless of query parameters.
   await page.route('https://fapi.binance.com/fapi/v1/exchangeInfo**', async route => {
-    const symbol = new URL(route.request().url()).searchParams.get('symbol');
-    expect([CURRENT_SYMBOL, OTHER_SYMBOL, THIRD_SYMBOL]).toContain(symbol);
-    await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ symbols: [{
-      symbol,
-      filters: [
-        { filterType: 'LOT_SIZE', minQty: '0.01', stepSize: '0.01' },
-        { filterType: 'MARKET_LOT_SIZE', minQty: '0.01', stepSize: '0.01' },
-        { filterType: 'MIN_NOTIONAL', notional: '5' },
-      ],
-    }] }) });
+    await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({
+      symbols: [CURRENT_SYMBOL, OTHER_SYMBOL, THIRD_SYMBOL].map(symbol => ({
+        symbol,
+        filters: [
+          { filterType: 'LOT_SIZE', minQty: '0.01', stepSize: '0.01' },
+          { filterType: 'MARKET_LOT_SIZE', minQty: '0.01', stepSize: '0.01' },
+          { filterType: 'MIN_NOTIONAL', notional: '5' },
+        ],
+      })),
+    }) });
   });
 
   return {
