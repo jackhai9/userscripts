@@ -509,6 +509,77 @@ test('user receives an incomplete-cancellation result when confirmed orders neve
   expect(errors).toEqual([]);
 });
 
+test('user does not see cancellation completed while the reloading Basic list still hides a remaining order', async ({ page }) => {
+  // Given other-symbol orders keep the tab count non-zero, the symbol filter is on and every Basic list render loads for 2 s.
+  test.setTimeout(20_000);
+  const scenario = createCancelScenario({
+    orders: ORDER_SETS.both,
+    ui: { accountTab: 'openOrders', openOrdersSubTab: 'basic', hideOtherSymbols: true },
+    host: { clearMode: 'none', orderRowsMountDelayMs: 2000 },
+  });
+  const { errors } = await openUserscriptScenario(page, scenario);
+  await expect.poll(async () => (await readFixtureState(page)).events
+    .filter(({ type }) => type === 'order-rows-mounted').length).toBe(1);
+
+  // When the user confirms cancellation but the host leaves the current-symbol orders in place.
+  await page.getByRole('button', { name: '撤单', exact: true }).click();
+  await page.getByRole('button', { name: '确认', exact: true }).click();
+
+  // Then the empty loading window is not reported as a completed cancellation.
+  await expect(page.getByText('当前交易对挂单仍存在，撤单未完成')).toBeVisible({ timeout: 15_000 });
+  await expect(page.getByText('撤单已完成')).toHaveCount(0);
+  const state = await readFixtureState(page);
+  expect(state.orders).toEqual(ORDER_SETS.both);
+  expect(errors).toEqual([]);
+});
+
+test('user sees cancellation completed once the reloading Basic list commits its empty state', async ({ page }) => {
+  // Given other-symbol orders keep the tab count non-zero, the symbol filter is on and every Basic list render loads for 2 s.
+  test.setTimeout(20_000);
+  const scenario = createCancelScenario({
+    orders: ORDER_SETS.both,
+    ui: { accountTab: 'openOrders', openOrdersSubTab: 'basic', hideOtherSymbols: true },
+    host: { orderRowsMountDelayMs: 2000 },
+  });
+  const { errors } = await openUserscriptScenario(page, scenario);
+  await expect.poll(async () => (await readFixtureState(page)).events
+    .filter(({ type }) => type === 'order-rows-mounted').length).toBe(1);
+
+  // When the user confirms cancellation and the host removes the current-symbol orders.
+  await page.getByRole('button', { name: '撤单', exact: true }).click();
+  await page.getByRole('button', { name: '确认', exact: true }).click();
+
+  // Then completion is reported after the list finishes loading, and only other-symbol orders remain.
+  await expect(page.getByText('撤单已完成')).toBeVisible({ timeout: 15_000 });
+  const state = await readFixtureState(page);
+  expect(state.orders).toEqual(otherSymbolOrders(scenario));
+  expect(state.events.filter(({ type }) => type === 'order-rows-mounted').at(-1)?.ids).toEqual([]);
+  expect(errors).toEqual([]);
+});
+
+test('user is told the Basic list never finished loading instead of a cancellation result', async ({ page }) => {
+  // Given other-symbol orders keep the tab count non-zero and every Basic list render loads for 8 s.
+  test.setTimeout(45_000);
+  const scenario = createCancelScenario({
+    orders: ORDER_SETS.both,
+    ui: { accountTab: 'openOrders', openOrdersSubTab: 'basic', hideOtherSymbols: true },
+    host: { orderRowsMountDelayMs: 8000 },
+  });
+  const { errors } = await openUserscriptScenario(page, scenario);
+  await expect.poll(async () => (await readFixtureState(page)).events
+    .filter(({ type }) => type === 'order-rows-mounted').length, { timeout: 15_000 }).toBe(1);
+
+  // When the user confirms cancellation and the list is still loading when the clear deadline passes.
+  await page.getByRole('button', { name: '撤单', exact: true }).click();
+  await page.getByRole('button', { name: '确认', exact: true }).click();
+
+  // Then the script reports the unconfirmed list instead of completion or a remaining order.
+  await expect(page.getByText('等待撤单完成时未确认当前委托列表已加载完成')).toBeVisible({ timeout: 15_000 });
+  await expect(page.getByText('撤单已完成')).toHaveCount(0);
+  expect((await readFixtureState(page)).orders).toEqual(otherSymbolOrders(scenario));
+  expect(errors).toEqual([]);
+});
+
 test('user stops the original cancellation workflow by changing symbol during confirmation', async ({ page }) => {
   // Given both symbols have orders and the page clock controls route-change observation.
   await installScenarioClock(page);
