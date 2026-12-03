@@ -318,6 +318,9 @@ test('user cannot click-trade on exchange rules older than one hour while every 
 for (const refresh of [
   { label: 'no filters', filters: [] },
   { label: 'a non-numeric lot increment', filters: [{ filterType: 'LOT_SIZE', minQty: '0.01', stepSize: 'invalid' }] },
+  { label: 'a comma-formatted lot minimum', filters: [{ filterType: 'LOT_SIZE', minQty: '0,01', stepSize: '0.01' }, ...FILTERS.slice(1)] },
+  { label: 'a corrupted minimum notional', filters: [...FILTERS.slice(0, 2), { filterType: 'MIN_NOTIONAL', notional: 'invalid' }] },
+  { label: 'a corrupted market lot increment', filters: [FILTERS[0], { filterType: 'MARKET_LOT_SIZE', minQty: '0.2', stepSize: '-0.1' }, FILTERS[2]] },
 ]) {
   test(`user keeps loaded exchange rules when a refresh returns ${refresh.label}`, async ({ page }) => {
     // Given the current symbol's rules were loaded and the next refresh returns an unusable lot contract.

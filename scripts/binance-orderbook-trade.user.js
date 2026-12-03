@@ -3,7 +3,7 @@
 // @namespace    binance.orderbook.trade
 // @icon         data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2064%2064%22%3E%3Crect%20width%3D%2264%22%20height%3D%2264%22%20rx%3D%2214%22%20fill%3D%22%23f0b90b%22%2F%3E%3Ctext%20x%3D%2232%22%20y%3D%2249%22%20text-anchor%3D%22middle%22%20font-family%3D%22Arial%2C%20sans-serif%22%20font-size%3D%2242%22%20font-weight%3D%22800%22%20fill%3D%22%23111827%22%3EJ%3C%2Ftext%3E%3C%2Fsvg%3E
 // @icon64       data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2064%2064%22%3E%3Crect%20width%3D%2264%22%20height%3D%2264%22%20rx%3D%2214%22%20fill%3D%22%23f0b90b%22%2F%3E%3Ctext%20x%3D%2232%22%20y%3D%2249%22%20text-anchor%3D%22middle%22%20font-family%3D%22Arial%2C%20sans-serif%22%20font-size%3D%2242%22%20font-weight%3D%22800%22%20fill%3D%22%23111827%22%3EJ%3C%2Ftext%3E%3C%2Fsvg%3E
-// @version      2.7.274
+// @version      2.7.275
 // @author       jackhai9
 // @description  单击订单簿价格，按当前开仓/平仓 tab 自动填数量并执行下单，内置数量倍率面板
 // @match        https://www.binance.com/*/futures/*
@@ -13946,21 +13946,30 @@
             return null;
           }
           const filters = sInfo.filters || [];
-          const lot = filters.find((f) => f.filterType === "LOT_SIZE") || {};
-          if (![lot.minQty, lot.stepSize].every((value) => typeof value === "string" && isPositiveDecimalString(value))) {
+          const lot = filters.find((f) => f.filterType === "LOT_SIZE");
+          const marketLot = filters.find((f) => f.filterType === "MARKET_LOT_SIZE");
+          const minN = filters.find((f) => f.filterType === "MIN_NOTIONAL");
+          const isRuleNumber = (value) => typeof value === "string" && /^\d+(\.\d+)?$/.test(value) && isPositiveDecimalString(value);
+          const optionalFields = [
+            ...["minQty", "stepSize", "maxQty"].map((field) => [`MARKET_LOT_SIZE.${field}`, marketLot?.[field]]),
+            ["MIN_NOTIONAL.notional", minN?.notional]
+          ];
+          const invalidFields = [
+            ...["minQty", "stepSize"].filter((field) => !isRuleNumber(lot?.[field])).map((field) => `LOT_SIZE.${field}`),
+            ...optionalFields.filter(([, value]) => value != null && !isRuleNumber(value)).map(([name]) => name)
+          ];
+          if (invalidFields.length) {
             rulesFailedUntil[symbol] = Date.now() + RULES_RETRY_COOLDOWN_MS;
-            err("exchangeInfo has an incomplete LOT_SIZE for", symbol, lot);
+            err("exchangeInfo has invalid rules for", symbol, invalidFields);
             return null;
           }
-          const marketLot = filters.find((f) => f.filterType === "MARKET_LOT_SIZE") || {};
-          const minN = filters.find((f) => f.filterType === "MIN_NOTIONAL") || {};
           const entry = {
-            limitMinQty: lot.minQty ? String(lot.minQty) : null,
-            limitStepSize: lot.stepSize ? String(lot.stepSize) : null,
-            marketMinQty: marketLot.minQty ? String(marketLot.minQty) : null,
-            marketStepSize: marketLot.stepSize ? String(marketLot.stepSize) : null,
-            marketMaxQty: marketLot.maxQty ? String(marketLot.maxQty) : null,
-            minNotional: minN.notional ? String(minN.notional) : null
+            limitMinQty: lot.minQty,
+            limitStepSize: lot.stepSize,
+            marketMinQty: marketLot?.minQty ?? null,
+            marketStepSize: marketLot?.stepSize ?? null,
+            marketMaxQty: marketLot?.maxQty ?? null,
+            minNotional: minN?.notional ?? null
           };
           rulesCache[symbol] = { rules: entry, fetchedAt: Date.now() };
           delete rulesFailedUntil[symbol];
