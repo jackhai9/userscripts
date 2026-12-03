@@ -783,6 +783,42 @@ test("user waits for Binance native resynchronization after a sequence gap", asy
   source.restore();
 });
 
+test("user needs a new native snapshot after a sequence gap inside the buffered replay", { timeout: 2000 }, async () => {
+  // Given the native snapshot arrives after a covering update and a gapped update were buffered
+  let currentResponse = new FakeResponse(snapshot());
+  const { globalObject, source, frames } = createHarness(() => currentResponse);
+  const events = recordDepthEvents(source);
+  const nativeSocket = new globalObject.WebSocket('wss://native-binance-stream.example/ws');
+  let responsePromise = globalObject.fetch('/fapi/v1/rpiDepth?symbol=BTCUSDT&limit=1000');
+  nativeSocket.message(rpiMessage());
+  nativeSocket.message(rpiMessage(update({ U: 105, u: 106, pu: 104, b: [['98', '7']], a: [] })));
+  await responsePromise;
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(events.statuses.at(-1)?.status, 'resyncing');
+
+  // When Binance replays the covering update again before any new snapshot
+  nativeSocket.message(rpiMessage());
+  frames.runFrame(16);
+
+  // Then the replay only waits for a snapshot instead of publishing the gapped book
+  assert.deepEqual(events.statuses.map(({ status }) => status).slice(-2), ['resyncing', 'synchronizing']);
+  assert.equal(events.profiles.length, 0);
+
+  // When Binance performs its next native snapshot synchronization
+  currentResponse = new FakeResponse(snapshot({ lastUpdateId: 106 }));
+  responsePromise = globalObject.fetch('/fapi/v1/rpiDepth?symbol=BTCUSDT&limit=1000');
+  nativeSocket.message(rpiMessage(update({ U: 106, u: 107, pu: 106 })));
+  await responsePromise;
+  await new Promise((resolve) => setImmediate(resolve));
+  frames.runFrame(16);
+
+  // Then depth is ready again from the new snapshot
+  assert.equal(events.statuses.at(-1)?.status, 'ready');
+  assert.equal(events.profiles.length, 1);
+  assert.equal(events.profiles[0].bids[0].cumulative, 2);
+  source.restore();
+});
+
 test("user recovers when Binance performs its next native snapshot synchronization", async () => {
   // Given the native transport and depth subscription are initialized
   let currentResponse = new FakeResponse(snapshot());

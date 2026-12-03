@@ -305,7 +305,9 @@ leaves and materializes the latest book once when a subscriber returns. Duplicat
 update IDs pass the same payload validation but do not rebuild or repaint an
 already-ready profile. A valid repeat still restores readiness after a transport
 interruption. Failed or resynchronizing books cannot become ready merely because a
-new display subscribes. Each materialization owns one fresh level array per side,
+new display subscribes. A sequence gap found while replaying the updates buffered
+before a snapshot discards the book like a gap in a live update, so a later repeat
+cannot mark a book with missing updates ready; only the next native snapshot can. Each materialization owns one fresh level array per side,
 so later updates never mutate an earlier delivered profile. The UI may retain its
 last delivered snapshot while hidden; the source does not build additional
 display copies until a consumer subscribes again.
@@ -377,6 +379,14 @@ and [English](https://bin.bnbstatic.com/api/i18n/-/web/cms/en/futures-ui)
 `futures-trade-openOrder-cancelAllSymbolBasicOrdersMsg` resources.
 The [other active build](https://bin.bnbstatic.com/static/chunks/17106.1a8e8dea.js)
 uses the static Basic or generic question from trade-ui.
+
+Binance inserts its `bn-modal-wrap` with `visibility: hidden` and makes it visible
+about 90 ms later through CSS alone, without a DOM mutation (leverage modal,
+2026-12-03). A user cannot click the hidden dialog, so the click handler's own
+inspection still sees the visible dialog. Live automation must wait until the
+dialog is visible before clicking: on 2026-12-03 a programmatic confirm sent
+2 ms after insertion cancelled the order but produced `dialog-not-observed`
+with zero visible candidates.
 
 Unrecognized copy or a missing dialog reaches the existing 1.8-second discovery
 deadline. This means tracking failed, not that Binance failed to cancel orders:
@@ -934,6 +944,8 @@ When selecting account-order tabs, scope to the bottom account-orders tab group.
 When a pane is found through `aria-controls`, confirm it contains current-orders controls such as `隐藏其他合约` or `全撤`. Binance may reuse pane ids in unrelated tab systems.
 
 Find `全撤` / `Cancel All` only as a visible, enabled native button inside the verified current-orders scope. Do not depend on Binance utility classes such as `cursor-pointer`; the page's native button classes can change independently of its label and role. The Conditional sub-tab has a button with the same label, so the gates after every wait, including the last one before the click, must still find Basic selected. Only a visible, selected Basic tab proves the scope; missing sub-tabs (for example during a re-render, or a layout without them) stop the workflow before the click. When the workflow ends, it restores the original sub-tab only while Basic is visibly still selected, before and after restoring the symbol filter; a sub-tab the user selected meanwhile stays, even if it is hidden.
+
+After a confirmed Cancel All, an account-wide `当前委托(0)` count proves completion. While other contracts keep that count above zero, the absence of visible current-symbol rows is only a candidate: the native Basic list must also have committed its own empty state (`loading` false, no current-symbol items, the list's `emptyState` mounted), read through the same current-Fiber adapter as capacity recovery, and the candidate must hold for the settle window. If no rows are visible but that state is not committed by the deadline, report `等待撤单完成时未确认当前委托列表已加载完成` rather than a completion or a remaining order. On 2026-12-03 a live EVAAUSDT Cancel All briefly set `loading` true while the old row stayed mounted, then committed the empty state after the count reached zero; with an EVAAUSDT order open, the BTCUSDT Basic list with the symbol filter on committed the empty state while the count was one. A reload that removes the rows before the data arrives was not observed live and is covered by the offline fixture.
 
 SVG action controls need separate treatment from normal buttons. A visible Binance SVG can have `getClientRects()` dimensions without `offsetWidth` / `offsetHeight`, and the SVG itself may not expose a native `.click()` method. If no clickable ancestor exists, dispatch a bubbling `MouseEvent("click")` and verify the live page state changes.
 
