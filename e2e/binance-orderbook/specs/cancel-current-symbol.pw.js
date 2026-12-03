@@ -679,3 +679,36 @@ test('user gets no conditional cancellation when sub-tabs are hidden from the fi
   expect(state.events.filter(({ type }) => type === 'cancel-requested')).toEqual([]);
   expect(errors).toEqual([]);
 });
+
+test('user keeps a sub-tab chosen while cleanup restores the symbol filter', async ({ page }) => {
+  // Given the view starts on Basic with other symbols visible and the user will dismiss cancellation.
+  const scenario = createCancelScenario({
+    orders: ORDER_SETS.both,
+    ui: { accountTab: 'openOrders', openOrdersSubTab: 'basic', hideOtherSymbols: false },
+  });
+  const { errors } = await openUserscriptScenario(page, scenario);
+  await page.evaluate(() => {
+    // The user selects Conditional at the moment cleanup clears the script's symbol filter.
+    document.addEventListener('click', (event) => {
+      const filter = event.target.closest?.('[name="hideOtherSymbol"]');
+      if (!filter || filter.getAttribute('aria-checked') !== 'true' || window.__userChoseConditional) return;
+      window.__userChoseConditional = true;
+      document.querySelector('[data-open-orders-sub-tab="conditional"]').click();
+    }, true);
+  });
+
+  // When the user opens the native confirmation and dismisses it.
+  await page.getByRole('button', { name: '撤单', exact: true }).click();
+  await expect(page.getByRole('dialog')).toBeVisible();
+  await page.getByRole('button', { name: '取消', exact: true }).click();
+
+  // Then the filter is restored, the chosen sub-tab stays, and no order is cancelled.
+  await expect.poll(async () => {
+    const { accountTab, openOrdersSubTab, hideOtherSymbols } = await readFixtureState(page);
+    return { accountTab, openOrdersSubTab, hideOtherSymbols };
+  }).toEqual({ accountTab: 'openOrders', openOrdersSubTab: 'conditional', hideOtherSymbols: false });
+  expect(await page.evaluate(() => window.__userChoseConditional)).toBe(true);
+  const state = await readFixtureState(page);
+  expect(state.orders).toEqual(scenario.orders);
+  expect(errors).toEqual([]);
+});
