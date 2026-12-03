@@ -595,7 +595,12 @@ for (const conditional of ['current-symbol', 'other-symbol']) {
     const state = await readFixtureState(page);
     expect(state.orders).toEqual(scenario.orders);
     expect(state.events.filter(({ type }) => type === 'cancel-requested')).toEqual([]);
-    await expectRestoredState(page, scenario);
+
+    // Then the user's sub-tab choice stays while the script's own filter change is restored.
+    await expect.poll(async () => {
+      const { accountTab, openOrdersSubTab, hideOtherSymbols } = await readFixtureState(page);
+      return { accountTab, openOrdersSubTab, hideOtherSymbols };
+    }).toEqual({ accountTab: 'openOrders', openOrdersSubTab: 'conditional', hideOtherSymbols: false });
     expect(errors).toEqual([]);
   });
 }
