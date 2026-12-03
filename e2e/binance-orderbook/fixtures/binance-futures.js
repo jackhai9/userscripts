@@ -419,8 +419,11 @@ export function renderBinanceFuturesFixture(scenario) {
             '</div>' +
             '<div role="checkbox" name="hideOtherSymbol" aria-checked="' + state.hideOtherSymbols + '">隐藏其他合约</div>' +
             '<div class="orders-content"' + (scenario.host.orderRowsPageSize === null ? ' style="overflow-y:auto"' : ' style="height:96px;overflow-y:auto"') + '>' +
-              (scenario.host.orderRowsMountDelayMs === 0 ? renderOrdersRows() : '<div data-orders-loading>Loading orders</div>') + '</div>' +
-            (visibleOrders().length ? '<button class="bn-button bn-button__text bn-button__text__yellow data-size-tiny" data-cancel-all>全撤</button>' : '') +
+              (scenario.host.orderRowsMountDelayMs === 0 ? renderOrdersRows()
+                : scenario.host.loadingRendersEmptyState ? '<div data-orders-loading>暂无当前委托。</div>'
+                  : '<div data-orders-loading>Loading orders</div>') + '</div>' +
+            (visibleOrders().length && (scenario.host.orderRowsMountDelayMs === 0 || !scenario.host.loadingRendersEmptyState)
+              ? '<button class="bn-button bn-button__text bn-button__text__yellow data-size-tiny" data-cancel-all>全撤</button>' : '') +
           '</div>';
 
         accountWidget.querySelectorAll('[data-account-tab]').forEach((tab) => {
@@ -453,6 +456,15 @@ export function renderBinanceFuturesFixture(scenario) {
             if (!content.isConnected) return;
             content.innerHTML = renderOrdersRows();
             bindRowCancellation(content);
+            if (visibleOrders().length && !accountWidget.querySelector('[data-cancel-all]')) {
+              const button = document.createElement('button');
+              button.className = 'bn-button bn-button__text bn-button__text__yellow data-size-tiny';
+              button.type = 'button';
+              button.setAttribute('data-cancel-all', '');
+              button.textContent = '全撤';
+              button.addEventListener('click', openCancelDialog);
+              content.after(button);
+            }
             record('order-rows-mounted', { ids: Array.from(content.querySelectorAll('[data-order-id]'), row => row.dataset.orderId) });
           }, scenario.host.orderRowsMountDelayMs);
         } else bindRowCancellation(content);
