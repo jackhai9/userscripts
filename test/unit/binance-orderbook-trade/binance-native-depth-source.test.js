@@ -1400,3 +1400,28 @@ test('user needs a supported snapshot before depth is ready again after an unsup
   assert.equal(events.profiles.length, 2);
   source.restore();
 });
+
+test('user keeps the unsupported snapshot failure through a socket reconnect until a new snapshot', { timeout: 2000 }, async () => {
+  // Given synchronized depth fails because Binance requests an unsupported snapshot
+  const { globalObject, source, frames } = createHarness();
+  const events = recordDepthEvents(source);
+  const socket = new globalObject.WebSocket('wss://native-binance-stream.example/ws');
+  await globalObject.fetch('/fapi/v1/rpiDepth?symbol=BTCUSDT&limit=1000');
+  socket.message(rpiMessage());
+  await new Promise(resolve => setImmediate(resolve));
+  frames.runFrame(16);
+  globalObject.fetch('/fapi/v1/rpiDepth?symbol=BTCUSDT&limit=100');
+  const failure = events.statuses.at(-1);
+  assert.equal(failure.status, 'failed');
+
+  // When the tracked socket closes and a new socket delivers stream updates
+  socket.emit('close');
+  const reconnected = new globalObject.WebSocket('wss://native-binance-stream.example/ws');
+  reconnected.message(rpiMessage(update({ U: 103, u: 104, pu: 102 })));
+  frames.runFrame(32);
+
+  // Then the specific contract failure remains the visible status
+  assert.deepEqual(events.statuses.at(-1), failure);
+  assert.equal(events.profiles.length, 1);
+  source.restore();
+});

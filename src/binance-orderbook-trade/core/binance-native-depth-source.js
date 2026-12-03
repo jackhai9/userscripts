@@ -246,7 +246,8 @@ export function installBinanceNativeDepthSource(globalObject) {
       if (restored) return;
       for (const symbol of socketSymbols.get(socket) || []) {
         const record = records.get(symbol);
-        if (record) {
+        // An unsupported-contract failure stays the visible status until the next snapshot request.
+        if (record && !record.awaitingSupportedSnapshot) {
           cancelPendingProfile(record);
           clearProfile(record);
           notifyStatus(record, 'reconnecting', 'Binance native depth socket closed');
