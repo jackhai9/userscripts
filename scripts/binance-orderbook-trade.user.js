@@ -3,7 +3,7 @@
 // @namespace    binance.orderbook.trade
 // @icon         data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2064%2064%22%3E%3Crect%20width%3D%2264%22%20height%3D%2264%22%20rx%3D%2214%22%20fill%3D%22%23f0b90b%22%2F%3E%3Ctext%20x%3D%2232%22%20y%3D%2249%22%20text-anchor%3D%22middle%22%20font-family%3D%22Arial%2C%20sans-serif%22%20font-size%3D%2242%22%20font-weight%3D%22800%22%20fill%3D%22%23111827%22%3EJ%3C%2Ftext%3E%3C%2Fsvg%3E
 // @icon64       data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2064%2064%22%3E%3Crect%20width%3D%2264%22%20height%3D%2264%22%20rx%3D%2214%22%20fill%3D%22%23f0b90b%22%2F%3E%3Ctext%20x%3D%2232%22%20y%3D%2249%22%20text-anchor%3D%22middle%22%20font-family%3D%22Arial%2C%20sans-serif%22%20font-size%3D%2242%22%20font-weight%3D%22800%22%20fill%3D%22%23111827%22%3EJ%3C%2Ftext%3E%3C%2Fsvg%3E
-// @version      2.7.264
+// @version      2.7.265
 // @author       jackhai9
 // @description  单击订单簿价格，按当前开仓/平仓 tab 自动填数量并执行下单，内置数量倍率面板
 // @match        https://www.binance.com/*/futures/*
@@ -6878,6 +6878,7 @@
     let orderUpdates = 0;
     let tradeSoundPlays = 0;
     let lastSoundingFillAt = -Infinity;
+    let soundingFills = 0;
     const soundsAfterFills = /* @__PURE__ */ new Map();
     function report(reason, detail) {
       if (reported.has(reason)) return;
@@ -6889,10 +6890,13 @@
     function noteOtherAudio(element) {
       if (tradeSoundPlays > 0 || view.Date.now() - lastSoundingFillAt > SOUND_AFTER_FILL_MS) return;
       const { pathname } = new URL(element.currentSrc || element.src, view.location.href);
-      const count = (soundsAfterFills.get(pathname) ?? 0) + 1;
-      soundsAfterFills.set(pathname, count);
-      if (count === RENAMED_SOUND_LIMIT) {
-        report("sound-asset", `${pathname} played after ${count} fills while ${TRADE_SOUND_PATH.source} never played`);
+      const followed = soundsAfterFills.get(pathname) ?? { fills: 0, lastFill: 0 };
+      if (followed.lastFill === soundingFills) return;
+      followed.fills += 1;
+      followed.lastFill = soundingFills;
+      soundsAfterFills.set(pathname, followed);
+      if (followed.fills === RENAMED_SOUND_LIMIT) {
+        report("sound-asset", `${pathname} played after ${followed.fills} fills while ${TRADE_SOUND_PATH.source} never played`);
       }
     }
     function observeFrame(event) {
@@ -6900,7 +6904,10 @@
       const update = JSON.parse(event.data).data;
       if (update?.e !== "ORDER_TRADE_UPDATE") return;
       orderUpdates += 1;
-      if (SOUND_STATUSES.has(update.o?.X)) lastSoundingFillAt = view.Date.now();
+      if (SOUND_STATUSES.has(update.o?.X)) {
+        lastSoundingFillAt = view.Date.now();
+        soundingFills += 1;
+      }
       scope.recordOrderUpdate(update.o);
       if (event.isTrusted && accountSockets.has(this)) observeCancellation?.(update.o);
     }

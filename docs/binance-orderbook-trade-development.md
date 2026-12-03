@@ -135,7 +135,9 @@ If Binance renamed the asset or changed the stream, the native sound would retur
 in every tab, so both are reported through the panel's dependency alert:
 `sound-stream` when the trade sound plays three times while no page WebSocket has
 carried `ORDER_TRADE_UPDATE`, and `sound-asset` when another audio file plays
-within three seconds after three fills while the known path never played.
+within three seconds after three separate fills while the known path never played.
+Repeated `play()` calls after the same fill count once; Binance's audio helper calls
+`play()` twice per sound.
 `self.__BINANCE_ORDER_SOUND__.breaks()` lists the reports. `self.__BINANCE_ORDER_SOUND__.snapshot()` returns counts only:
 `ownFills`, `foreignFills`, `allowed`, `suppressed` and `unattributed`.
 
