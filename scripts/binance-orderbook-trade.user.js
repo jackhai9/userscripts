@@ -3,7 +3,7 @@
 // @namespace    binance.orderbook.trade
 // @icon         data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2064%2064%22%3E%3Crect%20width%3D%2264%22%20height%3D%2264%22%20rx%3D%2214%22%20fill%3D%22%23f0b90b%22%2F%3E%3Ctext%20x%3D%2232%22%20y%3D%2249%22%20text-anchor%3D%22middle%22%20font-family%3D%22Arial%2C%20sans-serif%22%20font-size%3D%2242%22%20font-weight%3D%22800%22%20fill%3D%22%23111827%22%3EJ%3C%2Ftext%3E%3C%2Fsvg%3E
 // @icon64       data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2064%2064%22%3E%3Crect%20width%3D%2264%22%20height%3D%2264%22%20rx%3D%2214%22%20fill%3D%22%23f0b90b%22%2F%3E%3Ctext%20x%3D%2232%22%20y%3D%2249%22%20text-anchor%3D%22middle%22%20font-family%3D%22Arial%2C%20sans-serif%22%20font-size%3D%2242%22%20font-weight%3D%22800%22%20fill%3D%22%23111827%22%3EJ%3C%2Ftext%3E%3C%2Fsvg%3E
-// @version      2.7.259
+// @version      2.7.260
 // @author       jackhai9
 // @description  单击订单簿价格，按当前开仓/平仓 tab 自动填数量并执行下单，内置数量倍率面板
 // @match        https://www.binance.com/*/futures/*
@@ -259,6 +259,10 @@
       checkingAccount: localizedText("自动再平衡：正在检查账户", "Automatic USDT transfer: checking account"),
       blocked: localizedText("自动再平衡已阻止：请先核实上次划转结果", "Automatic USDT transfer blocked: previous outcome requires account review"),
       completed: localizedText("已自动进行账户再平衡", "Account automatically rebalanced"),
+      skipReviewed: localizedText("已核实，跳过本轮", "Reviewed, skip this round"),
+      skipped: localizedText("已核实，本轮已跳过自动再平衡", "Reviewed. Automatic rebalance skipped for this round"),
+      reviewBusy: localizedText("账户操作进行中，请稍后再点击跳过", "Account operation in progress. Try skipping again later"),
+      reviewChanged: localizedText("待核实的划转记录已变化", "The transfer awaiting review has changed"),
       notRepeated: localizedText("本轮不再自动执行账户再平衡", "No further automatic rebalance in this round"),
       noTransfer: localizedText("自动再平衡：无需划转", "Automatic account rebalance: no transfer needed"),
       paused: localizedText("自动再平衡已暂停：执行条件已变化", "Automatic USDT transfer paused: eligibility changed"),
@@ -281,6 +285,7 @@
       reviewRequired: localizedText("请先核实上次划转结果", "Previous transfer outcome requires account review"),
       flatRequired: localizedText("全账户持仓和当前委托必须为零", "Account-wide positions and open orders must be zero"),
       accountNotFlat: localizedText("全账户仍有持仓或当前委托", "Positions or open orders still exist in the account"),
+      invalidRecord: localizedText("自动再平衡记录无效", "Invalid automatic rebalance episode"),
       invalidOutcome: localizedText("自动再平衡结果记录无效", "Invalid automatic rebalance episode outcome")
     }),
     tooltip: freezeCopy({
@@ -849,7 +854,7 @@
     if (record?.version !== 1 || !["active", "consumed", "in_flight", "blocked"].includes(record.status)) {
       throw new Error("Invalid automatic rebalance episode");
     }
-    if (Object.hasOwn(record, "outcome") && (record.status !== "consumed" || record.outcome !== "automatic_completed")) {
+    if (Object.hasOwn(record, "outcome") && (record.status !== "consumed" || !["automatic_completed", "reviewed_skipped"].includes(record.outcome))) {
       throw new Error("Invalid automatic rebalance episode outcome");
     }
     return record;
@@ -7269,6 +7274,8 @@
     let ladderStatusTitle = PANEL_COPY.state.idle;
     let automaticUsdtRebalanceStatusText = "";
     let automaticUsdtRebalanceStatusTitle = "";
+    let pendingRebalanceReview = null;
+    let rebalanceReviewBusy = false;
     let usdtRebalanceEligibilityTimer = 0;
     let usdtRebalanceEligibilityEpoch = 0;
     let usdtRebalanceEligibilityTask = null;
@@ -7877,6 +7884,11 @@
       setElementText(element, text);
       if (element.title !== title) element.title = title;
       if (element.hidden !== (text === "")) element.hidden = text === "";
+      const button = element.nextElementSibling;
+      if (button?.hasAttribute("data-skip-rebalance")) {
+        if (button.hidden !== !pendingRebalanceReview) button.hidden = !pendingRebalanceReview;
+        if (button.disabled !== rebalanceReviewBusy) button.disabled = rebalanceReviewBusy;
+      }
     }
     function renderDependencyAlertRow(element) {
       if (!element) return;
@@ -13212,9 +13224,12 @@
       return readAutomaticRebalanceEpisode(localStorage.getItem(key));
     }
     function writeUsdtRebalanceEpisode(key, status, outcome) {
-      const serialized = JSON.stringify({ version: 1, status, outcome });
+      const attemptId = status === "in_flight" ? crypto.randomUUID() : void 0;
+      const reviewId = outcome === "reviewed_skipped" ? crypto.randomUUID() : void 0;
+      const serialized = JSON.stringify({ version: 1, status, outcome, attemptId, reviewId });
       localStorage.setItem(key, serialized);
       if (localStorage.getItem(key) !== serialized) throw new Error("Automatic transfer state could not be persisted");
+      return serialized;
     }
     async function readAuthoritativeUsdtRebalanceFlatState() {
       const [positions, basic, conditional] = await Promise.all([
@@ -13257,7 +13272,9 @@
     function hasRearmableAutomaticUsdtRebalanceEpisode() {
       for (let index = 0; index < localStorage.length; index += 1) {
         const key = localStorage.key(index);
-        if (key.startsWith(AUTOMATIC_USDT_REBALANCE_EPISODE_PREFIX) && !NON_CONSUMED_AUTOMATIC_USDT_REBALANCE_EPISODES.has(localStorage.getItem(key))) return true;
+        if (!key.startsWith(AUTOMATIC_USDT_REBALANCE_EPISODE_PREFIX)) continue;
+        const value = localStorage.getItem(key);
+        if (!NON_CONSUMED_AUTOMATIC_USDT_REBALANCE_EPISODES.has(value) && !/^\{"version":1,"status":"in_flight","attemptId":"[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}"\}$/.test(value)) return true;
       }
       return false;
     }
@@ -13275,6 +13292,7 @@
     }
     async function executeUsdtRebalancePlan(plan, accountKey, options) {
       let expectedBalances = plan.before;
+      let pendingTransfer = null;
       let completed = 0;
       try {
         for (const transfer of plan.transfers) {
@@ -13286,7 +13304,7 @@
           }
           if (await readUsdtRebalanceAccountKey() !== accountKey) throw new Error("Account identity changed");
           assertUsdtRebalanceLocalState(options);
-          writeUsdtRebalanceEpisode(accountKey, "in_flight");
+          pendingTransfer = writeUsdtRebalanceEpisode(accountKey, "in_flight");
           if (options.automatic) {
             setAutomaticUsdtRebalanceStatus(localizedText(
               `自动再平衡中 · ${completed + 1}/${plan.transfers.length} 笔`,
@@ -13303,8 +13321,13 @@
           expectedBalances = applyUsdtTransferToBalances(expectedBalances, transfer);
           await waitForUsdtRebalanceBalances(expectedBalances);
           writeUsdtRebalanceEpisode(accountKey, "consumed");
+          pendingTransfer = null;
         }
       } catch (error) {
+        if (pendingTransfer !== null && localStorage.getItem(accountKey) === pendingTransfer) {
+          pendingRebalanceReview = { accountKey, serialized: pendingTransfer };
+          if (!options.automatic) setAutomaticUsdtRebalanceStatus(PANEL_COPY.automaticRebalance.blocked);
+        }
         error.rebalanceCompleted = completed;
         throw error;
       }
@@ -13326,10 +13349,14 @@
         setAutomaticUsdtRebalanceStatus(PANEL_COPY.automaticRebalance.checkingAccount, void 0, true);
         assertUsdtRebalanceLocalState(options);
         const accountKey = await readUsdtRebalanceAccountKey();
+        if (signal.aborted || usdtRebalanceEligibilityEpoch !== epoch) return { status: "invalidated" };
+        pendingRebalanceReview = null;
         const record = readUsdtRebalanceEpisode(accountKey);
         if (record.status !== "active") {
           if (record.status === "in_flight" || record.status === "blocked") {
-            setAutomaticUsdtRebalanceStatus(PANEL_COPY.automaticRebalance.blocked);
+            showBlockedRebalanceReview(accountKey);
+          } else if (record.outcome === "reviewed_skipped") {
+            setAutomaticUsdtRebalanceStatus(PANEL_COPY.automaticRebalance.skipped);
           } else if (record.outcome === "automatic_completed") {
             setAutomaticUsdtRebalanceStatus(PANEL_COPY.automaticRebalance.completed);
           } else {
@@ -13348,6 +13375,56 @@
         }
         return executeUsdtRebalancePlan(plan, accountKey, options);
       }, signal);
+    }
+    function showBlockedRebalanceReview(accountKey) {
+      pendingRebalanceReview = { accountKey, serialized: localStorage.getItem(accountKey) };
+      setAutomaticUsdtRebalanceStatus(PANEL_COPY.automaticRebalance.blocked);
+    }
+    function reconcileRebalanceReview(review) {
+      if (pendingRebalanceReview !== review) return;
+      const current = localStorage.getItem(review.accountKey);
+      if (current === review.serialized) return;
+      pendingRebalanceReview = null;
+      let record;
+      try {
+        record = readAutomaticRebalanceEpisode(current);
+      } catch (error) {
+        setAutomaticUsdtRebalanceStatus(error instanceof SyntaxError ? PANEL_COPY.rebalanceErrors.invalidRecord : localizeKnownUiStatus(error.message));
+        return;
+      }
+      setAutomaticUsdtRebalanceStatus(record.outcome === "reviewed_skipped" ? PANEL_COPY.automaticRebalance.skipped : PANEL_COPY.automaticRebalance.reviewChanged);
+    }
+    async function skipReviewedRebalance() {
+      const review = pendingRebalanceReview;
+      if (!review || rebalanceReviewBusy) return;
+      rebalanceReviewBusy = true;
+      renderAutomaticUsdtRebalanceStatus(document.getElementById(AUTOMATIC_USDT_REBALANCE_STATUS_ID));
+      try {
+        const result = await withAccountOperationLock("exclusive", async () => {
+          const accountKey = await readUsdtRebalanceAccountKey();
+          if (pendingRebalanceReview !== review) return;
+          if (accountKey !== review.accountKey) {
+            pendingRebalanceReview = null;
+            setAutomaticUsdtRebalanceStatus(PANEL_COPY.rebalanceErrors.identityChanged);
+            return;
+          }
+          if (localStorage.getItem(accountKey) === review.serialized) {
+            writeUsdtRebalanceEpisode(accountKey, "consumed", "reviewed_skipped");
+          }
+          reconcileRebalanceReview(review);
+        }, null, false);
+        if (result?.status === "not_started" && pendingRebalanceReview === review) {
+          setAutomaticUsdtRebalanceStatus(PANEL_COPY.automaticRebalance.reviewBusy);
+        }
+      } catch (error) {
+        if (pendingRebalanceReview === review) {
+          const reason = error.name === "AbortError" ? "Binance 请求超时" : error.message;
+          setAutomaticUsdtRebalanceStatus(localizeKnownUiStatus(reason));
+        }
+      } finally {
+        rebalanceReviewBusy = false;
+        renderAutomaticUsdtRebalanceStatus(document.getElementById(AUTOMATIC_USDT_REBALANCE_STATUS_ID));
+      }
     }
     function startAutomaticUsdtRebalance(epoch) {
       if (usdtRebalanceTask) return usdtRebalanceTask;
@@ -13432,6 +13509,7 @@
       setLadderStatus(localizedText("正在读取账户再平衡计划", "Loading account rebalance plan"));
       try {
         const previewAccountKey = await readUsdtRebalanceAccountKey();
+        const previewEpisode = readUsdtRebalanceEpisode(previewAccountKey);
         await assertUsdtRebalanceTradingState();
         const initialBalances = await readCurrentUsdtRebalanceBalances();
         plan = planUsdtRebalance(initialBalances);
@@ -13449,7 +13527,13 @@
           if (accountKey !== previewAccountKey) throw new Error("Account identity changed after confirmation");
           const record = readUsdtRebalanceEpisode(accountKey);
           if (record.status === "in_flight" || record.status === "blocked") {
+            showBlockedRebalanceReview(accountKey);
             throw new Error("Previous transfer outcome requires account review");
+          }
+          if (record.outcome === "reviewed_skipped" && (previewEpisode.outcome !== record.outcome || previewEpisode.reviewId !== record.reviewId)) {
+            setAutomaticUsdtRebalanceStatus(PANEL_COPY.automaticRebalance.skipped);
+            setLadderStatus(PANEL_COPY.automaticRebalance.skipped);
+            return { status: "skipped" };
           }
           return executeUsdtRebalancePlan(plan, accountKey, { allowHidden: true });
         });
@@ -14506,6 +14590,7 @@
         `<button id="${USDT_REBALANCE_ACTION_ID}" type="button" data-usdt-rebalance="true" hidden title="${ui(USDT_REBALANCE_COPY.tooltip)}" style="flex:0 0 auto;height:18px;margin-left:8px;padding:0;border:0;background:transparent;color:var(--color-PrimaryYellow);font-size:13px;font-weight:500;line-height:18px;cursor:pointer;">${ui(PANEL_COPY.action.accountRebalance)}</button>`,
         "</div>",
         `<div id="${AUTOMATIC_USDT_REBALANCE_STATUS_ID}" hidden style="height:18px;margin-top:6px;color:${MUTED_TEXT_COLOR};font-size:13px;line-height:18px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;"></div>`,
+        `<button type="button" data-skip-rebalance hidden style="height:24px;margin-top:4px;padding:0 8px;border:1px solid ${CONTROL_BORDER_COLOR};border-radius:6px;font-size:12px;${NEUTRAL_CONTROL_STYLE}">${ui(PANEL_COPY.automaticRebalance.skipReviewed)}</button>`,
         `<div id="${DEPENDENCY_ALERT_ID}" role="alert" hidden style="height:18px;margin-top:6px;color:${INPUT_ERROR_COLOR};font-size:13px;font-weight:500;line-height:18px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;cursor:help;"></div>`
       ].join("");
       panelPositionInvalidated = true;
@@ -14673,6 +14758,10 @@
         if (cancelSymbolBtn) {
           if (cancelSymbolBtn.disabled || cancelSymbolBtn.getAttribute("aria-disabled") === "true") return;
           cancelCurrentSymbolOpenOrders();
+          return;
+        }
+        if (target.closest("[data-skip-rebalance]")) {
+          void skipReviewedRebalance();
           return;
         }
         const rebalanceBtn = target.closest("[data-usdt-rebalance]");
@@ -15282,6 +15371,9 @@
       }
     }, true);
     window.addEventListener("storage", (event) => {
+      if (pendingRebalanceReview && event.storageArea === localStorage && (event.key === pendingRebalanceReview.accountKey || event.key === null)) {
+        reconcileRebalanceReview(pendingRebalanceReview);
+      }
       if (event.key === DEPTH_PROFILE_ENABLED_KEY) {
         depthProfileEnabled = event.newValue !== "0";
         if (depthProfileEnabled) depthProfileFailedSymbol = null;
