@@ -135,7 +135,9 @@ If Binance renamed the asset or changed the stream, the native sound would retur
 in every tab, so both are reported through the panel's dependency alert:
 `sound-stream` when the trade sound plays three times while no page WebSocket has
 carried `ORDER_TRADE_UPDATE`, and `sound-asset` when another audio file plays
-within three seconds after three fills while the known path never played.
+within three seconds after three separate fills while the known path never played.
+Repeated `play()` calls after the same fill count once; Binance's audio helper calls
+`play()` twice per sound.
 `self.__BINANCE_ORDER_SOUND__.breaks()` lists the reports. `self.__BINANCE_ORDER_SOUND__.snapshot()` returns counts only:
 `ownFills`, `foreignFills`, `allowed`, `suppressed` and `unattributed`.
 
@@ -293,7 +295,7 @@ Host synchronization passes its already-validated geometry directly into the
 synchronous paint. A separately scheduled render still obtains a fresh geometry;
 no snapshot is retained across frames or scale changes.
 
-The userscript installs `core/binance-native-depth-source.js` at `document-start` and passively observes the native `/fapi/v1/rpiDepth?limit=1000` response and `{symbol}@rpiDepth@500ms` messages. It preserves Binance's original `fetch` result and WebSocket instances and never opens a second depth connection. `core/depth-profile-book.js` applies the observed `lastUpdateId`, `U`, `u`, and `pu` sequence contract and treats quantities as absolute values; zero removes a price level. The first buffered event may connect to a snapshot either by covering `lastUpdateId` within `U..u` or by naming that exact snapshot ID in `pu`; every later non-stale event must name the preceding event's `u` in `pu`. The profile keeps every active price accumulated from the native stream and defers pixel-row aggregation to rendering, so distant levels are not discarded by the snapshot limit. Rendering remains sparse: a row is painted only when at least one real price level maps to that chart pixel. `core/depth-profile-session.js` only subscribes the active symbol to that page-owned source. A sequence gap waits for Binance's native resynchronization instead of issuing a userscript-owned retry request, while a changed native RPI contract fails the profile explicitly without blocking Binance's own request.
+The userscript installs `core/binance-native-depth-source.js` at `document-start` and passively observes the native `/fapi/v1/rpiDepth?limit=1000` response and `{symbol}@rpiDepth@500ms` messages. It preserves Binance's original `fetch` result and WebSocket instances and never opens a second depth connection. `core/depth-profile-book.js` applies the observed `lastUpdateId`, `U`, `u`, and `pu` sequence contract and treats quantities as absolute values; zero removes a price level. The first buffered event may connect to a snapshot either by covering `lastUpdateId` within `U..u` or by naming that exact snapshot ID in `pu`; every later non-stale event must name the preceding event's `u` in `pu`. The profile keeps every active price accumulated from the native stream and defers pixel-row aggregation to rendering, so distant levels are not discarded by the snapshot limit. Rendering remains sparse: a row is painted only when at least one real price level maps to that chart pixel. `core/depth-profile-session.js` only subscribes the active symbol to that page-owned source. Each observed snapshot request resets the book, and only the latest request's response or failure may apply (a newer request with an unsupported contract also supersedes earlier ones); overlapping requests can settle out of order, and a superseded older snapshot would otherwise turn the next continuous event into a false gap. A sequence gap waits for Binance's native resynchronization instead of issuing a userscript-owned retry request, while a changed native RPI contract fails the profile explicitly without blocking Binance's own request.
 
 The session must stop and invalidate old work on symbol change, non-trading routes, hidden documents, and `pagehide`. The overlay canvas uses `pointer-events: none`; only its compact collapse control may receive pointer input. Do not connect this visualization book to ladder pricing or any trading decision.
 
@@ -706,6 +708,8 @@ Do not bump for docs-only changes.
 
 Do not infer trading semantics from stale DOM or old symbol state. Anything involving quantity rules must be derived from the current symbol.
 
+Quantity rules come from `/fapi/v1/exchangeInfo` and age with the open tab. After ten minutes a panel render refreshes the current symbol's rules without blocking clicks, which keep using the last loaded rules; a failed refresh keeps them, logs the failure and retries after the five-second cooldown. A response without the LOT_SIZE `minQty` and `stepSize` is a failed load, never cached rules. A ladder waiting for a rules request stops on Stop; the shared request finishes in the background. Rules older than one hour are unusable, so quantity shows as loading and clicks and ladders refuse to order until a refresh succeeds. Binance ignores the `symbol` parameter and returns every contract; only the requested symbol is cached.
+
 Live DOM/source evidence, DevTools prototypes, state-based browser validation,
 and the evidence report contract are owned by
 `docs/binance-orderbook-trade-ui-automation.md`.
@@ -881,7 +885,9 @@ row props are checked directly. This is a React 18.2 adapter, not a public Binan
 extension contract; changed host contracts must remain unavailable for cancellation.
 
 Capacity recovery snapshots each selected row's symbol, order ID and client order ID from its native
-React owner. Before each click, reacquire the current Basic row and verify its direction and identity.
+React owner. Resolve the row host and each owner through their current committed Fibers: React 18.2
+keeps the host's attached Fiber from instance creation, and bailouts keep earlier return links, so
+that chain can report fills from an older commit and overstate releasable quantity. Before each click, reacquire the current Basic row and verify its direction and identity.
 The full display key prunes layout checks, while a price or quantity change requires a complete-list lookup by ID.
 Allow at most two native cancellations in flight. The observed USD-M Basic endpoint is
 `POST /bapi/futures/v1/private/future/order/cancel-order` (manual AINUSDT cancellation, 2026-11-07).
@@ -927,7 +933,7 @@ When selecting account-order tabs, scope to the bottom account-orders tab group.
 
 When a pane is found through `aria-controls`, confirm it contains current-orders controls such as `隐藏其他合约` or `全撤`. Binance may reuse pane ids in unrelated tab systems.
 
-Find `全撤` / `Cancel All` only as a visible, enabled native button inside the verified current-orders scope. Do not depend on Binance utility classes such as `cursor-pointer`; the page's native button classes can change independently of its label and role.
+Find `全撤` / `Cancel All` only as a visible, enabled native button inside the verified current-orders scope. Do not depend on Binance utility classes such as `cursor-pointer`; the page's native button classes can change independently of its label and role. The Conditional sub-tab has a button with the same label, so the gates after every wait, including the last one before the click, must still find Basic selected. Once the workflow has seen the sub-tabs, their temporary absence (for example during a re-render) does not count as Basic. When the workflow ends, it restores the original sub-tab only while Basic is still selected; a sub-tab the user selected meanwhile stays.
 
 SVG action controls need separate treatment from normal buttons. A visible Binance SVG can have `getClientRects()` dimensions without `offsetWidth` / `offsetHeight`, and the SVG itself may not expose a native `.click()` method. If no clickable ancestor exists, dispatch a bubbling `MouseEvent("click")` and verify the live page state changes.
 

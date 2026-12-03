@@ -3,7 +3,7 @@
 // @namespace    binance.orderbook.trade
 // @icon         data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2064%2064%22%3E%3Crect%20width%3D%2264%22%20height%3D%2264%22%20rx%3D%2214%22%20fill%3D%22%23f0b90b%22%2F%3E%3Ctext%20x%3D%2232%22%20y%3D%2249%22%20text-anchor%3D%22middle%22%20font-family%3D%22Arial%2C%20sans-serif%22%20font-size%3D%2242%22%20font-weight%3D%22800%22%20fill%3D%22%23111827%22%3EJ%3C%2Ftext%3E%3C%2Fsvg%3E
 // @icon64       data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2064%2064%22%3E%3Crect%20width%3D%2264%22%20height%3D%2264%22%20rx%3D%2214%22%20fill%3D%22%23f0b90b%22%2F%3E%3Ctext%20x%3D%2232%22%20y%3D%2249%22%20text-anchor%3D%22middle%22%20font-family%3D%22Arial%2C%20sans-serif%22%20font-size%3D%2242%22%20font-weight%3D%22800%22%20fill%3D%22%23111827%22%3EJ%3C%2Ftext%3E%3C%2Fsvg%3E
-// @version      2.7.260
+// @version      2.7.270
 // @author       jackhai9
 // @description  单击订单簿价格，按当前开仓/平仓 tab 自动填数量并执行下单，内置数量倍率面板
 // @match        https://www.binance.com/*/futures/*
@@ -4952,6 +4952,7 @@
     return {
       symbol,
       book: createDepthProfileBook(symbol),
+      snapshotRequest: null,
       profile: null,
       profileUpdateId: null,
       profileBuildCount: 0,
@@ -5039,16 +5040,20 @@
       const record = ensureRecord(symbol);
       cancelPendingProfile(record);
       record.book = createDepthProfileBook(symbol);
+      record.snapshotRequest = {};
       clearProfile(record);
       notifyStatus(record, "synchronizing");
       for (const [otherSymbol, otherRecord] of records) {
         if (otherSymbol !== symbol && otherRecord.subscribers.size === 0) records.delete(otherSymbol);
       }
-      return record;
+      return { record, request: record.snapshotRequest };
     }
-    function acceptSnapshot(symbol, payload) {
-      if (restored) return;
-      const record = ensureRecord(symbol);
+    function isLatestSnapshot({ record, request }) {
+      return !restored && records.get(record.symbol) === record && record.snapshotRequest === request;
+    }
+    function acceptSnapshot(snapshot, payload) {
+      if (!isLatestSnapshot(snapshot)) return;
+      const { record } = snapshot;
       try {
         const ready = applyDepthProfileSnapshot(record.book, payload);
         if (ready) publishCurrentBook(record);
@@ -5123,8 +5128,12 @@
           failAll(error);
         }
         const symbol = observation?.symbol || null;
-        if (observation?.error) failRecord(ensureRecord(symbol), observation.error);
-        else if (symbol) beginSnapshot(symbol);
+        let snapshot = null;
+        if (observation?.error) {
+          const record = ensureRecord(symbol);
+          record.snapshotRequest = {};
+          failRecord(record, observation.error);
+        } else if (symbol) snapshot = beginSnapshot(symbol);
         let result;
         try {
           result = Reflect.apply(target, receiver, args);
@@ -5132,16 +5141,16 @@
           if (symbol) failRecord(ensureRecord(symbol), error);
           throw error;
         }
-        if (symbol && !observation.error) {
+        if (snapshot) {
           Promise.resolve(result).then((response) => {
             if (!response?.ok) {
               throw new Error(`Binance native RPI depth snapshot HTTP ${response?.status}`);
             }
             return response.clone().json();
           }).then(
-            (payload) => acceptSnapshot(symbol, payload),
+            (payload) => acceptSnapshot(snapshot, payload),
             (error) => {
-              if (!restored) failRecord(ensureRecord(symbol), error);
+              if (isLatestSnapshot(snapshot)) failRecord(snapshot.record, error);
             }
           );
         }
@@ -5857,6 +5866,73 @@
     return null;
   }
 
+  // src/binance-orderbook-trade/dom/react-current-fiber.js
+  var HOST_ROOT = 3;
+  var PLACEMENT_OR_HYDRATING = 2 | 4096;
+  function nearestMounted(fiber) {
+    let node = fiber;
+    let nearest = fiber;
+    while (node) {
+      if (!fiber.alternate && node.flags & PLACEMENT_OR_HYDRATING) nearest = node.return;
+      if (!node.return) return node.tag === HOST_ROOT ? nearest : null;
+      node = node.return;
+    }
+    return null;
+  }
+  function findCurrentReactFiber(fiber) {
+    if (!fiber) return null;
+    const alternate = fiber.alternate;
+    if (!alternate) return nearestMounted(fiber) === fiber ? fiber : null;
+    let a = fiber;
+    let b = alternate;
+    while (a.return) {
+      const parentA = a.return;
+      const parentB = parentA.alternate;
+      if (!parentB) {
+        if (!parentA.return) break;
+        a = b = parentA.return;
+        continue;
+      }
+      if (parentA.child === parentB.child) {
+        for (let child = parentA.child; child; child = child.sibling) {
+          if (child === a || child === b) {
+            if (nearestMounted(parentA) !== parentA) return null;
+            return child === a ? fiber : alternate;
+          }
+        }
+        return null;
+      }
+      if (a.return !== b.return) {
+        a = parentA;
+        b = parentB;
+      } else {
+        let found = false;
+        for (const parent of [parentA, parentB]) {
+          for (let child = parent.child; child; child = child.sibling) {
+            if (child !== a && child !== b) continue;
+            const other = parent === parentA ? parentB : parentA;
+            [a, b] = child === a ? [parent, other] : [other, parent];
+            found = true;
+            break;
+          }
+          if (found) break;
+        }
+        if (!found) return null;
+      }
+      if (a.alternate !== b) return null;
+    }
+    if (a.tag !== HOST_ROOT) return null;
+    if (a.stateNode.current === a) return fiber;
+    return a.stateNode.current === b ? alternate : null;
+  }
+  function readCurrentHostFiber(host) {
+    if (!host.isConnected) return null;
+    const keys = Object.keys(host).filter((key) => key.startsWith("__reactFiber$"));
+    if (keys.length !== 1) return null;
+    const current = findCurrentReactFiber(host[keys[0]]);
+    return current?.tag === 5 && current.stateNode === host ? current : null;
+  }
+
   // src/binance-orderbook-trade/dom/open-order-rows.js
   var MIN_OPEN_ORDER_COLUMNS = 10;
   function getVisibleDirectChildren(element, isVisibleElement) {
@@ -5942,8 +6018,11 @@
     return parts.join("");
   }
   function readNativeOrderProps(row, symbol) {
-    const fiberKey = Object.keys(row).find((key) => key.startsWith("__reactFiber$"));
-    for (let owner = row[fiberKey]?.return; owner && !owner.stateNode?.nodeType; owner = owner.return) {
+    const host = readCurrentHostFiber(row);
+    if (!host) throw new Error("无法确认原生订单编号，已停止撤单");
+    for (let ancestor = host.return; ancestor && !ancestor.stateNode?.nodeType; ancestor = ancestor.return) {
+      const owner = findCurrentReactFiber(ancestor);
+      if (!owner) throw new Error("无法确认原生订单编号，已停止撤单");
       const props = owner.memoizedProps;
       if (props?.orderId == null || props.symbol !== symbol) continue;
       const previous = owner.alternate?.memoizedProps;
@@ -5968,73 +6047,6 @@
     const remainingQty = subtractDecimalStrings(origQty, filledQty);
     if (remainingQty === null) throw new Error("原生订单数量不一致，已停止撤单");
     return { symbol, orderId, clientOrderId, origQty, executedQty: filledQty, remainingQty };
-  }
-
-  // src/binance-orderbook-trade/dom/react-current-fiber.js
-  var HOST_ROOT = 3;
-  var PLACEMENT_OR_HYDRATING = 2 | 4096;
-  function nearestMounted(fiber) {
-    let node = fiber;
-    let nearest = fiber;
-    while (node) {
-      if (!fiber.alternate && node.flags & PLACEMENT_OR_HYDRATING) nearest = node.return;
-      if (!node.return) return node.tag === HOST_ROOT ? nearest : null;
-      node = node.return;
-    }
-    return null;
-  }
-  function findCurrentReactFiber(fiber) {
-    if (!fiber) return null;
-    const alternate = fiber.alternate;
-    if (!alternate) return nearestMounted(fiber) === fiber ? fiber : null;
-    let a = fiber;
-    let b = alternate;
-    while (a.return) {
-      const parentA = a.return;
-      const parentB = parentA.alternate;
-      if (!parentB) {
-        if (!parentA.return) break;
-        a = b = parentA.return;
-        continue;
-      }
-      if (parentA.child === parentB.child) {
-        for (let child = parentA.child; child; child = child.sibling) {
-          if (child === a || child === b) {
-            if (nearestMounted(parentA) !== parentA) return null;
-            return child === a ? fiber : alternate;
-          }
-        }
-        return null;
-      }
-      if (a.return !== b.return) {
-        a = parentA;
-        b = parentB;
-      } else {
-        let found = false;
-        for (const parent of [parentA, parentB]) {
-          for (let child = parent.child; child; child = child.sibling) {
-            if (child !== a && child !== b) continue;
-            const other = parent === parentA ? parentB : parentA;
-            [a, b] = child === a ? [parent, other] : [other, parent];
-            found = true;
-            break;
-          }
-          if (found) break;
-        }
-        if (!found) return null;
-      }
-      if (a.alternate !== b) return null;
-    }
-    if (a.tag !== HOST_ROOT) return null;
-    if (a.stateNode.current === a) return fiber;
-    return a.stateNode.current === b ? alternate : null;
-  }
-  function readCurrentHostFiber(host) {
-    if (!host.isConnected) return null;
-    const keys = Object.keys(host).filter((key) => key.startsWith("__reactFiber$"));
-    if (keys.length !== 1) return null;
-    const current = findCurrentReactFiber(host[keys[0]]);
-    return current?.tag === 5 && current.stateNode === host ? current : null;
   }
 
   // src/binance-orderbook-trade/dom/open-orders-pagination.js
@@ -6869,6 +6881,7 @@
     let orderUpdates = 0;
     let tradeSoundPlays = 0;
     let lastSoundingFillAt = -Infinity;
+    let soundingFills = 0;
     const soundsAfterFills = /* @__PURE__ */ new Map();
     function report(reason, detail) {
       if (reported.has(reason)) return;
@@ -6880,10 +6893,13 @@
     function noteOtherAudio(element) {
       if (tradeSoundPlays > 0 || view.Date.now() - lastSoundingFillAt > SOUND_AFTER_FILL_MS) return;
       const { pathname } = new URL(element.currentSrc || element.src, view.location.href);
-      const count = (soundsAfterFills.get(pathname) ?? 0) + 1;
-      soundsAfterFills.set(pathname, count);
-      if (count === RENAMED_SOUND_LIMIT) {
-        report("sound-asset", `${pathname} played after ${count} fills while ${TRADE_SOUND_PATH.source} never played`);
+      const followed = soundsAfterFills.get(pathname) ?? { fills: 0, lastFill: 0 };
+      if (followed.lastFill === soundingFills) return;
+      followed.fills += 1;
+      followed.lastFill = soundingFills;
+      soundsAfterFills.set(pathname, followed);
+      if (followed.fills === RENAMED_SOUND_LIMIT) {
+        report("sound-asset", `${pathname} played after ${followed.fills} fills while ${TRADE_SOUND_PATH.source} never played`);
       }
     }
     function observeFrame(event) {
@@ -6891,7 +6907,10 @@
       const update = JSON.parse(event.data).data;
       if (update?.e !== "ORDER_TRADE_UPDATE") return;
       orderUpdates += 1;
-      if (SOUND_STATUSES.has(update.o?.X)) lastSoundingFillAt = view.Date.now();
+      if (SOUND_STATUSES.has(update.o?.X)) {
+        lastSoundingFillAt = view.Date.now();
+        soundingFills += 1;
+      }
       scope.recordOrderUpdate(update.o);
       if (event.isTrusted && accountSockets.has(this)) observeCancellation?.(update.o);
     }
@@ -7700,6 +7719,9 @@
       ["准备撤单时未找到当前委托面板", "Open Orders panel was not found while preparing cancellation"],
       ["准备撤单时未确认仅显示当前交易对挂单", "Could not confirm this-symbol-only orders while preparing cancellation"],
       ["准备撤单时未找到全撤按钮", "Cancel All was not found while preparing cancellation"],
+      ["准备撤单时当前委托已离开基础单", "Open Orders left the Basic tab while preparing cancellation"],
+      ["读取挂单时当前委托已离开基础单", "Open Orders left the Basic tab while reading orders"],
+      ["等待撤单完成时当前委托已离开基础单", "Open Orders left the Basic tab while waiting for cancellation"],
       ["撤单确认弹窗已打开", "Cancellation confirmation opened"],
       ["撤单确认弹窗结构异常，未执行弹窗操作", "Cancellation dialog changed; no dialog action was taken"],
       ["未能准备撤单图表保存，未执行撤单", "Could not prepare chart saving; cancellation was not executed"],
@@ -9191,7 +9213,7 @@
       if (state.status === "flat") throw createClosePositionCompletedError();
       return state;
     }
-    async function buildLadderPlan(actionType, expectedContext = null) {
+    async function buildLadderPlan(actionType, expectedContext = null, abortSignal = null) {
       const spec = getLadderActionSpec2(actionType);
       if (!spec) throw new Error("未知阶梯动作");
       const startSymbol = getCurrentSymbol();
@@ -9246,7 +9268,7 @@
           `订单簿${spec.priceSide === "BID" ? "买盘" : "卖盘"}不足 ${levels} 档，档幅 ${ladderStep}`
         );
       }
-      const rules = await ensureRules(startSymbol);
+      const rules = await waitForPromiseOrAbort(ensureRules(startSymbol), abortSignal);
       if (getCurrentSymbol() !== startSymbol) {
         throw new Error("读取交易规则时交易对已变化，已停止");
       }
@@ -10046,7 +10068,7 @@
         return { skipReason: "mark_price_unavailable" };
       }
       const price = bid && ask ? [bid, ask, markPrice].reduce((lowest, value) => compareDecimalStrings(value, lowest) < 0 ? value : lowest) : null;
-      const rules = rulesCache[plan.symbol];
+      const rules = getCachedRules(plan.symbol);
       const qty = price && raiseQtyToMarketNotional({
         qty: order.qty,
         minNotional: rules?.minNotional,
@@ -10072,7 +10094,7 @@
       return localizedText(` · 本轮吃单改为挂单：${zhReason}`, ` · Taker orders placed as Post Only: ${enReason}`);
     }
     async function executeLadderTakerOrder(plan, order, orderIndex, setExecutionStatus, abortSignal, takerBudget) {
-      const rules = rulesCache[plan.symbol];
+      const rules = getCachedRules(plan.symbol);
       if (!rules?.marketMinQty || !rules.marketStepSize || !rules.marketMaxQty) return { status: "skipped", reason: "rules_missing" };
       const takerQuantity = resolveTakerQuantity(plan, order);
       if (takerQuantity.skipReason) return { status: "skipped", reason: takerQuantity.skipReason };
@@ -11121,6 +11143,11 @@
         abortSignal
       );
     }
+    function isOpenOrdersBasicSubTabSelected(root, hasSubTabs) {
+      const basicTab = findOpenOrdersBasicSubTab2(root);
+      if (!basicTab) return !hasSubTabs && !findOpenOrdersConditionalSubTab2(root);
+      return basicTab.getAttribute("aria-selected") === "true";
+    }
     async function activateOpenOrdersBasicSubTab(root, abortSignal = null) {
       throwIfAborted(abortSignal);
       const previousSubTabIdentity = getOpenOrdersSubTabIdentity2(findSelectedOpenOrdersSubTab2(root));
@@ -11128,11 +11155,12 @@
       if (!basicTab) {
         return {
           ready: !findOpenOrdersConditionalSubTab2(root),
-          previousSubTabIdentity
+          previousSubTabIdentity,
+          hasSubTabs: false
         };
       }
       if (basicTab.getAttribute("aria-selected") === "true") {
-        return { ready: true, previousSubTabIdentity };
+        return { ready: true, previousSubTabIdentity, hasSubTabs: true };
       }
       throwIfAborted(abortSignal);
       basicTab.click();
@@ -11143,7 +11171,8 @@
       }, 2200, abortSignal);
       return {
         ready: Boolean(selectedBasicTab),
-        previousSubTabIdentity
+        previousSubTabIdentity,
+        hasSubTabs: true
       };
     }
     async function restoreOpenOrdersSubTab(previousSubTabIdentity, symbol = null) {
@@ -11252,7 +11281,7 @@
         getCheckboxCheckedState(checkbox)
       );
     }
-    async function waitForCurrentSymbolOpenOrdersCleared(root, symbol) {
+    async function waitForCurrentSymbolOpenOrdersCleared(root, symbol, hasSubTabs) {
       const deadline = Date.now() + LADDER_REPLACE_OPEN_ORDERS_CLEAR_TIMEOUT_MS;
       let currentRoot = root;
       let clearCandidateSince = null;
@@ -11275,6 +11304,9 @@
           } else if (!isOpenOrdersScopeConfirmedForSymbol(currentRoot, symbol)) {
             clearCandidateSince = null;
             lastStatus = "symbol_filter_not_confirmed";
+          } else if (!isOpenOrdersBasicSubTabSelected(currentRoot, hasSubTabs)) {
+            clearCandidateSince = null;
+            lastStatus = "basic_tab_not_ready";
           } else {
             lastStatus = "not_cleared";
             const openOrdersCount = getOpenOrdersTabCount();
@@ -12212,6 +12244,7 @@
         }
         const basicSubTabState = await activateOpenOrdersBasicSubTab(openOrdersScope);
         previousOpenOrdersSubTabIdentity = basicSubTabState.previousSubTabIdentity;
+        const { hasSubTabs } = basicSubTabState;
         if (!basicSubTabState.ready || !isCurrentObservedSymbol(symbol)) {
           const message = "未找到当前委托基础单";
           setLadderStatus(message);
@@ -12242,6 +12275,12 @@
           setLadderStatus(message);
           return { ok: false, status: "symbol_changed", message };
         }
+        const evidenceScope = getActiveOpenOrdersScope2();
+        if (!evidenceScope || !isOpenOrdersBasicSubTabSelected(evidenceScope, hasSubTabs)) {
+          const message = "读取挂单时当前委托已离开基础单";
+          setLadderStatus(message);
+          return { ok: false, status: "basic_tab_not_ready", message };
+        }
         if (!openOrdersEvidence.hasOrders) {
           setLadderStatus(localizedText("当前交易对无挂单", "No open orders for this symbol"));
           return { ok: true, status: "no_orders" };
@@ -12270,6 +12309,11 @@
           setLadderStatus(message);
           return { ok: false, status: "symbol_filter_not_confirmed", message };
         }
+        if (!isOpenOrdersBasicSubTabSelected(openOrdersScope, hasSubTabs)) {
+          const message = "准备撤单时当前委托已离开基础单";
+          setLadderStatus(message);
+          return { ok: false, status: "basic_tab_not_ready", message };
+        }
         cancelAllButton = findCurrentSymbolCancelAllButton(openOrdersScope);
         if (!cancelAllButton) {
           const message = "准备撤单时未找到全撤按钮";
@@ -12285,6 +12329,11 @@
         openOrdersScope = await waitForActiveOpenOrdersScope();
         if (!isCurrentObservedSymbol(symbol) || !openOrdersScope || !isOpenOrdersScopeConfirmedForSymbol(openOrdersScope, symbol)) {
           throw new Error("Current-symbol orders scope changed while waiting for chart marker saves");
+        }
+        if (!isOpenOrdersBasicSubTabSelected(openOrdersScope, hasSubTabs)) {
+          const message = "准备撤单时当前委托已离开基础单";
+          setLadderStatus(message);
+          return { ok: false, status: "basic_tab_not_ready", message };
         }
         cancelAllButton = findCurrentSymbolCancelAllButton(openOrdersScope);
         if (!cancelAllButton) throw new Error("Cancel control changed while waiting for chart marker saves");
@@ -12345,7 +12394,7 @@
           setLadderStatus(message);
           return { ok: false, status: "scope_not_found", message };
         }
-        const clearResult = await waitForCurrentSymbolOpenOrdersCleared(openOrdersScope, symbol);
+        const clearResult = await waitForCurrentSymbolOpenOrdersCleared(openOrdersScope, symbol, hasSubTabs);
         openOrdersScope = clearResult.root || openOrdersScope;
         if (!clearResult.ok) {
           if (clearResult.status === "symbol_changed") {
@@ -12362,6 +12411,11 @@
             const message2 = "等待撤单完成时未确认仅显示当前交易对挂单";
             setLadderStatus(message2);
             return { ok: false, status: "symbol_filter_not_confirmed", message: message2 };
+          }
+          if (clearResult.status === "basic_tab_not_ready") {
+            const message2 = "等待撤单完成时当前委托已离开基础单";
+            setLadderStatus(message2);
+            return { ok: false, status: "basic_tab_not_ready", message: message2 };
           }
           const message = waitUntilCleared ? "当前交易对挂单仍存在，已停止重新挂单" : "当前交易对挂单仍存在，撤单未完成";
           setLadderStatus(message);
@@ -12381,6 +12435,8 @@
         let temporaryUiRestoreSucceeded = true;
         if (restoreTemporaryUiState && isCurrentObservedSymbol(symbol)) {
           openOrdersScope = await waitForActiveOpenOrdersScope();
+          const selectedSubTab = openOrdersScope ? findSelectedOpenOrdersSubTab2(openOrdersScope) : null;
+          const userSelectedSubTab = Boolean(selectedSubTab) && selectedSubTab !== findOpenOrdersBasicSubTab2(openOrdersScope);
           if (openOrdersScope && symbolFilterOriginalChecked === false) {
             const restored = await restoreOpenOrdersSymbolFilter(openOrdersScope, symbolFilterOriginalChecked, symbol);
             if (!restored) {
@@ -12388,7 +12444,7 @@
               setLadderStatus(localizedText("未能恢复隐藏其他合约状态", "Could not restore Hide Other Symbols"));
             }
           }
-          if (previousOpenOrdersSubTabIdentity) {
+          if (previousOpenOrdersSubTabIdentity && !userSelectedSubTab) {
             temporaryUiRestoreSucceeded = await restoreOpenOrdersSubTab(previousOpenOrdersSubTabIdentity, symbol) && temporaryUiRestoreSucceeded;
           }
           if (isCurrentObservedSymbol(symbol)) {
@@ -12759,7 +12815,7 @@
         assertContext: assertLadderExecutionContext,
         buildPlan: async (positionQty) => {
           const context = expectedContext === null ? null : { ...expectedContext, closePositionQty: positionQty };
-          const plan = await buildLadderPlan(actionType, context);
+          const plan = await buildLadderPlan(actionType, context, abortSignal);
           if (expectedContext === null) {
             expectedContext = { ...createLadderExpectedContext(plan), optionContext: plan.optionContext };
           }
@@ -12820,7 +12876,7 @@
         throwIfAborted(abortSignal);
         let plan = null;
         try {
-          plan = await buildLadderPlan(actionType, replacementContext);
+          plan = await buildLadderPlan(actionType, replacementContext, abortSignal);
           setLadderPlannedOrders(progress, plan.orders.length);
           throwIfAborted(abortSignal);
           setExecutionStatus(formatLadderPlanStatus(plan), formatLadderPlanDetail(plan));
@@ -13865,25 +13921,48 @@
     let rulesInflight = {};
     let rulesFailedUntil = {};
     const RULES_RETRY_COOLDOWN_MS = 5e3;
+    const RULES_REFRESH_AGE_MS = 10 * 60 * 1e3;
+    const RULES_MAX_USABLE_AGE_MS = 60 * 60 * 1e3;
+    function getCachedRules(symbol) {
+      const cached = symbol ? rulesCache[symbol] : null;
+      return cached && Date.now() - cached.fetchedAt < RULES_MAX_USABLE_AGE_MS ? cached.rules : null;
+    }
+    function needsRulesRefresh(symbol) {
+      const cached = rulesCache[symbol];
+      return !cached || Date.now() - cached.fetchedAt >= RULES_REFRESH_AGE_MS;
+    }
     async function ensureRules(symbol) {
-      if (!symbol || rulesCache[symbol]) return rulesCache[symbol];
+      if (!symbol) return null;
+      const usable = getCachedRules(symbol);
+      if (!needsRulesRefresh(symbol)) return usable;
+      const refresh = refreshRules(symbol);
+      return usable || refresh;
+    }
+    function refreshRules(symbol) {
       if (rulesInflight[symbol]) return rulesInflight[symbol];
-      if (rulesFailedUntil[symbol] > Date.now()) return null;
+      if (rulesFailedUntil[symbol] > Date.now()) return Promise.resolve(null);
       const promise = (async () => {
         try {
           const resp = await fetch(`https://fapi.binance.com/fapi/v1/exchangeInfo?symbol=${symbol}`);
           if (!resp.ok) {
             rulesFailedUntil[symbol] = Date.now() + RULES_RETRY_COOLDOWN_MS;
+            err("exchangeInfo HTTP failure:", symbol, resp.status);
             return null;
           }
           const data = await resp.json();
           const sInfo = data.symbols?.find((s) => s.symbol === symbol);
           if (!sInfo) {
             rulesFailedUntil[symbol] = Date.now() + RULES_RETRY_COOLDOWN_MS;
+            err("exchangeInfo has no rules for", symbol);
             return null;
           }
           const filters = sInfo.filters || [];
           const lot = filters.find((f) => f.filterType === "LOT_SIZE") || {};
+          if (!lot.minQty || !lot.stepSize) {
+            rulesFailedUntil[symbol] = Date.now() + RULES_RETRY_COOLDOWN_MS;
+            err("exchangeInfo has an incomplete LOT_SIZE for", symbol, lot);
+            return null;
+          }
           const marketLot = filters.find((f) => f.filterType === "MARKET_LOT_SIZE") || {};
           const minN = filters.find((f) => f.filterType === "MIN_NOTIONAL") || {};
           const entry = {
@@ -13894,12 +13973,13 @@
             marketMaxQty: marketLot.maxQty ? String(marketLot.maxQty) : null,
             minNotional: minN.notional ? String(minN.notional) : null
           };
-          rulesCache[symbol] = entry;
+          rulesCache[symbol] = { rules: entry, fetchedAt: Date.now() };
           delete rulesFailedUntil[symbol];
           log("exchangeInfo:", symbol, entry);
           return entry;
-        } catch (_e) {
+        } catch (error) {
           rulesFailedUntil[symbol] = Date.now() + RULES_RETRY_COOLDOWN_MS;
+          err("exchangeInfo request failed:", symbol, error);
           return null;
         } finally {
           delete rulesInflight[symbol];
@@ -13942,7 +14022,7 @@
       return normalizeDecimalString(fromAppData);
     }
     function getQtyRuleContext(symbol, tradeMode, priceOverride) {
-      const rules = symbol ? rulesCache[symbol] : null;
+      const rules = getCachedRules(symbol);
       if (!rules) return { status: "pending" };
       const orderType = getCurrentOrderType();
       const isMarketOrder = orderType.includes("MARKET");
@@ -14973,8 +15053,8 @@
       const panel = ensurePanel();
       const input = panel.querySelector(`#${INPUT_ID}`);
       const symbol = getCurrentSymbol() || "-";
-      if (symbol !== "-" && !rulesCache[symbol]) {
-        ensureRules(symbol).then((rules) => {
+      if (symbol !== "-" && needsRulesRefresh(symbol)) {
+        refreshRules(symbol).then((rules) => {
           if (rules) scheduleRenderPanel();
         });
       }
@@ -15166,7 +15246,7 @@
       if (!precision) throw new Error("未识别价格精度");
       const qtyRuleContext = getQtyRuleContext(symbol, tradeMode, priceOverride);
       if (qtyRuleContext.status !== "ready" || !qtyRuleContext.effectiveMinQty) {
-        if (symbol && !rulesCache[symbol]) ensureRules(symbol);
+        if (symbol && needsRulesRefresh(symbol)) refreshRules(symbol);
         return null;
       }
       const multiplier = loadMultiplier(tradeMode, symbol, precision);

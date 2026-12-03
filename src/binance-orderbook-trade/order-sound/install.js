@@ -38,6 +38,8 @@ export function installFillSoundScope(view, observeCancellation, onContractBreak
   let orderUpdates = 0;
   let tradeSoundPlays = 0;
   let lastSoundingFillAt = -Infinity;
+  let soundingFills = 0;
+  /** pathname -> { fills, lastFill }: distinct fills each path has followed. */
   const soundsAfterFills = new Map();
 
   /** Each mismatch is reported once; the native sound keeps playing in every tab. */
@@ -53,15 +55,19 @@ export function installFillSoundScope(view, observeCancellation, onContractBreak
   /**
    * The asset path is matched exactly, so a renamed file would silently sound in
    * every tab. Another audio file that keeps following fills while the known one
-   * never plays is that renamed file.
+   * never plays is that renamed file. One fill can produce several play() calls,
+   * so each path counts the latest fill at most once.
    */
   function noteOtherAudio(element) {
     if (tradeSoundPlays > 0 || view.Date.now() - lastSoundingFillAt > SOUND_AFTER_FILL_MS) return;
     const { pathname } = new URL(element.currentSrc || element.src, view.location.href);
-    const count = (soundsAfterFills.get(pathname) ?? 0) + 1;
-    soundsAfterFills.set(pathname, count);
-    if (count === RENAMED_SOUND_LIMIT) {
-      report('sound-asset', `${pathname} played after ${count} fills while ${TRADE_SOUND_PATH.source} never played`);
+    const followed = soundsAfterFills.get(pathname) ?? { fills: 0, lastFill: 0 };
+    if (followed.lastFill === soundingFills) return;
+    followed.fills += 1;
+    followed.lastFill = soundingFills;
+    soundsAfterFills.set(pathname, followed);
+    if (followed.fills === RENAMED_SOUND_LIMIT) {
+      report('sound-asset', `${pathname} played after ${followed.fills} fills while ${TRADE_SOUND_PATH.source} never played`);
     }
   }
 
@@ -70,7 +76,10 @@ export function installFillSoundScope(view, observeCancellation, onContractBreak
     const update = JSON.parse(event.data).data;
     if (update?.e !== 'ORDER_TRADE_UPDATE') return;
     orderUpdates += 1;
-    if (SOUND_STATUSES.has(update.o?.X)) lastSoundingFillAt = view.Date.now();
+    if (SOUND_STATUSES.has(update.o?.X)) {
+      lastSoundingFillAt = view.Date.now();
+      soundingFills += 1;
+    }
     scope.recordOrderUpdate(update.o);
     if (event.isTrusted && accountSockets.has(this)) observeCancellation?.(update.o);
   }

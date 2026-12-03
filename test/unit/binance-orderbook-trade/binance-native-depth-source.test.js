@@ -1307,3 +1307,62 @@ test('user constructs native sockets through a cached constructor after restorat
   assert.deepEqual(events.statuses, statusesBeforeRestore);
   assert.deepEqual(events.profiles, []);
 });
+
+for (const late of [
+  { label: 'an older snapshot', settle: request => request.resolve(new FakeResponse(snapshot({ lastUpdateId: 150, bids: [['90', '9']] }))) },
+  { label: 'an HTTP failure', settle: request => request.resolve(new FakeResponse(null, { ok: false, status: 503 })) },
+  { label: 'a network rejection', settle: request => request.reject(new TypeError('Failed to fetch')) },
+]) {
+  test(`user keeps the newer native depth when an earlier snapshot request returns late with ${late.label}`, { timeout: 2000 }, async () => {
+    // Given two overlapping native snapshot requests where only the newer one has returned
+    const requests = [Promise.withResolvers(), Promise.withResolvers()];
+    let nextRequest = 0;
+    const { globalObject, source, frames } = createHarness(() => requests[nextRequest++].promise);
+    const events = recordDepthEvents(source);
+    const socket = new globalObject.WebSocket('wss://native-binance-stream.example/ws');
+    const earlier = globalObject.fetch('/fapi/v1/rpiDepth?symbol=BTCUSDT&limit=1000');
+    globalObject.fetch('/fapi/v1/rpiDepth?symbol=BTCUSDT&limit=1000');
+    requests[1].resolve(new FakeResponse(snapshot({ lastUpdateId: 200 })));
+    socket.message(rpiMessage(update({ U: 199, u: 201, pu: 198 })));
+    await new Promise(resolve => setImmediate(resolve));
+    frames.runFrame(16);
+    assert.equal(events.profiles.length, 1);
+    const statusesBeforeLateSettle = events.statuses.length;
+
+    // When the superseded request settles and the stream continues from the newer snapshot
+    late.settle(requests[0]);
+    await earlier.catch(() => {});
+    await new Promise(resolve => setImmediate(resolve));
+    socket.message(rpiMessage(update({ U: 202, u: 203, pu: 201, b: [['100', '7']], a: [] })));
+    frames.runFrame(32);
+
+    // Then the newer book stays synchronized and publishes the continued update
+    assert.deepEqual(new Set(events.statuses.slice(statusesBeforeLateSettle).map(({ status }) => status)), new Set(['ready']));
+    assert.equal(events.profiles.length, 2);
+    assert.deepEqual(events.profiles[1].bids.map(({ price, quantity }) => [price, quantity]), [[100, 7], [99, 3]]);
+    source.restore();
+  });
+}
+
+test('user keeps the changed-contract failure when an earlier native snapshot returns afterwards', { timeout: 2000 }, async () => {
+  // Given a supported snapshot request is pending when Binance starts one with an unsupported limit
+  const earlierRequest = Promise.withResolvers();
+  const { globalObject, source, frames } = createHarness(() => earlierRequest.promise);
+  const events = recordDepthEvents(source);
+  const earlier = globalObject.fetch('/fapi/v1/rpiDepth?symbol=BTCUSDT&limit=1000');
+  globalObject.fetch('/fapi/v1/rpiDepth?symbol=BTCUSDT&limit=100');
+  assert.equal(events.statuses.at(-1).status, 'failed');
+  const statusesAfterFailure = events.statuses.length;
+
+  // When the earlier supported snapshot arrives after that failure
+  earlierRequest.resolve(new FakeResponse(snapshot()));
+  await earlier;
+  await new Promise(resolve => setImmediate(resolve));
+  frames.runFrame(16);
+
+  // Then the superseded response cannot revive depth for the unsupported contract
+  assert.deepEqual(events.statuses.slice(statusesAfterFailure), []);
+  assert.deepEqual(events.profiles, []);
+  assert.match(events.statuses.at(-1).detail, /snapshot limit/);
+  source.restore();
+});

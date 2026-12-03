@@ -176,6 +176,29 @@ test('user is alerted when another sound file keeps following fills while the tr
   assert.match(host.breaks[0].detail, /^\/static\/fill-sound-v2\.mp3 played after 3 fills/);
 });
 
+test('user is alerted about a renamed sound only after three separate fills, not repeated plays of one', async t => {
+  // Given one fill whose renamed sound is played three times by Binance's audio helper.
+  const host = soundView(t);
+  const renamed = host.audio('https://bin.bnbstatic.com/static/fill-sound-v2.mp3');
+  host.fill('ETHUSDT');
+  for (let play = 0; play < 3; play++) await renamed.play();
+  await Promise.resolve();
+  assert.deepEqual(host.breaks, []);
+
+  // When two later fills are each followed by the same sound.
+  for (let fill = 0; fill < 2; fill++) {
+    host.advance(4000);
+    host.fill('ETHUSDT');
+    await renamed.play();
+  }
+  await Promise.resolve();
+
+  // Then every play is native and one report names three fills.
+  assert.equal(renamed.played, 5);
+  assert.deepEqual(host.breaks.map(({ reason }) => reason), ['sound-asset']);
+  assert.match(host.breaks[0].detail, /^\/static\/fill-sound-v2\.mp3 played after 3 fills/);
+});
+
 test('user sees no asset alert once the recognized trade sound has played', async t => {
   // Given the recognized trade sound has played on this page.
   const host = soundView(t);

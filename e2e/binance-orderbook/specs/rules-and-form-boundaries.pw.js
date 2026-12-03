@@ -119,9 +119,9 @@ for (const rule of [
     await page.clock.runFor(300);
     await page.clock.resume();
 
-    // Then the entrypoint identifies the missing quantity rules and never sends an order.
+    // Then the incomplete response is not accepted as rules and no order is sent.
     await expect(page.locator(FINAL_QUANTITY)).toHaveText('最小量读取中');
-    await expect(page.locator(STATUS)).toContainText('下单数量规则尚未就绪');
+    await expect(page.locator(STATUS)).toContainText('交易规则尚未就绪');
     expect(requests).toBe(1);
     expect(await orderSubmissions(page)).toEqual([]);
     expect(host.errors).toEqual([]);
@@ -232,4 +232,150 @@ test('user sees the amount constraint separated from the formula only while an o
   await expect(page.locator('#jh-binance-close-qty-min')).toHaveText('≥5U @ 81');
   expect(await orderSubmissions(page)).toEqual([]);
   expect(host.errors).toEqual([]);
+});
+
+async function renderPanel(page) {
+  await page.evaluate(() => window.dispatchEvent(new Event('resize')));
+  await page.clock.runFor(16);
+}
+
+test('user gets refreshed exchange rules after ten minutes while earlier rules keep serving clicks', async ({ page }) => {
+  // Given the current symbol's rules were loaded and Binance later raises its minimum notional.
+  await installScenarioClock(page);
+  const scenario = createCancelScenario();
+  const host = await openUserscriptScenario(page, scenario);
+  await expect(page.locator(FINAL_QUANTITY)).toHaveText('0.07');
+  await pauseScenarioClock(page);
+  let requests = 0;
+  const released = Promise.withResolvers();
+  await page.route('https://fapi.binance.com/fapi/v1/exchangeInfo**', async route => {
+    expect(new URL(route.request().url()).searchParams.get('symbol')).toBe(scenario.currentSymbol);
+    requests += 1;
+    await released.promise;
+    await route.fulfill({ json: { symbols: [{ symbol: scenario.currentSymbol, filters: [
+      ...FILTERS.slice(0, 2), { filterType: 'MIN_NOTIONAL', notional: '10' },
+    ] }] } });
+  });
+
+  try {
+    // When the rules become ten minutes old and the panel renders while the refresh is pending.
+    await page.clock.fastForward(10 * 60 * 1000);
+    await renderPanel(page);
+    await expect.poll(() => requests).toBe(1);
+
+    // Then the earlier rules remain in use instead of blocking the click quantity.
+    await expect(page.locator(FINAL_QUANTITY)).toHaveText('0.07');
+
+    // When the refreshed rules arrive.
+    released.resolve();
+    await page.clock.resume();
+
+    // Then the click quantity follows the new minimum notional after one request.
+    await expect(page.locator(FINAL_QUANTITY)).toHaveText('0.13');
+    await expect(page.locator('#jh-binance-close-qty-min')).toHaveText('≥10U @ 81');
+    expect(requests).toBe(1);
+    expect(host.errors).toEqual([]);
+  } finally {
+    released.resolve();
+  }
+});
+
+test('user cannot click-trade on exchange rules older than one hour while every refresh fails', async ({ page }) => {
+  // Given the current symbol's rules were loaded and every later rules request fails.
+  await installScenarioClock(page);
+  const host = await openUserscriptScenario(page, createCancelScenario());
+  await expect(page.locator(FINAL_QUANTITY)).toHaveText('0.07');
+  await pauseScenarioClock(page);
+  let requests = 0;
+  await page.route('https://fapi.binance.com/fapi/v1/exchangeInfo**', async route => {
+    requests += 1;
+    await route.fulfill({ status: 503, json: { message: 'Exchange info unavailable' } });
+  });
+
+  // When a refresh fails after eleven minutes.
+  await page.clock.fastForward(11 * 60 * 1000);
+  await renderPanel(page);
+  await expect.poll(() => requests).toBe(1);
+  await renderPanel(page);
+
+  // Then the loaded rules are still usable.
+  await expect(page.locator(FINAL_QUANTITY)).toHaveText('0.07');
+
+  // When the rules pass one hour of age and the user clicks the orderbook.
+  await page.clock.fastForward(50 * 60 * 1000);
+  await renderPanel(page);
+  await expect.poll(() => requests).toBe(2);
+  await renderPanel(page);
+  await page.locator('#futuresOrderbook .bid-light').first().click();
+
+  // Then the expired rules cannot size an order.
+  await expect(page.locator(FINAL_QUANTITY)).toHaveText('最小量读取中');
+  await expect(page.locator(STATUS)).toHaveText('单击下单未执行：数量规则读取中');
+  expect(await orderSubmissions(page)).toEqual([]);
+  expect(host.errors).toEqual([]);
+});
+
+test('user keeps loaded exchange rules when a refresh returns an incomplete lot contract', async ({ page }) => {
+  // Given the current symbol's rules were loaded and the next refresh omits every filter.
+  await installScenarioClock(page);
+  const scenario = createCancelScenario();
+  const host = await openUserscriptScenario(page, scenario);
+  await expect(page.locator(FINAL_QUANTITY)).toHaveText('0.07');
+  await pauseScenarioClock(page);
+  let requests = 0;
+  await page.route('https://fapi.binance.com/fapi/v1/exchangeInfo**', async route => {
+    requests += 1;
+    await route.fulfill({ json: { symbols: [{ symbol: scenario.currentSymbol, filters: [] }] } });
+  });
+
+  // When the rules become ten minutes old and the panel renders.
+  await page.clock.fastForward(10 * 60 * 1000);
+  await renderPanel(page);
+  await expect.poll(() => requests).toBe(1);
+  await renderPanel(page);
+
+  // Then the loaded rules still size the click quantity.
+  await expect(page.locator(FINAL_QUANTITY)).toHaveText('0.07');
+
+  // When the five-second cooldown passes and the panel renders again.
+  await page.clock.fastForward(5100);
+  await renderPanel(page);
+
+  // Then the refresh is retried instead of waiting for the next ten-minute refresh.
+  await expect.poll(() => requests).toBe(2);
+  await expect(page.locator(FINAL_QUANTITY)).toHaveText('0.07');
+  expect(host.errors).toEqual([]);
+});
+
+test('user can stop a ladder that is waiting for expired exchange rules to load', async ({ page }) => {
+  // Given the current symbol's rules are older than one hour and the next rules response is held.
+  await installScenarioClock(page);
+  const host = await openUserscriptScenario(page, createCancelScenario());
+  await expect(page.locator(FINAL_QUANTITY)).toHaveText('0.07');
+  await pauseScenarioClock(page);
+  let requests = 0;
+  const released = Promise.withResolvers();
+  await page.route('https://fapi.binance.com/fapi/v1/exchangeInfo**', async route => {
+    requests += 1;
+    await released.promise;
+    await route.fulfill({ status: 503, json: { message: 'Exchange info unavailable' } });
+  });
+  await page.clock.fastForward(61 * 60 * 1000);
+
+  try {
+    // When the user starts a ladder that must wait for rules and then stops it.
+    await page.locator('[data-ladder-action="OPEN_LONG"]').evaluate(button => button.click());
+    await page.clock.runFor(100);
+    await expect.poll(() => requests).toBe(1);
+    await page.locator('[data-ladder-stop]').evaluate(button => button.click());
+    await page.clock.resume();
+
+    // Then the ladder stops while the rules request is still pending and nothing is submitted.
+    await expect(page.locator(STATUS)).toContainText('已停止');
+    expect(requests).toBe(1);
+    expect(await orderSubmissions(page)).toEqual([]);
+    expect(host.errors).toEqual([]);
+  } finally {
+    released.resolve();
+  }
 });
