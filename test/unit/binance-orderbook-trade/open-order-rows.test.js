@@ -54,9 +54,13 @@ function createNativeQuantityRow(quantity) {
   const { window } = loadFixtureDom('<div id="native-order"></div>');
   const row = window.document.querySelector('#native-order');
   const identity = { symbol: 'HYPEUSDT', orderId: 1001, clientOrderId: 'native-quantity-client' };
+  // A single committed tree: host row -> native row owner -> HostRoot (tag 3).
+  const hostRoot = { tag: 3, return: null, stateNode: {} };
+  hostRoot.stateNode.current = hostRoot;
   row.__reactFiber$fixture = {
+    tag: 5,
     stateNode: row,
-    return: { memoizedProps: { ...identity, ...quantity } },
+    return: { tag: 0, memoizedProps: { ...identity, ...quantity }, return: hostRoot },
   };
   return { row, identity };
 }

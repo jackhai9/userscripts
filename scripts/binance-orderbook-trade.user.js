@@ -3,7 +3,7 @@
 // @namespace    binance.orderbook.trade
 // @icon         data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2064%2064%22%3E%3Crect%20width%3D%2264%22%20height%3D%2264%22%20rx%3D%2214%22%20fill%3D%22%23f0b90b%22%2F%3E%3Ctext%20x%3D%2232%22%20y%3D%2249%22%20text-anchor%3D%22middle%22%20font-family%3D%22Arial%2C%20sans-serif%22%20font-size%3D%2242%22%20font-weight%3D%22800%22%20fill%3D%22%23111827%22%3EJ%3C%2Ftext%3E%3C%2Fsvg%3E
 // @icon64       data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2064%2064%22%3E%3Crect%20width%3D%2264%22%20height%3D%2264%22%20rx%3D%2214%22%20fill%3D%22%23f0b90b%22%2F%3E%3Ctext%20x%3D%2232%22%20y%3D%2249%22%20text-anchor%3D%22middle%22%20font-family%3D%22Arial%2C%20sans-serif%22%20font-size%3D%2242%22%20font-weight%3D%22800%22%20fill%3D%22%23111827%22%3EJ%3C%2Ftext%3E%3C%2Fsvg%3E
-// @version      2.7.260
+// @version      2.7.261
 // @author       jackhai9
 // @description  单击订单簿价格，按当前开仓/平仓 tab 自动填数量并执行下单，内置数量倍率面板
 // @match        https://www.binance.com/*/futures/*
@@ -5857,6 +5857,73 @@
     return null;
   }
 
+  // src/binance-orderbook-trade/dom/react-current-fiber.js
+  var HOST_ROOT = 3;
+  var PLACEMENT_OR_HYDRATING = 2 | 4096;
+  function nearestMounted(fiber) {
+    let node = fiber;
+    let nearest = fiber;
+    while (node) {
+      if (!fiber.alternate && node.flags & PLACEMENT_OR_HYDRATING) nearest = node.return;
+      if (!node.return) return node.tag === HOST_ROOT ? nearest : null;
+      node = node.return;
+    }
+    return null;
+  }
+  function findCurrentReactFiber(fiber) {
+    if (!fiber) return null;
+    const alternate = fiber.alternate;
+    if (!alternate) return nearestMounted(fiber) === fiber ? fiber : null;
+    let a = fiber;
+    let b = alternate;
+    while (a.return) {
+      const parentA = a.return;
+      const parentB = parentA.alternate;
+      if (!parentB) {
+        if (!parentA.return) break;
+        a = b = parentA.return;
+        continue;
+      }
+      if (parentA.child === parentB.child) {
+        for (let child = parentA.child; child; child = child.sibling) {
+          if (child === a || child === b) {
+            if (nearestMounted(parentA) !== parentA) return null;
+            return child === a ? fiber : alternate;
+          }
+        }
+        return null;
+      }
+      if (a.return !== b.return) {
+        a = parentA;
+        b = parentB;
+      } else {
+        let found = false;
+        for (const parent of [parentA, parentB]) {
+          for (let child = parent.child; child; child = child.sibling) {
+            if (child !== a && child !== b) continue;
+            const other = parent === parentA ? parentB : parentA;
+            [a, b] = child === a ? [parent, other] : [other, parent];
+            found = true;
+            break;
+          }
+          if (found) break;
+        }
+        if (!found) return null;
+      }
+      if (a.alternate !== b) return null;
+    }
+    if (a.tag !== HOST_ROOT) return null;
+    if (a.stateNode.current === a) return fiber;
+    return a.stateNode.current === b ? alternate : null;
+  }
+  function readCurrentHostFiber(host) {
+    if (!host.isConnected) return null;
+    const keys = Object.keys(host).filter((key) => key.startsWith("__reactFiber$"));
+    if (keys.length !== 1) return null;
+    const current = findCurrentReactFiber(host[keys[0]]);
+    return current?.tag === 5 && current.stateNode === host ? current : null;
+  }
+
   // src/binance-orderbook-trade/dom/open-order-rows.js
   var MIN_OPEN_ORDER_COLUMNS = 10;
   function getVisibleDirectChildren(element, isVisibleElement) {
@@ -5942,8 +6009,11 @@
     return parts.join("");
   }
   function readNativeOrderProps(row, symbol) {
-    const fiberKey = Object.keys(row).find((key) => key.startsWith("__reactFiber$"));
-    for (let owner = row[fiberKey]?.return; owner && !owner.stateNode?.nodeType; owner = owner.return) {
+    const host = readCurrentHostFiber(row);
+    if (!host) throw new Error("无法确认原生订单编号，已停止撤单");
+    for (let ancestor = host.return; ancestor && !ancestor.stateNode?.nodeType; ancestor = ancestor.return) {
+      const owner = findCurrentReactFiber(ancestor);
+      if (!owner) throw new Error("无法确认原生订单编号，已停止撤单");
       const props = owner.memoizedProps;
       if (props?.orderId == null || props.symbol !== symbol) continue;
       const previous = owner.alternate?.memoizedProps;
@@ -5968,73 +6038,6 @@
     const remainingQty = subtractDecimalStrings(origQty, filledQty);
     if (remainingQty === null) throw new Error("原生订单数量不一致，已停止撤单");
     return { symbol, orderId, clientOrderId, origQty, executedQty: filledQty, remainingQty };
-  }
-
-  // src/binance-orderbook-trade/dom/react-current-fiber.js
-  var HOST_ROOT = 3;
-  var PLACEMENT_OR_HYDRATING = 2 | 4096;
-  function nearestMounted(fiber) {
-    let node = fiber;
-    let nearest = fiber;
-    while (node) {
-      if (!fiber.alternate && node.flags & PLACEMENT_OR_HYDRATING) nearest = node.return;
-      if (!node.return) return node.tag === HOST_ROOT ? nearest : null;
-      node = node.return;
-    }
-    return null;
-  }
-  function findCurrentReactFiber(fiber) {
-    if (!fiber) return null;
-    const alternate = fiber.alternate;
-    if (!alternate) return nearestMounted(fiber) === fiber ? fiber : null;
-    let a = fiber;
-    let b = alternate;
-    while (a.return) {
-      const parentA = a.return;
-      const parentB = parentA.alternate;
-      if (!parentB) {
-        if (!parentA.return) break;
-        a = b = parentA.return;
-        continue;
-      }
-      if (parentA.child === parentB.child) {
-        for (let child = parentA.child; child; child = child.sibling) {
-          if (child === a || child === b) {
-            if (nearestMounted(parentA) !== parentA) return null;
-            return child === a ? fiber : alternate;
-          }
-        }
-        return null;
-      }
-      if (a.return !== b.return) {
-        a = parentA;
-        b = parentB;
-      } else {
-        let found = false;
-        for (const parent of [parentA, parentB]) {
-          for (let child = parent.child; child; child = child.sibling) {
-            if (child !== a && child !== b) continue;
-            const other = parent === parentA ? parentB : parentA;
-            [a, b] = child === a ? [parent, other] : [other, parent];
-            found = true;
-            break;
-          }
-          if (found) break;
-        }
-        if (!found) return null;
-      }
-      if (a.alternate !== b) return null;
-    }
-    if (a.tag !== HOST_ROOT) return null;
-    if (a.stateNode.current === a) return fiber;
-    return a.stateNode.current === b ? alternate : null;
-  }
-  function readCurrentHostFiber(host) {
-    if (!host.isConnected) return null;
-    const keys = Object.keys(host).filter((key) => key.startsWith("__reactFiber$"));
-    if (keys.length !== 1) return null;
-    const current = findCurrentReactFiber(host[keys[0]]);
-    return current?.tag === 5 && current.stateNode === host ? current : null;
   }
 
   // src/binance-orderbook-trade/dom/open-orders-pagination.js

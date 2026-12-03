@@ -1,6 +1,7 @@
 import { subtractDecimalStrings } from '../core/decimal.js';
 import { sameNativeOrder } from '../core/capacity-cancel-receipts.js';
 import { normalizeText, parseOpenOrderContractSymbol } from '../core/cancel-orders.js';
+import { findCurrentReactFiber, readCurrentHostFiber } from './react-current-fiber.js';
 
 const MIN_OPEN_ORDER_COLUMNS = 10;
 
@@ -109,10 +110,16 @@ export function readOpenOrdersScopeText(root, options) {
 /**
  * Binance's USD-M Basic row component owns both IDs on its props. Stay below
  * the next host element so an enclosing list cannot supply another order's ID.
+ * React 18.2 keeps the host's attached fiber from instance creation, and bailouts
+ * keep earlier return links, so that chain can carry fills from an older commit.
+ * Read each owner from its current committed fiber instead.
  */
 function readNativeOrderProps(row, symbol) {
-  const fiberKey = Object.keys(row).find(key => key.startsWith('__reactFiber$'));
-  for (let owner = row[fiberKey]?.return; owner && !owner.stateNode?.nodeType; owner = owner.return) {
+  const host = readCurrentHostFiber(row);
+  if (!host) throw new Error('无法确认原生订单编号，已停止撤单');
+  for (let ancestor = host.return; ancestor && !ancestor.stateNode?.nodeType; ancestor = ancestor.return) {
+    const owner = findCurrentReactFiber(ancestor);
+    if (!owner) throw new Error('无法确认原生订单编号，已停止撤单');
     const props = owner.memoizedProps;
     if (props?.orderId == null || props.symbol !== symbol) continue;
     const previous = owner.alternate?.memoizedProps;

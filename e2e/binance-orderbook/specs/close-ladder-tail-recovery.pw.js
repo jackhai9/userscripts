@@ -617,7 +617,8 @@ async function openFollowupTailRecovery(page, mode) {
             const row = document.querySelector('[data-order-id="tail-1"]');
             if (!row) return;
             const owner = row.__reactFiber$fixture.return;
-            owner.alternate = { memoizedProps: {
+            // A React alternate mirrors its fiber's position and links back to it.
+            owner.alternate = { ...owner, alternate: owner, memoizedProps: {
               ...owner.memoizedProps, clientOrderId: previousOrder.clientOrderId,
             } };
             observed.push({

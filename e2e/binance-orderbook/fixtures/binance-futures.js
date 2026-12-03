@@ -492,8 +492,7 @@ export function renderBinanceFuturesFixture(scenario) {
         if (previous) {
           const oldRoot = previous.return.return.return.stateNode.current;
           root = oldRoot.alternate;
-          if (!root) {
-            root = makeFiber(3, oldRoot.stateNode, null);
+          if (!root.child) {
             const parent = makeFiber(5, content.parentElement, null);
             const owner = makeFiber(0, null, null);
             const host = makeFiber(5, content, null);
@@ -510,6 +509,11 @@ export function renderBinanceFuturesFixture(scenario) {
           }
         } else {
           root = makeFiber(3, { current: null }, null);
+          // React creates the HostRoot at createRoot and commits its first render on the
+          // alternate, so a mounted root always has a childless previous branch.
+          const createdRoot = makeFiber(3, root.stateNode, null);
+          root.alternate = createdRoot;
+          createdRoot.alternate = root;
           const parent = makeFiber(5, content.parentElement, null);
           const owner = makeFiber(0, null, null);
           const host = makeFiber(5, content, null);

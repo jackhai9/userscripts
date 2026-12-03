@@ -881,7 +881,9 @@ row props are checked directly. This is a React 18.2 adapter, not a public Binan
 extension contract; changed host contracts must remain unavailable for cancellation.
 
 Capacity recovery snapshots each selected row's symbol, order ID and client order ID from its native
-React owner. Before each click, reacquire the current Basic row and verify its direction and identity.
+React owner. Resolve the row host and each owner through their current committed Fibers: React 18.2
+keeps the host's attached Fiber from instance creation, and bailouts keep earlier return links, so
+that chain can report fills from an older commit and overstate releasable quantity. Before each click, reacquire the current Basic row and verify its direction and identity.
 The full display key prunes layout checks, while a price or quantity change requires a complete-list lookup by ID.
 Allow at most two native cancellations in flight. The observed USD-M Basic endpoint is
 `POST /bapi/futures/v1/private/future/order/cancel-order` (manual AINUSDT cancellation, 2026-11-07).

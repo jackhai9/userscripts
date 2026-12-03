@@ -424,6 +424,8 @@ test('user observes current native rows on alternating React branches while moun
   const cachedParent = content.parentElement.__reactProps$fixture;
   const initialChildren = cachedHost.children[1].props.children[1];
   assert.equal(initialChildren.length, 2);
+  assert.equal(root.alternate.alternate, root);
+  assert.equal(root.alternate.child, null);
 
   // When loading two later windows commits both alternate branches without replacing the mounted scroll host.
   content.scrollTop = 64;
