@@ -488,7 +488,11 @@ test('user can compare changes against an explicit committed base', async (t) =>
   assert.deepEqual(plan.browserTests, ['e2e/app/specs/page.pw.js']);
 });
 
-for (const args of [['--base'], ['--base', ''], ['--base', '0000000000000000000000000000000000000000'], ['--unknown']]) {
+for (const args of [
+  ['--base'], ['--base', ''], ['--base', '0000000000000000000000000000000000000000'], ['--unknown'],
+  ['--runner', 'all'], ['--runner'], ['--shard', '0/3', '--runner', 'browser'], ['--shard', '4/3', '--runner', 'browser'],
+  ['--shard', '1-3', '--runner', 'browser'], ['--shard', '1/3'], ['--shard', '1/3', '--runner', 'node'],
+]) {
   test(`user gets an explicit argument error for ${JSON.stringify(args)}`, () => {
     // Given a missing base, zero base, or unsupported CLI option.
     const input = [...args];
@@ -497,9 +501,49 @@ for (const args of [['--base'], ['--base', ''], ['--base', '00000000000000000000
     const parse = () => parseArgs(input);
 
     // Then the selector refuses the invalid request instead of planning an empty run.
-    assert.throws(parse, /base|argument|option/i);
+    assert.throws(parse, /base|argument|option|runner|shard/i);
   });
 }
+
+test('user parses a browser shard request for one runner', () => {
+  // Given CI arguments for the second of three browser shards.
+  const input = ['--base', 'abc123', '--runner', 'browser', '--shard', '2/3'];
+
+  // When CLI arguments are parsed.
+  const options = parseArgs(input);
+
+  // Then the base, runner and shard are kept exactly.
+  assert.deepEqual(options, { base: 'abc123', full: false, list: false, runner: 'browser', shard: '2/3' });
+});
+
+test('user runs only the selected runner and passes the shard to Playwright', () => {
+  // Given a plan with both Node and browser tests.
+  const plan = { nodeTests: ['test/unit/a.test.js'], browserTests: ['e2e/app/specs/page.pw.js'] };
+  const runtime = { nodeExecutable: '/runtime/node', playwrightCli: '/runtime/playwright/cli.js' };
+
+  // When commands are built for the Node runner and for one browser shard.
+  const node = runnerCommands(plan, { ...runtime, runner: 'node' });
+  const browser = runnerCommands(plan, { ...runtime, runner: 'browser', shard: '2/3' });
+
+  // Then each runner gets only its own command and the shard precedes the literal file filters.
+  assert.deepEqual(node.map(({ args }) => args[0]), [
+    fileURLToPath(new URL('../../scripts/test-selection/node-runner.mjs', import.meta.url)),
+  ]);
+  assert.deepEqual(browser, [{ command: '/runtime/node', args: [
+    '/runtime/playwright/cli.js', 'test', '--shard=2/3', '(?:^|/)e2e/app/specs/page\\.pw\\.js$',
+  ] }]);
+});
+
+test('user gets no browser command for a runner that has nothing selected', () => {
+  // Given a plan without browser tests.
+  const plan = { nodeTests: ['test/unit/a.test.js'], browserTests: [] };
+
+  // When a browser shard builds its commands without a Playwright path.
+  const commands = runnerCommands(plan, { nodeExecutable: '/runtime/node', runner: 'browser', shard: '1/3' });
+
+  // Then the shard has nothing to run instead of requiring Playwright.
+  assert.deepEqual(commands, []);
+});
 
 test('user gets an explicit error when a comparison base cannot resolve to a commit', async (t) => {
   // Given a test-owned repository and a nonexistent base reference.
