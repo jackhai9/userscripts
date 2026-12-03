@@ -51,6 +51,8 @@ export const PANEL_COPY = Object.freeze({
     waitingPrecisionOptions: localizedText('等待精度档位', 'Waiting for options'),
     loadingPrecisionOptions: localizedText('读取精度档位', 'Loading options'),
     minimumQuantityLoading: localizedText('最小量读取中', 'Loading minimum qty'),
+    minimumQuantityMissing: localizedText('无此合约规则', 'No contract rules'),
+    minimumQuantityInvalid: localizedText('合约规则无效', 'Invalid contract rules'),
     positiveIntegerMultiplier: localizedText('请输入正整数倍数', 'Enter a positive integer'),
     noClosablePosition: localizedText('暂无可平仓位', 'No position to close'),
   }),

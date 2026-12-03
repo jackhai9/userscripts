@@ -3,7 +3,7 @@
 // @namespace    binance.orderbook.trade
 // @icon         data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2064%2064%22%3E%3Crect%20width%3D%2264%22%20height%3D%2264%22%20rx%3D%2214%22%20fill%3D%22%23f0b90b%22%2F%3E%3Ctext%20x%3D%2232%22%20y%3D%2249%22%20text-anchor%3D%22middle%22%20font-family%3D%22Arial%2C%20sans-serif%22%20font-size%3D%2242%22%20font-weight%3D%22800%22%20fill%3D%22%23111827%22%3EJ%3C%2Ftext%3E%3C%2Fsvg%3E
 // @icon64       data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2064%2064%22%3E%3Crect%20width%3D%2264%22%20height%3D%2264%22%20rx%3D%2214%22%20fill%3D%22%23f0b90b%22%2F%3E%3Ctext%20x%3D%2232%22%20y%3D%2249%22%20text-anchor%3D%22middle%22%20font-family%3D%22Arial%2C%20sans-serif%22%20font-size%3D%2242%22%20font-weight%3D%22800%22%20fill%3D%22%23111827%22%3EJ%3C%2Ftext%3E%3C%2Fsvg%3E
-// @version      2.7.281
+// @version      2.7.282
 // @author       jackhai9
 // @description  单击订单簿价格，按当前开仓/平仓 tab 自动填数量并执行下单，内置数量倍率面板
 // @match        https://www.binance.com/*/futures/*
@@ -230,6 +230,8 @@
       waitingPrecisionOptions: localizedText("等待精度档位", "Waiting for options"),
       loadingPrecisionOptions: localizedText("读取精度档位", "Loading options"),
       minimumQuantityLoading: localizedText("最小量读取中", "Loading minimum qty"),
+      minimumQuantityMissing: localizedText("无此合约规则", "No contract rules"),
+      minimumQuantityInvalid: localizedText("合约规则无效", "Invalid contract rules"),
       positiveIntegerMultiplier: localizedText("请输入正整数倍数", "Enter a positive integer"),
       noClosablePosition: localizedText("暂无可平仓位", "No position to close")
     }),
@@ -6158,6 +6160,54 @@
     };
   }
 
+  // src/binance-orderbook-trade/core/exchange-rules-table.js
+  function isRuleNumber(value) {
+    return typeof value === "string" && /^\d+(\.\d+)?$/.test(value) && isPositiveDecimalString(value);
+  }
+  function readExchangeRuleRow(row) {
+    const filters = Array.isArray(row?.filters) ? row.filters : [];
+    const lot = filters.find((f) => f?.filterType === "LOT_SIZE");
+    const marketLot = filters.find((f) => f?.filterType === "MARKET_LOT_SIZE");
+    const minNotional = filters.find((f) => f?.filterType === "MIN_NOTIONAL");
+    const optionalFields = [
+      ...["minQty", "stepSize", "maxQty"].map((field) => [`MARKET_LOT_SIZE.${field}`, marketLot?.[field]]),
+      ["MIN_NOTIONAL.notional", minNotional?.notional]
+    ];
+    const invalidFields = [
+      ...["minQty", "stepSize"].filter((field) => !isRuleNumber(lot?.[field])).map((field) => `LOT_SIZE.${field}`),
+      ...optionalFields.filter(([, value]) => value != null && !isRuleNumber(value)).map(([name]) => name)
+    ];
+    if (invalidFields.length) return { invalidFields };
+    return {
+      rules: {
+        limitMinQty: lot.minQty,
+        limitStepSize: lot.stepSize,
+        marketMinQty: marketLot?.minQty ?? null,
+        marketStepSize: marketLot?.stepSize ?? null,
+        marketMaxQty: marketLot?.maxQty ?? null,
+        minNotional: minNotional?.notional ?? null
+      }
+    };
+  }
+  function buildExchangeRulesIndex(symbols, previousIndex, fetchedAt) {
+    if (!Array.isArray(symbols)) throw new Error("exchangeInfo has no symbols array");
+    const index = /* @__PURE__ */ new Map();
+    const invalid = [];
+    for (const row of symbols) {
+      const symbol = row?.symbol;
+      if (typeof symbol !== "string" || !symbol) continue;
+      const read = readExchangeRuleRow(row);
+      if (read.rules) {
+        index.set(symbol, { rules: read.rules, fetchedAt });
+        continue;
+      }
+      invalid.push({ symbol, invalidFields: read.invalidFields });
+      const previous = previousIndex?.get(symbol);
+      if (previous) index.set(symbol, previous);
+    }
+    return { index, invalid };
+  }
+
   // src/binance-orderbook-trade/dom/order-feedback-scan.js
   var ORDER_FEEDBACK_SELECTOR = [
     '[role="alert"]',
@@ -7764,6 +7814,8 @@
       ["未找到价格输入框", "Price input not found"],
       ["未找到数量输入框", "Quantity input not found"],
       ["交易规则尚未就绪，请稍后重试", "Trading rules are not ready; try again shortly"],
+      ["交易规则中无此合约", "No exchange rules for this contract"],
+      ["此合约交易规则无效", "Exchange rules for this contract are invalid"],
       ["下单数量规则尚未就绪，请稍后重试", "Order quantity rules are not ready; try again shortly"],
       ["只做 Maker 未生效，请刷新页面后重试", "Post Only is not active; refresh the page and try again"],
       ["未识别价格精度", "Price precision not recognized"],
@@ -9286,9 +9338,10 @@
         );
       }
       if (!rules) {
+        const reason = getRulesUnavailableReason(startSymbol);
         throw createContinuousRecoverableLadderError(
           "market_data_not_ready",
-          "交易规则尚未就绪，请稍后重试"
+          reason === "missing" ? "交易规则中无此合约" : reason === "invalid" ? "此合约交易规则无效" : "交易规则尚未就绪，请稍后重试"
         );
       }
       const ruleContext = getQtyRuleContext(startSymbol, spec.mode, prices[0]);
@@ -13917,84 +13970,57 @@
       return !!symbol && getCurrentSymbol() === symbol && lastObservedSymbol === symbol;
     }
     let appDataCache = { text: "", parsed: null };
-    let rulesCache = {};
-    let rulesInflight = {};
-    let rulesFailedUntil = {};
+    let rulesTable = null;
+    let rulesTableRequest = null;
+    let rulesTableFailedUntil = 0;
     const RULES_RETRY_COOLDOWN_MS = 5e3;
     const RULES_REFRESH_AGE_MS = 10 * 60 * 1e3;
     const RULES_MAX_USABLE_AGE_MS = 60 * 60 * 1e3;
     function getCachedRules(symbol) {
-      const cached = symbol ? rulesCache[symbol] : null;
-      return cached && Date.now() - cached.fetchedAt < RULES_MAX_USABLE_AGE_MS ? cached.rules : null;
+      const entry = symbol ? rulesTable?.index.get(symbol) : null;
+      return entry && Date.now() - entry.fetchedAt < RULES_MAX_USABLE_AGE_MS ? entry.rules : null;
     }
-    function needsRulesRefresh(symbol) {
-      const cached = rulesCache[symbol];
-      return !cached || Date.now() - cached.fetchedAt >= RULES_REFRESH_AGE_MS;
+    function needsRulesRefresh() {
+      return !rulesTable || Date.now() - rulesTable.fetchedAt >= RULES_REFRESH_AGE_MS;
+    }
+    function getRulesUnavailableReason(symbol) {
+      if (rulesTable?.invalid.has(symbol)) return "invalid";
+      if (rulesTable && !rulesTable.index.has(symbol)) return "missing";
+      return "loading";
     }
     async function ensureRules(symbol) {
       if (!symbol) return null;
       const usable = getCachedRules(symbol);
-      if (!needsRulesRefresh(symbol)) return usable;
-      const refresh = refreshRules(symbol);
-      return usable || refresh;
+      if (!needsRulesRefresh()) return usable;
+      const refresh = refreshRules();
+      return usable || refresh.then(() => getCachedRules(symbol));
     }
-    function refreshRules(symbol) {
-      if (rulesInflight[symbol]) return rulesInflight[symbol];
-      if (rulesFailedUntil[symbol] > Date.now()) return Promise.resolve(null);
+    function refreshRules() {
+      if (rulesTableRequest) return rulesTableRequest;
+      if (rulesTableFailedUntil > Date.now()) return Promise.resolve(null);
       const promise = (async () => {
         try {
-          const resp = await fetch(`https://fapi.binance.com/fapi/v1/exchangeInfo?symbol=${symbol}`);
+          const resp = await fetch("https://fapi.binance.com/fapi/v1/exchangeInfo");
           if (!resp.ok) {
-            rulesFailedUntil[symbol] = Date.now() + RULES_RETRY_COOLDOWN_MS;
-            err("exchangeInfo HTTP failure:", symbol, resp.status);
+            rulesTableFailedUntil = Date.now() + RULES_RETRY_COOLDOWN_MS;
+            err("exchangeInfo HTTP failure:", resp.status);
             return null;
           }
           const data = await resp.json();
-          const sInfo = data.symbols?.find((s) => s.symbol === symbol);
-          if (!sInfo) {
-            rulesFailedUntil[symbol] = Date.now() + RULES_RETRY_COOLDOWN_MS;
-            err("exchangeInfo has no rules for", symbol);
-            return null;
-          }
-          const filters = sInfo.filters || [];
-          const lot = filters.find((f) => f.filterType === "LOT_SIZE");
-          const marketLot = filters.find((f) => f.filterType === "MARKET_LOT_SIZE");
-          const minN = filters.find((f) => f.filterType === "MIN_NOTIONAL");
-          const isRuleNumber = (value) => typeof value === "string" && /^\d+(\.\d+)?$/.test(value) && isPositiveDecimalString(value);
-          const optionalFields = [
-            ...["minQty", "stepSize", "maxQty"].map((field) => [`MARKET_LOT_SIZE.${field}`, marketLot?.[field]]),
-            ["MIN_NOTIONAL.notional", minN?.notional]
-          ];
-          const invalidFields = [
-            ...["minQty", "stepSize"].filter((field) => !isRuleNumber(lot?.[field])).map((field) => `LOT_SIZE.${field}`),
-            ...optionalFields.filter(([, value]) => value != null && !isRuleNumber(value)).map(([name]) => name)
-          ];
-          if (invalidFields.length) {
-            rulesFailedUntil[symbol] = Date.now() + RULES_RETRY_COOLDOWN_MS;
-            err("exchangeInfo has invalid rules for", symbol, invalidFields);
-            return null;
-          }
-          const entry = {
-            limitMinQty: lot.minQty,
-            limitStepSize: lot.stepSize,
-            marketMinQty: marketLot?.minQty ?? null,
-            marketStepSize: marketLot?.stepSize ?? null,
-            marketMaxQty: marketLot?.maxQty ?? null,
-            minNotional: minN?.notional ?? null
-          };
-          rulesCache[symbol] = { rules: entry, fetchedAt: Date.now() };
-          delete rulesFailedUntil[symbol];
-          log("exchangeInfo:", symbol, entry);
-          return entry;
+          const { index, invalid } = buildExchangeRulesIndex(data?.symbols, rulesTable?.index, Date.now());
+          rulesTable = { index, invalid: new Set(invalid.map((row) => row.symbol)), fetchedAt: Date.now() };
+          if (invalid.length) err("exchangeInfo has invalid rules for", invalid);
+          log("exchangeInfo:", index.size, "contracts");
+          return rulesTable;
         } catch (error) {
-          rulesFailedUntil[symbol] = Date.now() + RULES_RETRY_COOLDOWN_MS;
-          err("exchangeInfo request failed:", symbol, error);
+          rulesTableFailedUntil = Date.now() + RULES_RETRY_COOLDOWN_MS;
+          err("exchangeInfo request failed:", error);
           return null;
         } finally {
-          delete rulesInflight[symbol];
+          rulesTableRequest = null;
         }
       })();
-      rulesInflight[symbol] = promise;
+      rulesTableRequest = promise;
       return promise;
     }
     function readMarkPriceFromAppData(symbol) {
@@ -14376,7 +14402,8 @@
       } else if (!modeReady) {
         finalText = ui(PANEL_COPY.state.waitingTradeMode);
       } else if (rulesPending || !effectiveMinQty) {
-        finalText = ui(PANEL_COPY.state.minimumQuantityLoading);
+        const reason = getCachedRules(getCurrentSymbol()) ? "loading" : getRulesUnavailableReason(getCurrentSymbol());
+        finalText = ui(reason === "missing" ? PANEL_COPY.state.minimumQuantityMissing : reason === "invalid" ? PANEL_COPY.state.minimumQuantityInvalid : PANEL_COPY.state.minimumQuantityLoading);
       } else if (isValidMultiplier(multiplier) && finalQty) {
         formulaPrefixText = `${effectiveMinQty} × ${multiplier} =`;
         finalText = finalQty;
@@ -15062,9 +15089,9 @@
       const panel = ensurePanel();
       const input = panel.querySelector(`#${INPUT_ID}`);
       const symbol = getCurrentSymbol() || "-";
-      if (symbol !== "-" && needsRulesRefresh(symbol)) {
-        refreshRules(symbol).then((rules) => {
-          if (rules) scheduleRenderPanel();
+      if (symbol !== "-" && needsRulesRefresh()) {
+        refreshRules().then((table) => {
+          if (table) scheduleRenderPanel();
         });
       }
       const optionContext = getPanelOptionContext();
@@ -15255,7 +15282,7 @@
       if (!precision) throw new Error("未识别价格精度");
       const qtyRuleContext = getQtyRuleContext(symbol, tradeMode, priceOverride);
       if (qtyRuleContext.status !== "ready" || !qtyRuleContext.effectiveMinQty) {
-        if (symbol && needsRulesRefresh(symbol)) refreshRules(symbol);
+        if (symbol && needsRulesRefresh()) refreshRules();
         return null;
       }
       const multiplier = loadMultiplier(tradeMode, symbol, precision);
@@ -15328,7 +15355,9 @@
         const qtyPlan = resolveTargetQty(action.mode, clickedPrice);
         if (!qtyPlan || !qtyPlan.qty) {
           warn("未找到可用数量来源（数量倍率/有效最小量）");
-          setLadderStatus(localizedText("单击下单未执行：数量规则读取中", "Single order not placed: loading quantity rules"));
+          const clickSymbol = getCurrentSymbol();
+          const reason = getCachedRules(clickSymbol) ? "loading" : getRulesUnavailableReason(clickSymbol);
+          setLadderStatus(reason === "missing" ? localizedText("单击下单未执行：交易规则中无此合约", "Single order not placed: no exchange rules for this contract") : reason === "invalid" ? localizedText("单击下单未执行：此合约交易规则无效", "Single order not placed: exchange rules for this contract are invalid") : localizedText("单击下单未执行：数量规则读取中", "Single order not placed: loading quantity rules"));
           return;
         }
         if (ladderTask || continuousLadderTask || cancelCurrentSymbolOpenOrdersTask || singleOrderTask) {

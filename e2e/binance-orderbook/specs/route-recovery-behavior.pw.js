@@ -61,11 +61,11 @@ async function openPendingCloseRound(page) {
   return host;
 }
 
-/** Delay delivery only; the already contracted fixture still owns the response. */
-async function holdRulesResponse(page, symbol) {
+/** Delay delivery only; the already contracted fixture still owns the full exchange table. */
+async function holdRulesResponse(page) {
   const requested = Promise.withResolvers();
   const released = Promise.withResolvers();
-  const url = `https://fapi.binance.com/fapi/v1/exchangeInfo?symbol=${symbol}`;
+  const url = 'https://fapi.binance.com/fapi/v1/exchangeInfo';
   let requestCount = 0;
   await page.route(url, async route => {
     requestCount += 1;
@@ -254,22 +254,23 @@ test('user leaving futures stops readiness position polls and does not revive th
 });
 
 for (const changed of ['symbol', 'precision']) {
-  test(`user refuses a stale ladder when ${changed} changes during awaited exchange-rule bootstrap`, async ({ page }) => {
-    // Given the new symbol's native exchange rules remain pending while the user starts a ladder.
+  test(`user refuses a stale ladder when ${changed} changes during an awaited exchange-rule refresh`, async ({ page }) => {
+    // Given the loaded exchange rules have expired and their refresh stays pending while the user starts a ladder.
     await installScenarioClock(page);
     const host = await openUserscriptScenario(page, createCancelScenario());
-    const rules = await holdRulesResponse(page, OTHER_SYMBOL);
-    await page.evaluate(symbol => window.__BINANCE_FIXTURE__.switchSymbol(symbol), OTHER_SYMBOL);
-    await rules.requested;
-    await expect(page.locator('#jh-binance-close-qty-final')).toHaveText('最小量读取中');
+    await expect(page.locator('#jh-binance-close-qty-final')).not.toHaveText('最小量读取中');
+    const rules = await holdRulesResponse(page);
+    await page.clock.fastForward(61 * 60 * 1000);
     await page.locator('[data-ladder-action="OPEN_LONG"]').click();
+    await rules.requested;
     await expect(page.locator(STATUS)).toHaveText('阶梯开多准备中');
+    await expect(page.locator('#jh-binance-close-qty-final')).toHaveText('最小量读取中');
     await pauseScenarioClock(page);
     expect(await eventsOfType(page, 'order-submitted')).toEqual([]);
 
-    // When the native context changes before the existing exchange-rule response is delivered.
+    // When the native context changes before the pending exchange-rule response is delivered.
     if (changed === 'symbol') {
-      await page.evaluate(symbol => window.__BINANCE_FIXTURE__.switchSymbol(symbol), CURRENT_SYMBOL);
+      await page.evaluate(symbol => window.__BINANCE_FIXTURE__.switchSymbol(symbol), OTHER_SYMBOL);
     } else {
       await page.locator('#futuresOrderbook .bn-select-trigger').click();
       await page.getByRole('option', { name: '0.01', exact: true }).click();
@@ -285,7 +286,7 @@ for (const changed of ['symbol', 'precision']) {
     expect(rules.requestCount()).toBe(1);
     expect(await eventsOfType(page, 'order-submitted')).toEqual([]);
     expect(await eventsOfType(page, 'cancel-requested')).toEqual([]);
-    expect((await readFixtureState(page)).currentSymbol).toBe(changed === 'symbol' ? CURRENT_SYMBOL : OTHER_SYMBOL);
+    expect((await readFixtureState(page)).currentSymbol).toBe(changed === 'symbol' ? OTHER_SYMBOL : CURRENT_SYMBOL);
     expect(host.errors).toEqual([]);
   });
 }
