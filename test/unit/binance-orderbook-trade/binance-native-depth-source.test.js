@@ -1343,3 +1343,26 @@ for (const late of [
     source.restore();
   });
 }
+
+test('user keeps the changed-contract failure when an earlier native snapshot returns afterwards', { timeout: 2000 }, async () => {
+  // Given a supported snapshot request is pending when Binance starts one with an unsupported limit
+  const earlierRequest = Promise.withResolvers();
+  const { globalObject, source, frames } = createHarness(() => earlierRequest.promise);
+  const events = recordDepthEvents(source);
+  const earlier = globalObject.fetch('/fapi/v1/rpiDepth?symbol=BTCUSDT&limit=1000');
+  globalObject.fetch('/fapi/v1/rpiDepth?symbol=BTCUSDT&limit=100');
+  assert.equal(events.statuses.at(-1).status, 'failed');
+  const statusesAfterFailure = events.statuses.length;
+
+  // When the earlier supported snapshot arrives after that failure
+  earlierRequest.resolve(new FakeResponse(snapshot()));
+  await earlier;
+  await new Promise(resolve => setImmediate(resolve));
+  frames.runFrame(16);
+
+  // Then the superseded response cannot revive depth for the unsupported contract
+  assert.deepEqual(events.statuses.slice(statusesAfterFailure), []);
+  assert.deepEqual(events.profiles, []);
+  assert.match(events.statuses.at(-1).detail, /snapshot limit/);
+  source.restore();
+});

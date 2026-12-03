@@ -262,8 +262,12 @@ export function installBinanceNativeDepthSource(globalObject) {
       }
       const symbol = observation?.symbol || null;
       let snapshot = null;
-      if (observation?.error) failRecord(ensureRecord(symbol), observation.error);
-      else if (symbol) snapshot = beginSnapshot(symbol);
+      if (observation?.error) {
+        // A newer request with an unsupported contract also supersedes earlier responses.
+        const record = ensureRecord(symbol);
+        record.snapshotRequest = {};
+        failRecord(record, observation.error);
+      } else if (symbol) snapshot = beginSnapshot(symbol);
       let result;
       try {
         result = Reflect.apply(target, receiver, args);
