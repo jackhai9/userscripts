@@ -119,9 +119,9 @@ for (const rule of [
     await page.clock.runFor(300);
     await page.clock.resume();
 
-    // Then the entrypoint identifies the missing quantity rules and never sends an order.
+    // Then the incomplete response is not accepted as rules and no order is sent.
     await expect(page.locator(FINAL_QUANTITY)).toHaveText('最小量读取中');
-    await expect(page.locator(STATUS)).toContainText('下单数量规则尚未就绪');
+    await expect(page.locator(STATUS)).toContainText('交易规则尚未就绪');
     expect(requests).toBe(1);
     expect(await orderSubmissions(page)).toEqual([]);
     expect(host.errors).toEqual([]);
@@ -312,5 +312,37 @@ test('user cannot click-trade on exchange rules older than one hour while every 
   await expect(page.locator(FINAL_QUANTITY)).toHaveText('最小量读取中');
   await expect(page.locator(STATUS)).toHaveText('单击下单未执行：数量规则读取中');
   expect(await orderSubmissions(page)).toEqual([]);
+  expect(host.errors).toEqual([]);
+});
+
+test('user keeps loaded exchange rules when a refresh returns an incomplete lot contract', async ({ page }) => {
+  // Given the current symbol's rules were loaded and the next refresh omits every filter.
+  await installScenarioClock(page);
+  const scenario = createCancelScenario();
+  const host = await openUserscriptScenario(page, scenario);
+  await expect(page.locator(FINAL_QUANTITY)).toHaveText('0.07');
+  await pauseScenarioClock(page);
+  let requests = 0;
+  await page.route('https://fapi.binance.com/fapi/v1/exchangeInfo**', async route => {
+    requests += 1;
+    await route.fulfill({ json: { symbols: [{ symbol: scenario.currentSymbol, filters: [] }] } });
+  });
+
+  // When the rules become ten minutes old and the panel renders.
+  await page.clock.fastForward(10 * 60 * 1000);
+  await renderPanel(page);
+  await expect.poll(() => requests).toBe(1);
+  await renderPanel(page);
+
+  // Then the loaded rules still size the click quantity.
+  await expect(page.locator(FINAL_QUANTITY)).toHaveText('0.07');
+
+  // When the five-second cooldown passes and the panel renders again.
+  await page.clock.fastForward(5100);
+  await renderPanel(page);
+
+  // Then the refresh is retried instead of waiting for the next ten-minute refresh.
+  await expect.poll(() => requests).toBe(2);
+  await expect(page.locator(FINAL_QUANTITY)).toHaveText('0.07');
   expect(host.errors).toEqual([]);
 });
