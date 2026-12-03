@@ -1383,9 +1383,20 @@ test('user needs a supported snapshot before depth is ready again after an unsup
   socket.message(rpiMessage(update({ U: 103, u: 104, pu: 102 })));
   frames.runFrame(32);
 
-  // Then the old book cannot make depth ready or publish a profile again
-  assert.deepEqual(events.statuses.slice(-2).map(({ status }) => status), ['failed', 'synchronizing']);
+  // Then the old book cannot make depth ready and the contract failure stays visible
+  assert.equal(events.statuses.at(-1).status, 'failed');
+  assert.match(events.statuses.at(-1).detail, /snapshot limit/);
   assert.equal(events.profiles.length, 1);
   assert.equal(source.getState('BTCUSDT').bookBidCount, 0);
+
+  // When Binance later completes a supported snapshot with a covering update
+  await globalObject.fetch('/fapi/v1/rpiDepth?symbol=BTCUSDT&limit=1000');
+  socket.message(rpiMessage(update({ U: 100, u: 102, pu: 99 })));
+  await new Promise(resolve => setImmediate(resolve));
+  frames.runFrame(48);
+
+  // Then depth recovers from that snapshot
+  assert.equal(events.statuses.at(-1).status, 'ready');
+  assert.equal(events.profiles.length, 2);
   source.restore();
 });

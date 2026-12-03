@@ -49,6 +49,7 @@ function createRecord(symbol) {
     symbol,
     book: createDepthProfileBook(symbol),
     snapshotRequest: null,
+    awaitingSupportedSnapshot: false,
     profile: null,
     profileUpdateId: null,
     profileBuildCount: 0,
@@ -162,6 +163,7 @@ export function installBinanceNativeDepthSource(globalObject) {
     cancelPendingProfile(record);
     record.book = createDepthProfileBook(symbol);
     record.snapshotRequest = {};
+    record.awaitingSupportedSnapshot = false;
     clearProfile(record);
     notifyStatus(record, 'synchronizing');
     for (const [otherSymbol, otherRecord] of records) {
@@ -189,6 +191,9 @@ export function installBinanceNativeDepthSource(globalObject) {
   function acceptUpdate(symbol, payload) {
     if (restored) return;
     const record = ensureRecord(symbol);
+    // The next snapshot request replaces the book, so updates cannot help until it starts;
+    // keep the unsupported-contract failure visible instead of reporting synchronization.
+    if (record.awaitingSupportedSnapshot) return;
     try {
       const previousUpdateId = record.book.previousFinalUpdateId;
       const ready = pushDepthProfileUpdate(record.book, payload);
@@ -268,6 +273,7 @@ export function installBinanceNativeDepthSource(globalObject) {
         const record = ensureRecord(symbol);
         record.snapshotRequest = {};
         record.book = createDepthProfileBook(symbol);
+        record.awaitingSupportedSnapshot = true;
         failRecord(record, observation.error);
       } else if (symbol) snapshot = beginSnapshot(symbol);
       let result;
