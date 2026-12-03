@@ -622,3 +622,31 @@ test('user does not see cancellation completed from an empty conditional list wh
   expect(state.orders).toEqual(ORDER_SETS.current);
   expect(errors).toEqual([]);
 });
+
+test('user gets no conditional cancellation when both sub-tabs disappear after leaving Basic', async ({ page }) => {
+  // Given current-symbol Basic and conditional orders load slowly while the view starts on Basic.
+  const conditionalOrders = ORDER_SETS.current.map((order) => ({
+    ...order, id: 'conditional-' + order.id, kind: 'conditional',
+  }));
+  const scenario = createCancelScenario({
+    orders: [...ORDER_SETS.both, ...conditionalOrders],
+    ui: { accountTab: 'openOrders', openOrdersSubTab: 'basic', hideOtherSymbols: false },
+    host: { orderRowsMountDelayMs: 400 },
+  });
+  const { errors } = await openUserscriptScenario(page, scenario);
+
+  // When the user selects conditional orders and both sub-tabs are hidden while its rows load.
+  await page.getByRole('button', { name: '撤单', exact: true }).click();
+  await expect.poll(async () => (await readFixtureState(page)).hideOtherSymbols).toBe(true);
+  await page.locator('[data-open-orders-sub-tab="conditional"]').click();
+  await expect.poll(async () => (await readFixtureState(page)).openOrdersSubTab).toBe('conditional');
+  await page.locator('.sub-tabs').evaluate((tabs) => { tabs.style.display = 'none'; });
+
+  // Then missing tabs cannot stand in for Basic and the conditional order remains.
+  await expect(page.getByText('读取挂单时当前委托已离开基础单')).toBeVisible();
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+  const state = await readFixtureState(page);
+  expect(state.orders).toEqual(scenario.orders);
+  expect(state.events.filter(({ type }) => type === 'cancel-requested')).toEqual([]);
+  expect(errors).toEqual([]);
+});
