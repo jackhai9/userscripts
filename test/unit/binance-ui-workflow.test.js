@@ -25,5 +25,7 @@ test('user observes that Binance UI workflow gates the complete deterministic an
   // Then Binance UI workflow gates the complete deterministic and live test toolchain
   assert.match(workflow, /- run: npm run test:binance-orderbook-ui-toolchain\n/);
   assert.doesNotMatch(workflow, /- run: npm test\n/);
-  assert.match(workflow, /- run: npm run test:ui\n/);
+  // The complete suite runs as every shard of the matrix, without a spec filter.
+  assert.match(workflow, /\n {8}shard: \[1, 2, 3\]\n/);
+  assert.match(workflow, /- run: npm run test:ui -- --shard=\$\{\{ matrix\.shard \}\}\/\$\{\{ strategy\.job-total \}\}\n/);
 });

@@ -56,8 +56,14 @@ permissions:
 jobs:
   ui:
     runs-on: ubuntu-latest
-    # Include setup and report upload around the complete browser suite.
+    # Include setup and report upload around one shard of the complete browser suite.
     timeout-minutes: 15
+    # The complete suite takes about nine minutes on one 4-vCPU runner; three shards split it by
+    # file and together still run every spec. The toolchain, builds and artifact check run once.
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3]
     # The image bakes in Chromium and its system packages, so browser runs never
     # download from Ubuntu mirrors; its tag must equal the locked @playwright/test.
     container:
@@ -71,15 +77,19 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm run test:binance-orderbook-ui-toolchain
+        if: matrix.shard == 1
       - run: npm run build:binance-orderbook-trade
+        if: matrix.shard == 1
       - run: npm run build:binance-strategy29-bollinger
+        if: matrix.shard == 1
       - run: git diff --exit-code -- scripts/binance-orderbook-trade.user.js scripts/binance-strategy29-bollinger.user.js
-      - run: npm run test:ui
+        if: matrix.shard == 1
+      - run: npm run test:ui -- --shard=${{ matrix.shard }}/${{ strategy.job-total }}
       - name: Upload Playwright report
         if: failure()
         uses: actions/upload-artifact@v4
         with:
-          name: playwright-report
+          name: playwright-report-${{ matrix.shard }}
           path: playwright-report/
           if-no-files-found: ignore
           retention-days: 7
