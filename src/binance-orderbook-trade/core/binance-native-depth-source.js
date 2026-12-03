@@ -154,6 +154,21 @@ export function installBinanceNativeDepthSource(globalObject) {
   }
 
   /**
+   * A sequence gap leaves the book with partially applied levels and a stale update ID, so a
+   * replayed duplicate could otherwise mark it ready. Only the next native snapshot can rebuild it.
+   */
+  function failRecordSequence(record, error) {
+    if (!(error instanceof DepthProfileSequenceError)) {
+      failRecord(record, error);
+      return;
+    }
+    cancelPendingProfile(record);
+    clearProfile(record);
+    record.book = createDepthProfileBook(record.symbol);
+    notifyStatus(record, 'resyncing', error.message);
+  }
+
+  /**
    * Each native request resets the book, so only the latest request may fill it.
    * Overlapping requests can settle out of order; a superseded response or failure
    * would otherwise replace a synchronized book with an older snapshot.
@@ -184,7 +199,7 @@ export function installBinanceNativeDepthSource(globalObject) {
       if (ready) publishCurrentBook(record);
       else notifyStatus(record, 'synchronizing');
     } catch (error) {
-      failRecord(record, error);
+      failRecordSequence(record, error);
     }
   }
 
@@ -203,14 +218,7 @@ export function installBinanceNativeDepthSource(globalObject) {
       if (ready) publishCurrentBook(record);
       else notifyStatus(record, 'synchronizing');
     } catch (error) {
-      cancelPendingProfile(record);
-      clearProfile(record);
-      if (error instanceof DepthProfileSequenceError) {
-        record.book = createDepthProfileBook(symbol);
-        notifyStatus(record, 'resyncing', error.message);
-      } else {
-        failRecord(record, error);
-      }
+      failRecordSequence(record, error);
     }
   }
 

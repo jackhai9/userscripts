@@ -305,7 +305,9 @@ leaves and materializes the latest book once when a subscriber returns. Duplicat
 update IDs pass the same payload validation but do not rebuild or repaint an
 already-ready profile. A valid repeat still restores readiness after a transport
 interruption. Failed or resynchronizing books cannot become ready merely because a
-new display subscribes. Each materialization owns one fresh level array per side,
+new display subscribes. A sequence gap found while replaying the updates buffered
+before a snapshot discards the book like a gap in a live update, so a later repeat
+cannot mark a book with missing updates ready; only the next native snapshot can. Each materialization owns one fresh level array per side,
 so later updates never mutate an earlier delivered profile. The UI may retain its
 last delivered snapshot while hidden; the source does not build additional
 display copies until a consumer subscribes again.
