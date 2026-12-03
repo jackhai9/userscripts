@@ -112,7 +112,7 @@ test('user reprices only the three unfinished orders from the current book after
   await expect(page.locator(STATUS)).toContainText('已挂 5/5');
   await expect(page.locator(STATUS)).toContainText('刷新盘口 5 次，错误码 -5022');
   expect((await submissions(page)).map(({ price, quantity }) => ({ price, quantity }))).toEqual(
-    ['80.9', '80.4', '79.9', '80.9', '80.9', '80.9', '80.9', '80.9', '80.4', '79.9']
+    ['80.9', '80.4', '79.9', '79.9', '79.9', '79.9', '79.9', '79.9', '79.4', '78.9']
       .map(price => ({ price, quantity: '0.07' })),
   );
   expect((await readFixtureState(page)).events.filter(({ type }) => type === 'order-submit-api-success')

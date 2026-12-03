@@ -3,7 +3,7 @@
 // @namespace    binance.orderbook.trade
 // @icon         data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2064%2064%22%3E%3Crect%20width%3D%2264%22%20height%3D%2264%22%20rx%3D%2214%22%20fill%3D%22%23f0b90b%22%2F%3E%3Ctext%20x%3D%2232%22%20y%3D%2249%22%20text-anchor%3D%22middle%22%20font-family%3D%22Arial%2C%20sans-serif%22%20font-size%3D%2242%22%20font-weight%3D%22800%22%20fill%3D%22%23111827%22%3EJ%3C%2Ftext%3E%3C%2Fsvg%3E
 // @icon64       data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2064%2064%22%3E%3Crect%20width%3D%2264%22%20height%3D%2264%22%20rx%3D%2214%22%20fill%3D%22%23f0b90b%22%2F%3E%3Ctext%20x%3D%2232%22%20y%3D%2249%22%20text-anchor%3D%22middle%22%20font-family%3D%22Arial%2C%20sans-serif%22%20font-size%3D%2242%22%20font-weight%3D%22800%22%20fill%3D%22%23111827%22%3EJ%3C%2Ftext%3E%3C%2Fsvg%3E
-// @version      2.7.258
+// @version      2.7.259
 // @author       jackhai9
 // @description  单击订单簿价格，按当前开仓/平仓 tab 自动填数量并执行下单，内置数量倍率面板
 // @match        https://www.binance.com/*/futures/*
@@ -417,8 +417,8 @@ const hasCancellationAccountStream = installOrderSoundScope(
   const LADDER_CLOSE_PERCENTS = [0.3, 1, 5, 10, 30];
   const LADDER_LEVEL_OPTIONS = [3, 5, 7, 9];
   const LADDER_STEP_MIN = 1;
-  const LADDER_STEP_MAX = 5;
-  const LADDER_STEP_OPTIONS = [1, 2, 3, 4, 5];
+  const LADDER_STEP_MAX = 7;
+  const LADDER_STEP_OPTIONS = [1, 2, 3, 5, 7];
   const MULTIPLIER_STORAGE_KEYS = {
     OPEN: `${LOCAL_QTY_MULTIPLIER_PREFIX}:OPEN`,
     CLOSE: `${LOCAL_QTY_MULTIPLIER_PREFIX}:CLOSE`,
@@ -2714,10 +2714,10 @@ const hasCancellationAccountStream = installOrderSoundScope(
     scheduleRenderPanel();
   }
 
-  function getBufferedMakerPrices(side, levels, ladderStep = DEFAULT_LADDER_STEP) {
+  function getBufferedMakerPrices(side, levels, ladderStep = DEFAULT_LADDER_STEP, lastMakerPrice = null) {
     const step = Math.max(LADDER_STEP_MIN, Math.min(Number(ladderStep) || DEFAULT_LADDER_STEP, LADDER_STEP_MAX));
     const requiredDepth = LADDER_MAKER_BUFFER_LEVELS + (levels - 1) * step + 1;
-    const prices = getOrderbookPrices(side, requiredDepth);
+    const prices = getOrderbookPrices(side, lastMakerPrice === null ? requiredDepth : Infinity);
     return planBufferedMakerPrices({
       prices,
       side,
@@ -2727,6 +2727,7 @@ const hasCancellationAccountStream = installOrderSoundScope(
       defaultStep: DEFAULT_LADDER_STEP,
       minStep: LADDER_STEP_MIN,
       maxStep: LADDER_STEP_MAX,
+      lastMakerPrice,
     });
   }
 
@@ -3274,11 +3275,11 @@ const hasCancellationAccountStream = installOrderSoundScope(
     );
   }
 
-  function refreshRemainingLadderOrders(plan, completedCount) {
+  function refreshRemainingLadderOrders(plan, completedCount, lastMakerPrice) {
     assertLadderExecutionContext(plan);
     const remainingCount = plan.orders.length - completedCount;
     if (remainingCount <= 0) throw new Error('没有待重定价的阶梯订单');
-    const prices = getBufferedMakerPrices(plan.spec.priceSide, remainingCount, plan.ladderStep);
+    const prices = getBufferedMakerPrices(plan.spec.priceSide, remainingCount, plan.ladderStep, lastMakerPrice);
     if (prices.length !== remainingCount) {
       throw createContinuousRecoverableLadderError(
         'market_data_not_ready',
@@ -4189,7 +4190,8 @@ const hasCancellationAccountStream = installOrderSoundScope(
       });
       takerBudget.allocated = true;
     }
-    let repriceAfterTaker = false;
+    // A rebuilt plan still belongs to this round and may follow confirmed makers.
+    let refreshBeforeMaker = progress.lastMakerPrice !== null;
     /**
      * A confirmed max-open-orders rejection, of a maker or a market order, releases capacity once per
      * round; true means the same slot is retried. Any other error returns false for the caller to handle.
@@ -4261,7 +4263,7 @@ const hasCancellationAccountStream = installOrderSoundScope(
         recordLadderSubmittedOrder(progress);
         // The market form replaced the inputs; the next maker write starts from a fresh form.
         previousAcknowledgedInputs = null;
-        repriceAfterTaker = true;
+        refreshBeforeMaker = true;
         setExecutionStatus(localizedActionStatus(
           plan.spec.statusLabel,
           `已吃单 ${done}/${plan.orders.length} 笔`,
@@ -4270,10 +4272,10 @@ const hasCancellationAccountStream = installOrderSoundScope(
         throwIfAborted(abortSignal);
         continue;
       }
-      if (repriceAfterTaker) {
+      if (refreshBeforeMaker) {
         // Remaining makers are priced from the book as it stands after the market orders.
-        repriceAfterTaker = false;
-        refreshRemainingLadderOrders(plan, done);
+        refreshBeforeMaker = false;
+        refreshRemainingLadderOrders(plan, done, progress.lastMakerPrice);
       }
       const order = plan.orders[done];
       try {
@@ -4409,10 +4411,11 @@ const hasCancellationAccountStream = installOrderSoundScope(
         );
         throwIfAborted(abortSignal);
         if (ladderStopRequested) break;
-        refreshRemainingLadderOrders(plan, done);
+        refreshRemainingLadderOrders(plan, done, progress.lastMakerPrice);
         if (shouldPause) consecutiveRepriceAttempts = 0;
         continue;
       }
+      progress.lastMakerPrice = order.price;
       done++;
       consecutiveRepriceAttempts = 0;
       recordLadderSubmittedOrder(progress);

@@ -72,6 +72,7 @@ function appendLadderProgressCounts(status, progress) {
  */
 export function createLadderProgress() {
   return {
+    lastMakerPrice: null,
     submittedOrders: 0,
     cancelledOrders: 0,
     plannedOrders: null,

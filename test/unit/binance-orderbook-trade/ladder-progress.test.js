@@ -55,6 +55,7 @@ test("user sees that stopped ladder status reports confirmed submitted and cance
 
   // Then sees that stopped ladder status reports confirmed submitted and cancelled orders
   assert.deepEqual(progress, {
+    lastMakerPrice: null,
     submittedOrders: 2,
     cancelledOrders: 1,
     plannedOrders: 5,
@@ -224,6 +225,7 @@ test("user sees that a replacement plan resets only the ratio numerator and reta
   recordLadderSubmittedOrder(progress);
   recordLadderCancelledOrder(progress);
   recordLadderCancelledOrder(progress);
+  progress.lastMakerPrice = '101';
 
   setLadderPlannedOrders(progress, 3);
   // When the progress snapshot or status is produced
@@ -235,6 +237,7 @@ test("user sees that a replacement plan resets only the ratio numerator and reta
     '阶梯平空已停止 · 已挂 1/3 笔 · 已撤 2 笔',
   );
   assert.deepEqual(progress, {
+    lastMakerPrice: '101',
     submittedOrders: 3,
     cancelledOrders: 2,
     plannedOrders: 3,

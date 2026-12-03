@@ -127,3 +127,46 @@ test("user sees that remaining ladder repricing rejects incomplete or invalid pr
     prices: [],
   }), /已完成阶梯订单数无效/);
 });
+
+for (const { side, prices, expected, wide, boundary } of [
+  { side: 'ASK', prices: ['100', '101', '103'], expected: ['101', '103', '104', '105'], wide: ['101', '109', '116'], boundary: '108' },
+  { side: 'BID', prices: ['100', '99', '97'], expected: ['99', '97', '96', '95'], wide: ['99', '91', '84'], boundary: '92' },
+]) {
+  test(`user extends a sparse ${side} ladder beyond the last visible price`, () => {
+    // Given the last two visible rows span two price increments.
+    const options = { prices, side };
+    // When the plan needs additional rows at either the smallest or widest gap.
+    const narrowPlan = planBufferedMakerPrices({ ...options, levels: 4, ladderStep: 1 });
+    const widePlan = planBufferedMakerPrices({ ...options, levels: 3, ladderStep: 7 });
+    // Then extrapolated prices continue beyond the visible tail at the selected gap.
+    assert.deepEqual(narrowPlan, expected);
+    assert.deepEqual(widePlan, wide);
+  });
+
+  test(`user reprices a ${side} ladder outward from a maker already beyond the refreshed book`, () => {
+    // Given the most recent confirmed maker is beyond every currently visible row.
+    const options = { prices, side, levels: 2, ladderStep: 1, lastMakerPrice: boundary };
+    // When the remaining two makers are repriced at a one-row gap.
+    const result = planBufferedMakerPrices(options);
+    // Then new prices extend from the confirmed maker without repeating a completed order.
+    assert.deepEqual(result, side === 'ASK' ? ['109', '110'] : ['91', '90']);
+  });
+}
+
+test('user keeps an already outward buffered quote when the best price straddles the confirmed maker', () => {
+  // Given the best ask and buffered ask fall on opposite sides of the last maker.
+  const prices = ['99', '101', '102', '103', '104', '105', '106'];
+  // When the ladder replans two quotes after a confirmed sell at 100.
+  const result = planBufferedMakerPrices({ prices, side: 'ASK', levels: 2, ladderStep: 5, lastMakerPrice: '100' });
+  // Then the first safe visible quote and the chosen five-row gap are retained.
+  assert.deepEqual(result, ['101', '106']);
+});
+
+test('user waits for more depth when the only visible row cannot establish the maker buffer', () => {
+  // Given the refreshed ask has one visible level outside the last confirmed price.
+  const options = { prices: ['101'], side: 'ASK', lastMakerPrice: '100', ladderStep: 1, levels: 1 };
+  // When the remaining maker price is requested.
+  const quotes = planBufferedMakerPrices(options);
+  // Then the sole best ask cannot stand in for the missing buffered quote.
+  assert.deepEqual(quotes, []);
+});

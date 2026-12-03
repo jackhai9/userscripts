@@ -4,8 +4,8 @@ import { openUserscriptScenario, readFixtureState } from '../helpers/userscript-
 
 const PLAN_DIRECTIONS = [
   { action: 'OPEN_LONG', mode: 'OPEN', side: 'LONG', orderSide: 'BUY', prices: ['80.9', '80.4', '79.9', '79.4', '78.9'] },
-  { action: 'OPEN_SHORT', mode: 'OPEN', side: 'SHORT', orderSide: 'SELL', prices: ['81.03', '81.08', '81.13', '81.18', '81.23'] },
-  { action: 'CLOSE_LONG', mode: 'CLOSE', side: 'LONG', orderSide: 'SELL', prices: ['81.03', '81.08', '81.13', '81.18', '81.23'] },
+  { action: 'OPEN_SHORT', mode: 'OPEN', side: 'SHORT', orderSide: 'SELL', prices: ['81.03', '81.21', '81.26', '81.31', '81.36'] },
+  { action: 'CLOSE_LONG', mode: 'CLOSE', side: 'LONG', orderSide: 'SELL', prices: ['81.03', '81.21', '81.26', '81.31', '81.36'] },
   { action: 'CLOSE_SHORT', mode: 'CLOSE', side: 'SHORT', orderSide: 'BUY', prices: ['80.9', '80.4', '79.9', '79.4', '78.9'] },
 ];
 
@@ -194,3 +194,23 @@ test('user cannot plan after leaving the futures route', async ({ page }) => {
   expect((await readFixtureState(page)).events.filter(({ type }) => type === 'order-submitted')).toEqual([]);
   expect(errors).toEqual([]);
 });
+
+for (const [action, prices] of [
+  ['OPEN_LONG', ['80.9', '80.2', '79.5', '78.8', '78.1']],
+  ['OPEN_SHORT', ['81.03', '81.23', '81.3', '81.37', '81.44']],
+]) {
+  test(`user chooses a seven-row gap for a five-order ${action} ladder`, async ({ page }) => {
+    // Given only six book rows are visible on each side of the open form.
+    await openUserscriptScenario(page, createCancelScenario());
+    const buttons = page.locator('[data-ladder-group="step"]');
+    await expect(buttons).toHaveText(['1', '2', '3', '5', '7']);
+
+    // When the user selects 7 and builds a ladder through the native form's planner.
+    await buttons.filter({ hasText: /^7$/ }).click();
+    const plan = await buildPlan(page, action);
+
+    // Then all five quotes advance outward beyond the sparse book at the chosen gap.
+    expect(plan.optionContext.ladderStep).toBe(7);
+    expect(plan.orders.map(order => order.price)).toEqual(prices);
+  });
+}
