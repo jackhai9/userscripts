@@ -570,3 +570,55 @@ test('user cancels only current-symbol basic orders while keeping conditional or
   await expectRestoredState(page, scenario);
   expect(errors).toEqual([]);
 });
+
+for (const conditional of ['current-symbol', 'other-symbol']) {
+  test(`user gets no cancellation result from ${conditional} conditional orders after leaving Basic while orders load`, async ({ page }) => {
+    // Given current-symbol Basic orders and conditional orders load slowly while the view starts on Basic.
+    const conditionalOrders = ORDER_SETS.both
+      .filter((order) => (conditional === 'current-symbol') === (order.symbol !== OTHER_SYMBOL))
+      .map((order) => ({ ...order, id: 'conditional-' + order.id, kind: 'conditional' }));
+    const scenario = createCancelScenario({
+      orders: [...ORDER_SETS.both, ...conditionalOrders],
+      ui: { accountTab: 'openOrders', openOrdersSubTab: 'basic', hideOtherSymbols: false },
+      host: { orderRowsMountDelayMs: 400 },
+    });
+    const { errors } = await openUserscriptScenario(page, scenario);
+
+    // When the user selects conditional orders after the script has limited Basic to the current symbol.
+    await page.getByRole('button', { name: '撤单', exact: true }).click();
+    await expect.poll(async () => (await readFixtureState(page)).hideOtherSymbols).toBe(true);
+    await page.locator('[data-open-orders-sub-tab="conditional"]').click();
+
+    // Then neither a conditional confirmation nor a no-order result is produced and every order remains.
+    await expect(page.getByText('读取挂单时当前委托已离开基础单')).toBeVisible();
+    await expect(page.getByRole('dialog')).toHaveCount(0);
+    const state = await readFixtureState(page);
+    expect(state.orders).toEqual(scenario.orders);
+    expect(state.events.filter(({ type }) => type === 'cancel-requested')).toEqual([]);
+    await expectRestoredState(page, scenario);
+    expect(errors).toEqual([]);
+  });
+}
+
+test('user does not see cancellation completed from an empty conditional list while Basic orders remain', async ({ page }) => {
+  // Given the native host accepts confirmation but leaves the current Basic order in place.
+  test.setTimeout(15_000);
+  const scenario = createCancelScenario({
+    orders: ORDER_SETS.current,
+    ui: { accountTab: 'openOrders', openOrdersSubTab: 'basic', hideOtherSymbols: false },
+    host: { clearMode: 'none' },
+  });
+  const { errors } = await openUserscriptScenario(page, scenario);
+
+  // When the user confirms cancellation and then selects the empty conditional list.
+  await page.getByRole('button', { name: '撤单', exact: true }).click();
+  await page.getByRole('button', { name: '确认', exact: true }).click();
+  await page.locator('[data-open-orders-sub-tab="conditional"]').click();
+
+  // Then the workflow reports that Basic could not be observed instead of a completed cancellation.
+  await expect(page.getByText('等待撤单完成时当前委托已离开基础单')).toBeVisible({ timeout: 10_000 });
+  await expect(page.getByText('撤单已完成')).toHaveCount(0);
+  const state = await readFixtureState(page);
+  expect(state.orders).toEqual(ORDER_SETS.current);
+  expect(errors).toEqual([]);
+});

@@ -3,7 +3,7 @@
 // @namespace    binance.orderbook.trade
 // @icon         data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2064%2064%22%3E%3Crect%20width%3D%2264%22%20height%3D%2264%22%20rx%3D%2214%22%20fill%3D%22%23f0b90b%22%2F%3E%3Ctext%20x%3D%2232%22%20y%3D%2249%22%20text-anchor%3D%22middle%22%20font-family%3D%22Arial%2C%20sans-serif%22%20font-size%3D%2242%22%20font-weight%3D%22800%22%20fill%3D%22%23111827%22%3EJ%3C%2Ftext%3E%3C%2Fsvg%3E
 // @icon64       data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2064%2064%22%3E%3Crect%20width%3D%2264%22%20height%3D%2264%22%20rx%3D%2214%22%20fill%3D%22%23f0b90b%22%2F%3E%3Ctext%20x%3D%2232%22%20y%3D%2249%22%20text-anchor%3D%22middle%22%20font-family%3D%22Arial%2C%20sans-serif%22%20font-size%3D%2242%22%20font-weight%3D%22800%22%20fill%3D%22%23111827%22%3EJ%3C%2Ftext%3E%3C%2Fsvg%3E
-// @version      2.7.262
+// @version      2.7.263
 // @author       jackhai9
 // @description  单击订单簿价格，按当前开仓/平仓 tab 自动填数量并执行下单，内置数量倍率面板
 // @match        https://www.binance.com/*/futures/*
@@ -1143,6 +1143,9 @@ const hasCancellationAccountStream = installOrderSoundScope(
     ['准备撤单时未找到当前委托面板', 'Open Orders panel was not found while preparing cancellation'],
     ['准备撤单时未确认仅显示当前交易对挂单', 'Could not confirm this-symbol-only orders while preparing cancellation'],
     ['准备撤单时未找到全撤按钮', 'Cancel All was not found while preparing cancellation'],
+    ['准备撤单时当前委托已离开基础单', 'Open Orders left the Basic tab while preparing cancellation'],
+    ['读取挂单时当前委托已离开基础单', 'Open Orders left the Basic tab while reading orders'],
+    ['等待撤单完成时当前委托已离开基础单', 'Open Orders left the Basic tab while waiting for cancellation'],
     ['撤单确认弹窗已打开', 'Cancellation confirmation opened'],
     ['撤单确认弹窗结构异常，未执行弹窗操作', 'Cancellation dialog changed; no dialog action was taken'],
     ['未能准备撤单图表保存，未执行撤单', 'Could not prepare chart saving; cancellation was not executed'],
@@ -5187,6 +5190,16 @@ const hasCancellationAccountStream = installOrderSoundScope(
     );
   }
 
+  /**
+   * Cancel All acts on the selected sub-tab. Same acceptance as activation: a layout
+   * without sub-tabs lists only Basic orders.
+   */
+  function isOpenOrdersBasicSubTabSelected(root) {
+    const basicTab = findOpenOrdersBasicSubTab(root);
+    if (!basicTab) return !findOpenOrdersConditionalSubTab(root);
+    return basicTab.getAttribute('aria-selected') === 'true';
+  }
+
   async function activateOpenOrdersBasicSubTab(root, abortSignal = null) {
     throwIfAborted(abortSignal);
     const previousSubTabIdentity = getOpenOrdersSubTabIdentity(findSelectedOpenOrdersSubTab(root));
@@ -5367,6 +5380,10 @@ const hasCancellationAccountStream = installOrderSoundScope(
         } else if (!isOpenOrdersScopeConfirmedForSymbol(currentRoot, symbol)) {
           clearCandidateSince = null;
           lastStatus = 'symbol_filter_not_confirmed';
+        } else if (!isOpenOrdersBasicSubTabSelected(currentRoot)) {
+          // Another sub-tab's empty list is not evidence that Basic orders cleared.
+          clearCandidateSince = null;
+          lastStatus = 'basic_tab_not_ready';
         } else {
           lastStatus = 'not_cleared';
           const openOrdersCount = getOpenOrdersTabCount();
@@ -6452,6 +6469,13 @@ const hasCancellationAccountStream = installOrderSoundScope(
         setLadderStatus(message);
         return { ok: false, status: 'symbol_changed', message };
       }
+      // An empty Conditional list must not conclude that Basic has no orders.
+      const evidenceScope = getActiveOpenOrdersScope();
+      if (!evidenceScope || !isOpenOrdersBasicSubTabSelected(evidenceScope)) {
+        const message = '读取挂单时当前委托已离开基础单';
+        setLadderStatus(message);
+        return { ok: false, status: 'basic_tab_not_ready', message };
+      }
       if (!openOrdersEvidence.hasOrders) {
         setLadderStatus(localizedText("当前交易对无挂单", "No open orders for this symbol"));
         return { ok: true, status: 'no_orders' };
@@ -6484,6 +6508,12 @@ const hasCancellationAccountStream = installOrderSoundScope(
         setLadderStatus(message);
         return { ok: false, status: 'symbol_filter_not_confirmed', message };
       }
+      // The user can select another sub-tab during any earlier wait; its Cancel All has the same name.
+      if (!isOpenOrdersBasicSubTabSelected(openOrdersScope)) {
+        const message = '准备撤单时当前委托已离开基础单';
+        setLadderStatus(message);
+        return { ok: false, status: 'basic_tab_not_ready', message };
+      }
       cancelAllButton = findCurrentSymbolCancelAllButton(openOrdersScope);
       if (!cancelAllButton) {
         const message = '准备撤单时未找到全撤按钮';
@@ -6503,6 +6533,11 @@ const hasCancellationAccountStream = installOrderSoundScope(
       if (!isCurrentObservedSymbol(symbol) || !openOrdersScope
         || !isOpenOrdersScopeConfirmedForSymbol(openOrdersScope, symbol)) {
         throw new Error('Current-symbol orders scope changed while waiting for chart marker saves');
+      }
+      if (!isOpenOrdersBasicSubTabSelected(openOrdersScope)) {
+        const message = '准备撤单时当前委托已离开基础单';
+        setLadderStatus(message);
+        return { ok: false, status: 'basic_tab_not_ready', message };
       }
       cancelAllButton = findCurrentSymbolCancelAllButton(openOrdersScope);
       if (!cancelAllButton) throw new Error('Cancel control changed while waiting for chart marker saves');
@@ -6585,6 +6620,11 @@ const hasCancellationAccountStream = installOrderSoundScope(
           const message = '等待撤单完成时未确认仅显示当前交易对挂单';
           setLadderStatus(message);
           return { ok: false, status: 'symbol_filter_not_confirmed', message };
+        }
+        if (clearResult.status === 'basic_tab_not_ready') {
+          const message = '等待撤单完成时当前委托已离开基础单';
+          setLadderStatus(message);
+          return { ok: false, status: 'basic_tab_not_ready', message };
         }
         const message = waitUntilCleared
           ? '当前交易对挂单仍存在，已停止重新挂单'
