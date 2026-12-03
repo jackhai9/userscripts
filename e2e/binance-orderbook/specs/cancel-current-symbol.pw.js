@@ -655,3 +655,27 @@ test('user gets no conditional cancellation when both sub-tabs disappear after l
   expect(state.events.filter(({ type }) => type === 'cancel-requested')).toEqual([]);
   expect(errors).toEqual([]);
 });
+
+test('user gets no conditional cancellation when sub-tabs are hidden from the first check', async ({ page }) => {
+  // Given a current-symbol conditional order is selected and the sub-tabs are not visible.
+  const conditionalOrders = ORDER_SETS.current.map((order) => ({
+    ...order, id: 'conditional-' + order.id, kind: 'conditional',
+  }));
+  const scenario = createCancelScenario({
+    orders: [...ORDER_SETS.both, ...conditionalOrders],
+    ui: { accountTab: 'openOrders', openOrdersSubTab: 'conditional', hideOtherSymbols: false },
+  });
+  const { errors } = await openUserscriptScenario(page, scenario);
+  await page.addStyleTag({ content: '.sub-tabs { display: none !important; }' });
+
+  // When the user requests cancellation.
+  await page.getByRole('button', { name: '撤单', exact: true }).click();
+
+  // Then Basic cannot be confirmed, no native confirmation opens, and every order remains.
+  await expect(page.getByText('未找到当前委托基础单')).toBeVisible();
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+  const state = await readFixtureState(page);
+  expect(state.orders).toEqual(scenario.orders);
+  expect(state.events.filter(({ type }) => type === 'cancel-requested')).toEqual([]);
+  expect(errors).toEqual([]);
+});

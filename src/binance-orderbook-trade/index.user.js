@@ -3,7 +3,7 @@
 // @namespace    binance.orderbook.trade
 // @icon         data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2064%2064%22%3E%3Crect%20width%3D%2264%22%20height%3D%2264%22%20rx%3D%2214%22%20fill%3D%22%23f0b90b%22%2F%3E%3Ctext%20x%3D%2232%22%20y%3D%2249%22%20text-anchor%3D%22middle%22%20font-family%3D%22Arial%2C%20sans-serif%22%20font-size%3D%2242%22%20font-weight%3D%22800%22%20fill%3D%22%23111827%22%3EJ%3C%2Ftext%3E%3C%2Fsvg%3E
 // @icon64       data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2064%2064%22%3E%3Crect%20width%3D%2264%22%20height%3D%2264%22%20rx%3D%2214%22%20fill%3D%22%23f0b90b%22%2F%3E%3Ctext%20x%3D%2232%22%20y%3D%2249%22%20text-anchor%3D%22middle%22%20font-family%3D%22Arial%2C%20sans-serif%22%20font-size%3D%2242%22%20font-weight%3D%22800%22%20fill%3D%22%23111827%22%3EJ%3C%2Ftext%3E%3C%2Fsvg%3E
-// @version      2.7.270
+// @version      2.7.271
 // @author       jackhai9
 // @description  单击订单簿价格，按当前开仓/平仓 tab 自动填数量并执行下单，内置数量倍率面板
 // @match        https://www.binance.com/*/futures/*
@@ -181,7 +181,6 @@ import {
   findAccountOrdersTabByIdentity as findAccountOrdersTabByIdentityDom,
   findAccountPositionTab as findAccountPositionTabDom,
   findOpenOrdersBasicSubTab as findOpenOrdersBasicSubTabDom,
-  findOpenOrdersConditionalSubTab as findOpenOrdersConditionalSubTabDom,
   findOpenOrdersSubTabByIdentity as findOpenOrdersSubTabByIdentityDom,
   findOpenOrdersTab as findOpenOrdersTabDom,
   findSelectedAccountOrdersTab as findSelectedAccountOrdersTabDom,
@@ -5167,10 +5166,6 @@ const hasCancellationAccountStream = installOrderSoundScope(
     return findOpenOrdersBasicSubTabDom(root, { isVisibleElement });
   }
 
-  function findOpenOrdersConditionalSubTab(root) {
-    return findOpenOrdersConditionalSubTabDom(root, { isVisibleElement });
-  }
-
   function findSelectedOpenOrdersSubTab(root) {
     return findSelectedOpenOrdersSubTabDom(root, { isVisibleElement });
   }
@@ -5192,29 +5187,21 @@ const hasCancellationAccountStream = installOrderSoundScope(
   }
 
   /**
-   * Cancel All acts on the selected sub-tab. A layout without sub-tabs lists only Basic
-   * orders, but once this workflow has seen sub-tabs, missing ones (for example during a
-   * re-render) cannot prove that Basic is still selected.
+   * Cancel All acts on the selected sub-tab, and Conditional has a same-named button.
+   * Only a visible, selected Basic tab proves the scope; missing tabs (for example during
+   * a re-render) are unknown, as in the single-row cancellation scope check.
    */
-  function isOpenOrdersBasicSubTabSelected(root, hasSubTabs) {
-    const basicTab = findOpenOrdersBasicSubTab(root);
-    if (!basicTab) return !hasSubTabs && !findOpenOrdersConditionalSubTab(root);
-    return basicTab.getAttribute('aria-selected') === 'true';
+  function isOpenOrdersBasicSubTabSelected(root) {
+    return findOpenOrdersBasicSubTab(root)?.getAttribute('aria-selected') === 'true';
   }
 
   async function activateOpenOrdersBasicSubTab(root, abortSignal = null) {
     throwIfAborted(abortSignal);
     const previousSubTabIdentity = getOpenOrdersSubTabIdentity(findSelectedOpenOrdersSubTab(root));
     const basicTab = findOpenOrdersBasicSubTab(root);
-    if (!basicTab) {
-      return {
-        ready: !findOpenOrdersConditionalSubTab(root),
-        previousSubTabIdentity,
-        hasSubTabs: false,
-      };
-    }
+    if (!basicTab) return { ready: false, previousSubTabIdentity };
     if (basicTab.getAttribute('aria-selected') === 'true') {
-      return { ready: true, previousSubTabIdentity, hasSubTabs: true };
+      return { ready: true, previousSubTabIdentity };
     }
     throwIfAborted(abortSignal);
     basicTab.click();
@@ -5226,7 +5213,6 @@ const hasCancellationAccountStream = installOrderSoundScope(
     return {
       ready: Boolean(selectedBasicTab),
       previousSubTabIdentity,
-      hasSubTabs: true,
     };
   }
 
@@ -5360,7 +5346,7 @@ const hasCancellationAccountStream = installOrderSoundScope(
     );
   }
 
-  async function waitForCurrentSymbolOpenOrdersCleared(root, symbol, hasSubTabs) {
+  async function waitForCurrentSymbolOpenOrdersCleared(root, symbol) {
     const deadline = Date.now() + LADDER_REPLACE_OPEN_ORDERS_CLEAR_TIMEOUT_MS;
     let currentRoot = root;
     let clearCandidateSince = null;
@@ -5384,7 +5370,7 @@ const hasCancellationAccountStream = installOrderSoundScope(
         } else if (!isOpenOrdersScopeConfirmedForSymbol(currentRoot, symbol)) {
           clearCandidateSince = null;
           lastStatus = 'symbol_filter_not_confirmed';
-        } else if (!isOpenOrdersBasicSubTabSelected(currentRoot, hasSubTabs)) {
+        } else if (!isOpenOrdersBasicSubTabSelected(currentRoot)) {
           // Another sub-tab's empty list is not evidence that Basic orders cleared.
           clearCandidateSince = null;
           lastStatus = 'basic_tab_not_ready';
@@ -6443,7 +6429,6 @@ const hasCancellationAccountStream = installOrderSoundScope(
       }
       const basicSubTabState = await activateOpenOrdersBasicSubTab(openOrdersScope);
       previousOpenOrdersSubTabIdentity = basicSubTabState.previousSubTabIdentity;
-      const { hasSubTabs } = basicSubTabState;
       if (!basicSubTabState.ready || !isCurrentObservedSymbol(symbol)) {
         const message = '未找到当前委托基础单';
         setLadderStatus(message);
@@ -6476,7 +6461,7 @@ const hasCancellationAccountStream = installOrderSoundScope(
       }
       // An empty Conditional list must not conclude that Basic has no orders.
       const evidenceScope = getActiveOpenOrdersScope();
-      if (!evidenceScope || !isOpenOrdersBasicSubTabSelected(evidenceScope, hasSubTabs)) {
+      if (!evidenceScope || !isOpenOrdersBasicSubTabSelected(evidenceScope)) {
         const message = '读取挂单时当前委托已离开基础单';
         setLadderStatus(message);
         return { ok: false, status: 'basic_tab_not_ready', message };
@@ -6514,7 +6499,7 @@ const hasCancellationAccountStream = installOrderSoundScope(
         return { ok: false, status: 'symbol_filter_not_confirmed', message };
       }
       // The user can select another sub-tab during any earlier wait; its Cancel All has the same name.
-      if (!isOpenOrdersBasicSubTabSelected(openOrdersScope, hasSubTabs)) {
+      if (!isOpenOrdersBasicSubTabSelected(openOrdersScope)) {
         const message = '准备撤单时当前委托已离开基础单';
         setLadderStatus(message);
         return { ok: false, status: 'basic_tab_not_ready', message };
@@ -6539,7 +6524,7 @@ const hasCancellationAccountStream = installOrderSoundScope(
         || !isOpenOrdersScopeConfirmedForSymbol(openOrdersScope, symbol)) {
         throw new Error('Current-symbol orders scope changed while waiting for chart marker saves');
       }
-      if (!isOpenOrdersBasicSubTabSelected(openOrdersScope, hasSubTabs)) {
+      if (!isOpenOrdersBasicSubTabSelected(openOrdersScope)) {
         const message = '准备撤单时当前委托已离开基础单';
         setLadderStatus(message);
         return { ok: false, status: 'basic_tab_not_ready', message };
@@ -6608,7 +6593,7 @@ const hasCancellationAccountStream = installOrderSoundScope(
         setLadderStatus(message);
         return { ok: false, status: 'scope_not_found', message };
       }
-      const clearResult = await waitForCurrentSymbolOpenOrdersCleared(openOrdersScope, symbol, hasSubTabs);
+      const clearResult = await waitForCurrentSymbolOpenOrdersCleared(openOrdersScope, symbol);
       openOrdersScope = clearResult.root || openOrdersScope;
       if (!clearResult.ok) {
         if (clearResult.status === 'symbol_changed') {
