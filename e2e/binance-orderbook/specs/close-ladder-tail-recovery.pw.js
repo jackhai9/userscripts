@@ -202,8 +202,8 @@ for (const firstReceipt of ['HTTP', 'terminal stream']) {
         .toEqual(orders.slice(0, 4).map(({ id }) => id));
     }
     expect(state.orders).toEqual(orders.slice(4));
-    expect(submittedOrders(state).map(({ action, quantity }) => ({ action, quantity })))
-      .toEqual(Array(8).fill({ action: '平多', quantity: '0.01' }));
+    const expectedPrices = ['81.03', '81.21', '81.26', '81.31', '81.36', '81.36', '81.41', '81.46'];
+    expect(submittedOrders(state)).toEqual(expectedPrices.map(price => ({ action: '平多', price, quantity: '0.01' })));
     expect(state.events.filter(({ type }) => type === 'order-submit-api-rejected').map(({ code }) => code))
       .toEqual(['90802022']);
     expect(state.events.filter(({ type }) => type === 'order-submit-api-success')).toHaveLength(7);
@@ -243,8 +243,8 @@ test('user preserves every order when a later selected native row has an invalid
 });
 
 for (const tail of [
-  { label: 'one minimum unit', quantity: '0.01', levels: 1 },
-  { label: 'two minimum units', quantity: '0.02', levels: 2 },
+  { label: 'one minimum unit', quantity: '0.01', levels: 1, prices: ['79.9'] },
+  { label: 'two minimum units', quantity: '0.02', levels: 2, prices: ['79.9', '79.4'] },
 ]) {
   test(`user replaces only the remaining ${tail.label} after two close orders succeeded`, async ({ page }, testInfo) => {
     // Given two accepted orders precede a reduce-only rejection after the position has already shrunk below the original three-level plan.
@@ -274,7 +274,7 @@ for (const tail of [
     expect(state.orders).toEqual(host.scenario.orders.slice(tail.levels));
     expect(submittedOrders(state)).toEqual([
       ...INITIAL_SUBMISSIONS,
-      ...INITIAL_SUBMISSIONS.slice(0, tail.levels),
+      ...tail.prices.map(price => ({ action: '平空', price, quantity: '0.01' })),
     ]);
     expect(state.events.filter(({ type }) => type === 'order-submit-api-success')).toHaveLength(2 + tail.levels);
     expect(state.events.filter(({ type }) => type === 'order-submit-api-rejected').map(({ code }) => code))
