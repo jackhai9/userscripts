@@ -766,7 +766,7 @@ other browsers, and devices are outside this script lock's scope.
 Inside the lock, the script reads `/bapi/accounts/v1/private/account/user/base-detail`
 with POST `{}` and requires code `000000`, a nonempty string user ID, an existing
 Futures account, and an explicit false portfolio-margin flag. It hashes the ID
-with SHA-256 and stores only a versioned episode status under
+with SHA-256 and stores the versioned episode record under
 `userscripts:automatic-usdt-rebalance:v1:<digest>`. Missing state initially
 qualifies; `consumed` becomes `active` only after a new authoritative nonflat
 snapshot. That activity observation uses the same lock in shared mode so it can
@@ -777,10 +777,17 @@ unrecognized value, which keeps the validating path that reports it. Stored
 on account-counter changes during trading. Skipping those no-op observations leaves
 persisted episodes and transfer decisions unchanged; it only removes the
 eligibility-window restart and shared-lock hold that each finished observation
-used to cause incidentally. The
-`in_flight` marker is persisted before each transfer POST. It and `blocked` remain
-terminal across reloads and later activity; neither a timer nor another tab
-clears an uncertain outcome. There is no automatic retry or rollback. Missing
+used to cause incidentally. Each new
+`in_flight` marker carries a unique attempt ID and is persisted before the transfer
+POST. Both `in_flight` and `blocked` survive reloads and later activity. After
+checking transfer history, the user can choose “已核实，跳过本轮”. Under the
+exclusive account lock, the action verifies the account identity and compares the
+pending record with the displayed attempt. It records `consumed` with outcome
+`reviewed_skipped` and a unique review ID, including for existing status-only
+pending records. The action
+makes no transfer. Tabs showing the same review update their status, and reload
+restores the skipped result. Only a subsequent verified nonflat episode rearms
+automatic rebalancing. There is no automatic retry or rollback. Missing
 Web Locks, digest support, storage, or identity contracts surface an error.
 
 The optional `outcome: 'automatic_completed'` belongs only to a `consumed` record
@@ -808,6 +815,7 @@ again synchronously immediately before persisting and submitting. Ordinary
 USD-M symbol pages with no query parameters alone qualify. Any query, including
 the native copy-trading `cl=public` / `cl=private` modes, prevents automatic
 qualification before identity is requested.
+A manual preview opened before a reviewed skip cannot submit its old plan.
 The manual dialog opens before exclusive locking, and confirmed execution
 revalidates its original account identity and exact previewed balances.
 

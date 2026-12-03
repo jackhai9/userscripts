@@ -7,7 +7,7 @@ export function readAutomaticRebalanceEpisode(serialized) {
   }
   // Deployed status-only records still prevent retries but cannot establish completion.
   if (Object.hasOwn(record, 'outcome')
-    && (record.status !== 'consumed' || record.outcome !== 'automatic_completed')) {
+    && (record.status !== 'consumed' || !['automatic_completed', 'reviewed_skipped'].includes(record.outcome))) {
     throw new Error('Invalid automatic rebalance episode outcome');
   }
   return record;

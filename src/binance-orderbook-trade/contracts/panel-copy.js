@@ -80,6 +80,10 @@ export const PANEL_COPY = Object.freeze({
     checkingAccount: localizedText('自动再平衡：正在检查账户', 'Automatic USDT transfer: checking account'),
     blocked: localizedText('自动再平衡已阻止：请先核实上次划转结果', 'Automatic USDT transfer blocked: previous outcome requires account review'),
     completed: localizedText('已自动进行账户再平衡', 'Account automatically rebalanced'),
+    skipReviewed: localizedText('已核实，跳过本轮', 'Reviewed, skip this round'),
+    skipped: localizedText('已核实，本轮已跳过自动再平衡', 'Reviewed. Automatic rebalance skipped for this round'),
+    reviewBusy: localizedText('账户操作进行中，请稍后再点击跳过', 'Account operation in progress. Try skipping again later'),
+    reviewChanged: localizedText('待核实的划转记录已变化', 'The transfer awaiting review has changed'),
     notRepeated: localizedText('本轮不再自动执行账户再平衡', 'No further automatic rebalance in this round'),
     noTransfer: localizedText('自动再平衡：无需划转', 'Automatic account rebalance: no transfer needed'),
     paused: localizedText('自动再平衡已暂停：执行条件已变化', 'Automatic USDT transfer paused: eligibility changed'),
@@ -102,6 +106,7 @@ export const PANEL_COPY = Object.freeze({
     reviewRequired: localizedText('请先核实上次划转结果', 'Previous transfer outcome requires account review'),
     flatRequired: localizedText('全账户持仓和当前委托必须为零', 'Account-wide positions and open orders must be zero'),
     accountNotFlat: localizedText('全账户仍有持仓或当前委托', 'Positions or open orders still exist in the account'),
+    invalidRecord: localizedText('自动再平衡记录无效', 'Invalid automatic rebalance episode'),
     invalidOutcome: localizedText('自动再平衡结果记录无效', 'Invalid automatic rebalance episode outcome'),
   }),
   tooltip: freezeCopy({
