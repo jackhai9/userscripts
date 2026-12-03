@@ -263,9 +263,11 @@ export function installBinanceNativeDepthSource(globalObject) {
       const symbol = observation?.symbol || null;
       let snapshot = null;
       if (observation?.error) {
-        // A newer request with an unsupported contract also supersedes earlier responses.
+        // An unsupported request still starts a new native snapshot cycle: it supersedes earlier
+        // responses and discards the old book, so only a supported snapshot can make depth ready.
         const record = ensureRecord(symbol);
         record.snapshotRequest = {};
+        record.book = createDepthProfileBook(symbol);
         failRecord(record, observation.error);
       } else if (symbol) snapshot = beginSnapshot(symbol);
       let result;
