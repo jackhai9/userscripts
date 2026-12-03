@@ -48,6 +48,7 @@ function createRecord(symbol) {
   return {
     symbol,
     book: createDepthProfileBook(symbol),
+    snapshotRequest: null,
     profile: null,
     profileUpdateId: null,
     profileBuildCount: 0,
@@ -151,21 +152,31 @@ export function installBinanceNativeDepthSource(globalObject) {
     notifyStatus(record, 'failed', error?.message || String(error));
   }
 
+  /**
+   * Each native request resets the book, so only the latest request may fill it.
+   * Overlapping requests can settle out of order; a superseded response or failure
+   * would otherwise replace a synchronized book with an older snapshot.
+   */
   function beginSnapshot(symbol) {
     const record = ensureRecord(symbol);
     cancelPendingProfile(record);
     record.book = createDepthProfileBook(symbol);
+    record.snapshotRequest = {};
     clearProfile(record);
     notifyStatus(record, 'synchronizing');
     for (const [otherSymbol, otherRecord] of records) {
       if (otherSymbol !== symbol && otherRecord.subscribers.size === 0) records.delete(otherSymbol);
     }
-    return record;
+    return { record, request: record.snapshotRequest };
   }
 
-  function acceptSnapshot(symbol, payload) {
-    if (restored) return;
-    const record = ensureRecord(symbol);
+  function isLatestSnapshot({ record, request }) {
+    return !restored && records.get(record.symbol) === record && record.snapshotRequest === request;
+  }
+
+  function acceptSnapshot(snapshot, payload) {
+    if (!isLatestSnapshot(snapshot)) return;
+    const { record } = snapshot;
     try {
       const ready = applyDepthProfileSnapshot(record.book, payload);
       if (ready) publishCurrentBook(record);
@@ -250,8 +261,9 @@ export function installBinanceNativeDepthSource(globalObject) {
         failAll(error);
       }
       const symbol = observation?.symbol || null;
+      let snapshot = null;
       if (observation?.error) failRecord(ensureRecord(symbol), observation.error);
-      else if (symbol) beginSnapshot(symbol);
+      else if (symbol) snapshot = beginSnapshot(symbol);
       let result;
       try {
         result = Reflect.apply(target, receiver, args);
@@ -259,16 +271,16 @@ export function installBinanceNativeDepthSource(globalObject) {
         if (symbol) failRecord(ensureRecord(symbol), error);
         throw error;
       }
-      if (symbol && !observation.error) {
+      if (snapshot) {
         Promise.resolve(result).then((response) => {
           if (!response?.ok) {
             throw new Error(`Binance native RPI depth snapshot HTTP ${response?.status}`);
           }
           return response.clone().json();
         }).then(
-          (payload) => acceptSnapshot(symbol, payload),
+          (payload) => acceptSnapshot(snapshot, payload),
           (error) => {
-            if (!restored) failRecord(ensureRecord(symbol), error);
+            if (isLatestSnapshot(snapshot)) failRecord(snapshot.record, error);
           },
         );
       }

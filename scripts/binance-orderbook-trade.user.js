@@ -3,7 +3,7 @@
 // @namespace    binance.orderbook.trade
 // @icon         data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2064%2064%22%3E%3Crect%20width%3D%2264%22%20height%3D%2264%22%20rx%3D%2214%22%20fill%3D%22%23f0b90b%22%2F%3E%3Ctext%20x%3D%2232%22%20y%3D%2249%22%20text-anchor%3D%22middle%22%20font-family%3D%22Arial%2C%20sans-serif%22%20font-size%3D%2242%22%20font-weight%3D%22800%22%20fill%3D%22%23111827%22%3EJ%3C%2Ftext%3E%3C%2Fsvg%3E
 // @icon64       data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2064%2064%22%3E%3Crect%20width%3D%2264%22%20height%3D%2264%22%20rx%3D%2214%22%20fill%3D%22%23f0b90b%22%2F%3E%3Ctext%20x%3D%2232%22%20y%3D%2249%22%20text-anchor%3D%22middle%22%20font-family%3D%22Arial%2C%20sans-serif%22%20font-size%3D%2242%22%20font-weight%3D%22800%22%20fill%3D%22%23111827%22%3EJ%3C%2Ftext%3E%3C%2Fsvg%3E
-// @version      2.7.261
+// @version      2.7.262
 // @author       jackhai9
 // @description  单击订单簿价格，按当前开仓/平仓 tab 自动填数量并执行下单，内置数量倍率面板
 // @match        https://www.binance.com/*/futures/*
@@ -4952,6 +4952,7 @@
     return {
       symbol,
       book: createDepthProfileBook(symbol),
+      snapshotRequest: null,
       profile: null,
       profileUpdateId: null,
       profileBuildCount: 0,
@@ -5039,16 +5040,20 @@
       const record = ensureRecord(symbol);
       cancelPendingProfile(record);
       record.book = createDepthProfileBook(symbol);
+      record.snapshotRequest = {};
       clearProfile(record);
       notifyStatus(record, "synchronizing");
       for (const [otherSymbol, otherRecord] of records) {
         if (otherSymbol !== symbol && otherRecord.subscribers.size === 0) records.delete(otherSymbol);
       }
-      return record;
+      return { record, request: record.snapshotRequest };
     }
-    function acceptSnapshot(symbol, payload) {
-      if (restored) return;
-      const record = ensureRecord(symbol);
+    function isLatestSnapshot({ record, request }) {
+      return !restored && records.get(record.symbol) === record && record.snapshotRequest === request;
+    }
+    function acceptSnapshot(snapshot, payload) {
+      if (!isLatestSnapshot(snapshot)) return;
+      const { record } = snapshot;
       try {
         const ready = applyDepthProfileSnapshot(record.book, payload);
         if (ready) publishCurrentBook(record);
@@ -5123,8 +5128,9 @@
           failAll(error);
         }
         const symbol = observation?.symbol || null;
+        let snapshot = null;
         if (observation?.error) failRecord(ensureRecord(symbol), observation.error);
-        else if (symbol) beginSnapshot(symbol);
+        else if (symbol) snapshot = beginSnapshot(symbol);
         let result;
         try {
           result = Reflect.apply(target, receiver, args);
@@ -5132,16 +5138,16 @@
           if (symbol) failRecord(ensureRecord(symbol), error);
           throw error;
         }
-        if (symbol && !observation.error) {
+        if (snapshot) {
           Promise.resolve(result).then((response) => {
             if (!response?.ok) {
               throw new Error(`Binance native RPI depth snapshot HTTP ${response?.status}`);
             }
             return response.clone().json();
           }).then(
-            (payload) => acceptSnapshot(symbol, payload),
+            (payload) => acceptSnapshot(snapshot, payload),
             (error) => {
-              if (!restored) failRecord(ensureRecord(symbol), error);
+              if (isLatestSnapshot(snapshot)) failRecord(snapshot.record, error);
             }
           );
         }
