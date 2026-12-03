@@ -7,10 +7,10 @@ import { installSimulatedVisibility, setSimulatedVisibility } from '../helpers/s
 const PLACE_ORDER = '**/bapi/futures/v1/private/future/order/place-order';
 const STATUS = '#jh-binance-ladder-status';
 const DIRECTIONS = [
-  { action: 'OPEN_LONG', mode: 'OPEN', side: 'LONG', label: '开多', qty: '0.07', prices: ['80.9', '80.4', '79.9', '81.9', '81.4', '80.9'] },
-  { action: 'OPEN_SHORT', mode: 'OPEN', side: 'SHORT', label: '开空', qty: '0.07', prices: ['81.03', '81.08', '81.13', '82.03', '82.08', '82.13'] },
-  { action: 'CLOSE_LONG', mode: 'CLOSE', side: 'LONG', label: '平多', qty: '0.06', prices: ['81.03', '81.08', '81.13', '82.03', '82.08', '82.13'] },
-  { action: 'CLOSE_SHORT', mode: 'CLOSE', side: 'SHORT', label: '平空', qty: '0.06', prices: ['80.9', '80.4', '79.9', '81.9', '81.4', '80.9'] },
+  { action: 'OPEN_LONG', mode: 'OPEN', side: 'LONG', label: '开多', qty: '0.07', prices: ['80.9', '80.4', '79.9', '79.9', '79.4', '78.9'] },
+  { action: 'OPEN_SHORT', mode: 'OPEN', side: 'SHORT', label: '开空', qty: '0.07', prices: ['81.03', '81.21', '81.26', '82.03', '82.21', '82.26'] },
+  { action: 'CLOSE_LONG', mode: 'CLOSE', side: 'LONG', label: '平多', qty: '0.06', prices: ['81.03', '81.21', '81.26', '82.03', '82.21', '82.26'] },
+  { action: 'CLOSE_SHORT', mode: 'CLOSE', side: 'SHORT', label: '平空', qty: '0.06', prices: ['80.9', '80.4', '79.9', '79.9', '79.4', '78.9'] },
 ];
 
 for (const continuous of [false, true]) {

@@ -30,6 +30,9 @@ export function calculateDisplayStepPrice(bestPrice, displayStep, side, offsetRo
   return price;
 }
 
+/** Use visible rows first. Missing rows continue from the outermost known price, including
+ * a confirmed maker beyond the refreshed book. Market orders have no resting price.
+ */
 export function planBufferedMakerPrices({
   prices,
   side,
@@ -38,20 +41,32 @@ export function planBufferedMakerPrices({
   bufferLevels = 1,
   defaultStep = 1,
   minStep = 1,
-  maxStep = 5,
+  maxStep = 7,
+  lastMakerPrice = null,
 }) {
   const step = Math.max(minStep, Math.min(Number(ladderStep) || defaultStep, maxStep));
-  const bestPrice = prices[0] || null;
+  const direction = side === 'ASK' ? 1 : -1;
+  if (!prices.length || prices.some((price, i) => !isPositiveDecimalString(price)
+    || (i > 0 && compareDecimalStrings(price, prices[i - 1]) !== direction))) return [];
+
   const displayStep = inferOrderbookDisplayStep(prices);
+  const priceAt = (rows, offset) => rows[offset] ?? (displayStep && calculateDisplayStepPrice(
+    rows.at(-1), displayStep, side, offset - (rows.length - 1),
+  ));
+  let rows = prices;
+  let firstOffset = bufferLevels;
+  const firstPrice = priceAt(prices, bufferLevels);
+  if (!firstPrice) return [];
+  if (lastMakerPrice !== null && compareDecimalStrings(firstPrice, lastMakerPrice) !== direction) {
+    rows = [lastMakerPrice, ...prices.filter(price => compareDecimalStrings(price, lastMakerPrice) === direction)];
+    firstOffset = step;
+  }
   const result = [];
   for (let i = 0; i < levels; i += 1) {
-    const offsetRows = bufferLevels + i * step;
-    const price = prices[offsetRows] || (
-      bestPrice && displayStep
-        ? calculateDisplayStepPrice(bestPrice, displayStep, side, offsetRows)
-        : null
-    );
-    if (price) result.push(price);
+    const offset = firstOffset + i * step;
+    const price = priceAt(rows, offset);
+    if (!price) break;
+    result.push(price);
   }
   return result;
 }

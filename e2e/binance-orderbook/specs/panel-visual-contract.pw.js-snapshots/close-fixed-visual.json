@@ -486,27 +486,6 @@
       }
     },
     {
-      "key": "step:4",
-      "text": "4",
-      "disabled": false,
-      "checked": null,
-      "pressed": null,
-      "rect": {
-        "top": 257,
-        "width": 47.2,
-        "height": 28
-      },
-      "style": {
-        "color": "rgb(94, 102, 115)",
-        "backgroundColor": "rgb(255, 255, 255)",
-        "borderColor": "rgb(213, 217, 226)",
-        "borderRadius": "6px",
-        "fontSize": "13px",
-        "fontWeight": "500",
-        "opacity": "1"
-      }
-    },
-    {
       "key": "step:5",
       "text": "5",
       "disabled": false,
@@ -521,6 +500,27 @@
         "color": "rgb(0, 0, 0)",
         "backgroundColor": "rgba(0, 0, 0, 0)",
         "borderColor": "rgb(0, 0, 0)",
+        "borderRadius": "6px",
+        "fontSize": "13px",
+        "fontWeight": "500",
+        "opacity": "1"
+      }
+    },
+    {
+      "key": "step:7",
+      "text": "7",
+      "disabled": false,
+      "checked": null,
+      "pressed": null,
+      "rect": {
+        "top": 257,
+        "width": 47.2,
+        "height": 28
+      },
+      "style": {
+        "color": "rgb(94, 102, 115)",
+        "backgroundColor": "rgb(255, 255, 255)",
+        "borderColor": "rgb(213, 217, 226)",
         "borderRadius": "6px",
         "fontSize": "13px",
         "fontWeight": "500",
