@@ -346,3 +346,36 @@ test('user keeps loaded exchange rules when a refresh returns an incomplete lot 
   await expect(page.locator(FINAL_QUANTITY)).toHaveText('0.07');
   expect(host.errors).toEqual([]);
 });
+
+test('user can stop a ladder that is waiting for expired exchange rules to load', async ({ page }) => {
+  // Given the current symbol's rules are older than one hour and the next rules response is held.
+  await installScenarioClock(page);
+  const host = await openUserscriptScenario(page, createCancelScenario());
+  await expect(page.locator(FINAL_QUANTITY)).toHaveText('0.07');
+  await pauseScenarioClock(page);
+  let requests = 0;
+  const released = Promise.withResolvers();
+  await page.route('https://fapi.binance.com/fapi/v1/exchangeInfo**', async route => {
+    requests += 1;
+    await released.promise;
+    await route.fulfill({ status: 503, json: { message: 'Exchange info unavailable' } });
+  });
+  await page.clock.fastForward(61 * 60 * 1000);
+
+  try {
+    // When the user starts a ladder that must wait for rules and then stops it.
+    await page.locator('[data-ladder-action="OPEN_LONG"]').evaluate(button => button.click());
+    await page.clock.runFor(100);
+    await expect.poll(() => requests).toBe(1);
+    await page.locator('[data-ladder-stop]').evaluate(button => button.click());
+    await page.clock.resume();
+
+    // Then the ladder stops while the rules request is still pending and nothing is submitted.
+    await expect(page.locator(STATUS)).toContainText('已停止');
+    expect(requests).toBe(1);
+    expect(await orderSubmissions(page)).toEqual([]);
+    expect(host.errors).toEqual([]);
+  } finally {
+    released.resolve();
+  }
+});
