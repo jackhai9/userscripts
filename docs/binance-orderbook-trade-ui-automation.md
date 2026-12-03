@@ -156,6 +156,15 @@ read the accessibility tree, DOM/status text, open-order row count, toast, and
 task phase rather than repeating blind clicks. A successful live check is a
 semantic state transition, not merely a click call returning.
 
+Raw CDP access to the user's running Chrome (live page reads, Tampermonkey
+source sync, live order checks) goes through the machine's `chrome-cdp-relay`:
+run `chrome-cdp-relay start` and connect to the URL in the endpoint file it
+prints. Connecting to `DevToolsActivePort` directly makes the user approve
+every connection. The relay refuses browser-level `Target.setAutoAttach`, so
+attach explicitly with `flatten: true`. Its commands, security model and
+supported CDP shape are documented in the dotfiles knowledge base
+(`knowledge/machines/lizhenhai-macbook-pro-14/CHROME_CDP_RELAY.md`).
+
 Opening a raw GitHub install URL or landing on Tampermonkey's intermediate
 installation page does not prove that the new source is active. Confirm the
 installed version and exact source through Tampermonkey read-back, the panel's
