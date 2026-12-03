@@ -3,7 +3,7 @@
 // @namespace    binance.orderbook.trade
 // @icon         data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2064%2064%22%3E%3Crect%20width%3D%2264%22%20height%3D%2264%22%20rx%3D%2214%22%20fill%3D%22%23f0b90b%22%2F%3E%3Ctext%20x%3D%2232%22%20y%3D%2249%22%20text-anchor%3D%22middle%22%20font-family%3D%22Arial%2C%20sans-serif%22%20font-size%3D%2242%22%20font-weight%3D%22800%22%20fill%3D%22%23111827%22%3EJ%3C%2Ftext%3E%3C%2Fsvg%3E
 // @icon64       data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2064%2064%22%3E%3Crect%20width%3D%2264%22%20height%3D%2264%22%20rx%3D%2214%22%20fill%3D%22%23f0b90b%22%2F%3E%3Ctext%20x%3D%2232%22%20y%3D%2249%22%20text-anchor%3D%22middle%22%20font-family%3D%22Arial%2C%20sans-serif%22%20font-size%3D%2242%22%20font-weight%3D%22800%22%20fill%3D%22%23111827%22%3EJ%3C%2Ftext%3E%3C%2Fsvg%3E
-// @version      2.7.263
+// @version      2.7.264
 // @author       jackhai9
 // @description  单击订单簿价格，按当前开仓/平仓 tab 自动填数量并执行下单，内置数量倍率面板
 // @match        https://www.binance.com/*/futures/*
@@ -10058,7 +10058,7 @@
         return { skipReason: "mark_price_unavailable" };
       }
       const price = bid && ask ? [bid, ask, markPrice].reduce((lowest, value) => compareDecimalStrings(value, lowest) < 0 ? value : lowest) : null;
-      const rules = rulesCache[plan.symbol];
+      const rules = getCachedRules(plan.symbol);
       const qty = price && raiseQtyToMarketNotional({
         qty: order.qty,
         minNotional: rules?.minNotional,
@@ -10084,7 +10084,7 @@
       return localizedText(` · 本轮吃单改为挂单：${zhReason}`, ` · Taker orders placed as Post Only: ${enReason}`);
     }
     async function executeLadderTakerOrder(plan, order, orderIndex, setExecutionStatus, abortSignal, takerBudget) {
-      const rules = rulesCache[plan.symbol];
+      const rules = getCachedRules(plan.symbol);
       if (!rules?.marketMinQty || !rules.marketStepSize || !rules.marketMaxQty) return { status: "skipped", reason: "rules_missing" };
       const takerQuantity = resolveTakerQuantity(plan, order);
       if (takerQuantity.skipReason) return { status: "skipped", reason: takerQuantity.skipReason };
@@ -13906,21 +13906,39 @@
     let rulesInflight = {};
     let rulesFailedUntil = {};
     const RULES_RETRY_COOLDOWN_MS = 5e3;
+    const RULES_REFRESH_AGE_MS = 10 * 60 * 1e3;
+    const RULES_MAX_USABLE_AGE_MS = 60 * 60 * 1e3;
+    function getCachedRules(symbol) {
+      const cached = symbol ? rulesCache[symbol] : null;
+      return cached && Date.now() - cached.fetchedAt < RULES_MAX_USABLE_AGE_MS ? cached.rules : null;
+    }
+    function needsRulesRefresh(symbol) {
+      const cached = rulesCache[symbol];
+      return !cached || Date.now() - cached.fetchedAt >= RULES_REFRESH_AGE_MS;
+    }
     async function ensureRules(symbol) {
-      if (!symbol || rulesCache[symbol]) return rulesCache[symbol];
+      if (!symbol) return null;
+      const usable = getCachedRules(symbol);
+      if (!needsRulesRefresh(symbol)) return usable;
+      const refresh = refreshRules(symbol);
+      return usable || refresh;
+    }
+    function refreshRules(symbol) {
       if (rulesInflight[symbol]) return rulesInflight[symbol];
-      if (rulesFailedUntil[symbol] > Date.now()) return null;
+      if (rulesFailedUntil[symbol] > Date.now()) return Promise.resolve(null);
       const promise = (async () => {
         try {
           const resp = await fetch(`https://fapi.binance.com/fapi/v1/exchangeInfo?symbol=${symbol}`);
           if (!resp.ok) {
             rulesFailedUntil[symbol] = Date.now() + RULES_RETRY_COOLDOWN_MS;
+            err("exchangeInfo HTTP failure:", symbol, resp.status);
             return null;
           }
           const data = await resp.json();
           const sInfo = data.symbols?.find((s) => s.symbol === symbol);
           if (!sInfo) {
             rulesFailedUntil[symbol] = Date.now() + RULES_RETRY_COOLDOWN_MS;
+            err("exchangeInfo has no rules for", symbol);
             return null;
           }
           const filters = sInfo.filters || [];
@@ -13935,12 +13953,13 @@
             marketMaxQty: marketLot.maxQty ? String(marketLot.maxQty) : null,
             minNotional: minN.notional ? String(minN.notional) : null
           };
-          rulesCache[symbol] = entry;
+          rulesCache[symbol] = { rules: entry, fetchedAt: Date.now() };
           delete rulesFailedUntil[symbol];
           log("exchangeInfo:", symbol, entry);
           return entry;
-        } catch (_e) {
+        } catch (error) {
           rulesFailedUntil[symbol] = Date.now() + RULES_RETRY_COOLDOWN_MS;
+          err("exchangeInfo request failed:", symbol, error);
           return null;
         } finally {
           delete rulesInflight[symbol];
@@ -13983,7 +14002,7 @@
       return normalizeDecimalString(fromAppData);
     }
     function getQtyRuleContext(symbol, tradeMode, priceOverride) {
-      const rules = symbol ? rulesCache[symbol] : null;
+      const rules = getCachedRules(symbol);
       if (!rules) return { status: "pending" };
       const orderType = getCurrentOrderType();
       const isMarketOrder = orderType.includes("MARKET");
@@ -15014,8 +15033,8 @@
       const panel = ensurePanel();
       const input = panel.querySelector(`#${INPUT_ID}`);
       const symbol = getCurrentSymbol() || "-";
-      if (symbol !== "-" && !rulesCache[symbol]) {
-        ensureRules(symbol).then((rules) => {
+      if (symbol !== "-" && needsRulesRefresh(symbol)) {
+        refreshRules(symbol).then((rules) => {
           if (rules) scheduleRenderPanel();
         });
       }
@@ -15207,7 +15226,7 @@
       if (!precision) throw new Error("未识别价格精度");
       const qtyRuleContext = getQtyRuleContext(symbol, tradeMode, priceOverride);
       if (qtyRuleContext.status !== "ready" || !qtyRuleContext.effectiveMinQty) {
-        if (symbol && !rulesCache[symbol]) ensureRules(symbol);
+        if (symbol && needsRulesRefresh(symbol)) refreshRules(symbol);
         return null;
       }
       const multiplier = loadMultiplier(tradeMode, symbol, precision);

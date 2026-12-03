@@ -706,6 +706,8 @@ Do not bump for docs-only changes.
 
 Do not infer trading semantics from stale DOM or old symbol state. Anything involving quantity rules must be derived from the current symbol.
 
+Quantity rules come from `/fapi/v1/exchangeInfo` and age with the open tab. After ten minutes a panel render refreshes the current symbol's rules without blocking clicks, which keep using the last loaded rules; a failed refresh keeps them, logs the failure and retries after the five-second cooldown. Rules older than one hour are unusable, so quantity shows as loading and clicks and ladders refuse to order until a refresh succeeds. Binance ignores the `symbol` parameter and returns every contract; only the requested symbol is cached.
+
 Live DOM/source evidence, DevTools prototypes, state-based browser validation,
 and the evidence report contract are owned by
 `docs/binance-orderbook-trade-ui-automation.md`.
