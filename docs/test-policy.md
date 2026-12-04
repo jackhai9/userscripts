@@ -27,6 +27,14 @@ commands are:
 | `npm test` | Existing Node unit and JSDOM integration tests. |
 | `npm run test:ui` | Offline Playwright scenarios using the generated userscripts and controlled host fixtures. |
 | `npm run test:affected` | The repository's affected-test selector; consult its selection output before interpreting the result. `--runner node` or `--runner browser` runs one runner's selection, and `--shard i/n` (browser only) passes a Playwright shard; pull-request CI runs Node tests once and browser tests in three shards. |
+
+Pull requests and main pushes that change only `docs/**`, `README.md`, `README.zh-CN.md`,
+`AGENTS.md` or `CONTRIBUTING.md` skip the Userscript Tests workflow: no test, script or source reads
+those paths, and `test/unit/ci-docs-paths-ignore.test.js` fails if one starts to. Markdown test
+fixtures are not on that list, and any other changed file runs the workflow with the normal
+selection. The weekly scheduled run still covers the complete suite. On 2026-12-04 the three-way
+browser shards brought a full-selection pull request from about ten minutes to 4 min 46 s
+(769 browser tests split 271/242/256 in each browser workflow).
 | `npm run test:coverage:node` | Production-source coverage from the Node layer. |
 | `npm run test:coverage` | Complete Node and browser source coverage, with the 90% aggregate and critical-module gates. |
 
