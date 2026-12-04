@@ -26,8 +26,14 @@ test('user runs every CI browser workflow in the Playwright image of the locked 
   // Then both browser workflows use exactly that image and no workflow downloads browsers itself.
   assert.deepEqual(workflows.filter(workflow => workflow.browser).map(workflow => workflow.name),
     ['binance-orderbook-ui.yml', 'userscript-tests.yml']);
+  // A browser workflow may split its browser runs across several jobs; every job image must match.
   for (const workflow of workflows) {
-    assert.deepEqual(workflow.images, workflow.browser ? [expected] : [], workflow.name);
+    if (workflow.browser) {
+      assert.ok(workflow.images.length > 0, workflow.name);
+      assert.deepEqual(workflow.images, workflow.images.map(() => expected), workflow.name);
+    } else {
+      assert.deepEqual(workflow.images, [], workflow.name);
+    }
     assert.equal(workflow.installsBrowsers, false, workflow.name);
   }
 });

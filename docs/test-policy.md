@@ -26,7 +26,7 @@ commands are:
 | `npm run test:test-policy` | The ESLint rules accept valid programs and reject concrete invalid programs. |
 | `npm test` | Existing Node unit and JSDOM integration tests. |
 | `npm run test:ui` | Offline Playwright scenarios using the generated userscripts and controlled host fixtures. |
-| `npm run test:affected` | The repository's affected-test selector; consult its selection output before interpreting the result. |
+| `npm run test:affected` | The repository's affected-test selector; consult its selection output before interpreting the result. `--runner node` or `--runner browser` runs one runner's selection, and `--shard i/n` (browser only) passes a Playwright shard; pull-request CI runs Node tests once and browser tests in three shards. |
 | `npm run test:coverage:node` | Production-source coverage from the Node layer. |
 | `npm run test:coverage` | Complete Node and browser source coverage, with the 90% aggregate and critical-module gates. |
 

@@ -56,11 +56,11 @@ jobs:
           const plan = JSON.parse(readFileSync('test-results/selection.json', 'utf8'));
           process.stdout.write(JSON.stringify(plan, null, 2) + '\n');
           JS
-      - name: Run affected tests
+      - name: Run affected Node tests
         if: github.event_name != 'schedule' && github.event_name != 'workflow_dispatch'
         env:
           TEST_BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
-        run: npm run test:affected -- --base "$TEST_BASE_SHA"
+        run: npm run test:affected -- --base "$TEST_BASE_SHA" --runner node
       - name: Run complete source coverage
         if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
         run: npm run test:coverage
@@ -75,5 +75,42 @@ jobs:
             test-results/coverage/latest.json
             test-results/coverage/run-*/report/
             test-results/coverage/run-*/node-results.txt
+          if-no-files-found: ignore
+          retention-days: 14
+
+  # The selected browser specs take most of the run on one 4-vCPU runner, so they are split by
+  # file across parallel jobs; each keeps the configured two workers for the 3 s expectation budget.
+  # Scheduled and manual runs measure coverage over the complete suite in the job above instead.
+  browser:
+    if: github.event_name != 'schedule' && github.event_name != 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3]
+    container:
+      image: mcr.microsoft.com/playwright:v1.62.1-noble
+      options: --user 1001 --ipc=host
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - run: npm ci
+      - name: Run affected browser tests
+        env:
+          TEST_BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: npm run test:affected -- --base "$TEST_BASE_SHA" --runner browser --shard "${{ matrix.shard }}/${{ strategy.job-total }}"
+      - name: Upload browser report
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: userscript-browser-report-${{ matrix.shard }}
+          path: playwright-report/
           if-no-files-found: ignore
           retention-days: 14

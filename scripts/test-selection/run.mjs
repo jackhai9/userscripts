@@ -17,20 +17,34 @@ function validateBase(base) {
   }
 }
 
+const RUNNERS = ['node', 'browser'];
+
+/**
+ * `--runner` limits execution to one runner so CI can run Node tests once and shard browser tests
+ * across parallel jobs; `--shard i/n` is passed to Playwright and requires `--runner browser`.
+ */
 export function parseArgs(argv) {
-  const options = { base: 'HEAD', full: false, list: false };
+  const options = { base: 'HEAD', full: false, list: false, runner: null, shard: null };
   const seen = new Set();
   for (let index = 0; index < argv.length; index += 1) {
     const argument = argv[index];
-    if (!['--base', '--full', '--list'].includes(argument) || seen.has(argument)) {
+    if (!['--base', '--full', '--list', '--runner', '--shard'].includes(argument) || seen.has(argument)) {
       throw new Error('Unknown or repeated test-selection argument: ' + argument);
     }
     seen.add(argument);
     if (argument === '--base') {
       options.base = argv[++index];
       validateBase(options.base);
+    } else if (argument === '--runner') {
+      options.runner = argv[++index];
+      if (!RUNNERS.includes(options.runner)) throw new Error('--runner must be node or browser');
+    } else if (argument === '--shard') {
+      options.shard = argv[++index];
+      const match = /^([1-9]\d*)\/([1-9]\d*)$/.exec(options.shard ?? '');
+      if (!match || Number(match[1]) > Number(match[2])) throw new Error('--shard must be i/n with 1 <= i <= n');
     } else options[argument.slice(2)] = true;
   }
+  if (options.shard && options.runner !== 'browser') throw new Error('--shard requires --runner browser');
   return options;
 }
 
@@ -86,12 +100,13 @@ function literalBrowserFilter(path) {
   return '(?:^|/)' + path.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '$';
 }
 
-export function runnerCommands(plan, { nodeExecutable = process.execPath, playwrightCli } = {}) {
+export function runnerCommands(plan, { nodeExecutable = process.execPath, playwrightCli, runner = null, shard = null } = {}) {
   const commands = [];
-  if (plan.nodeTests.length) commands.push({ command: nodeExecutable, args: exactNodeArgs(plan.nodeTests) });
-  if (plan.browserTests.length) {
+  if (runner !== 'browser' && plan.nodeTests.length) commands.push({ command: nodeExecutable, args: exactNodeArgs(plan.nodeTests) });
+  if (runner !== 'node' && plan.browserTests.length) {
     if (!playwrightCli) throw new Error('The Playwright CLI path is required for selected browser tests');
-    commands.push({ command: nodeExecutable, args: [playwrightCli, 'test', ...plan.browserTests.map(literalBrowserFilter)] });
+    const args = [playwrightCli, 'test', ...(shard ? ['--shard=' + shard] : []), ...plan.browserTests.map(literalBrowserFilter)];
+    commands.push({ command: nodeExecutable, args });
   }
   return commands;
 }
@@ -120,14 +135,15 @@ export async function main(argv, { root = process.cwd() } = {}) {
     return plan;
   }
   process.stdout.write('[test-selection] ' + JSON.stringify({
-    mode: plan.mode, nodeTests: plan.nodeTests.length, browserTests: plan.browserTests.length, reasons: plan.reasons,
+    mode: plan.mode, nodeTests: plan.nodeTests.length, browserTests: plan.browserTests.length,
+    runner: options.runner ?? 'all', shard: options.shard, reasons: plan.reasons,
   }) + '\n');
   let playwrightCli;
-  if (plan.browserTests.length) {
+  if (options.runner !== 'node' && plan.browserTests.length) {
     const require = createRequire(pathToFileURL(resolve(root, 'package.json')));
     playwrightCli = require.resolve('@playwright/test/cli');
   }
-  await runCommands(runnerCommands(plan, { playwrightCli }), { root });
+  await runCommands(runnerCommands(plan, { playwrightCli, runner: options.runner, shard: options.shard }), { root });
   return plan;
 }
 
