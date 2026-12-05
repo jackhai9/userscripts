@@ -4,6 +4,8 @@ import {
   createDataPanelsFixture, installDataPanels, DATA_PANEL_NOW, DATA_PANELS, POSITION_AUDIT_KEY,
 } from '../helpers/data-panels-host.js';
 import { installSimulatedVisibility, setSimulatedVisibility } from '../helpers/simulated-visibility.js';
+import { binanceThemeRgb, switchBinanceTheme } from '../fixtures/binance-theme.js';
+import { hitTargetsAtSurfaceCenters, showNativeModalMask } from '../fixtures/binance-layers.js';
 
 const SIDE_BY_SIDE = { trading: { left: 1040, top: 60 }, cmc: { left: 520, top: 60 } };
 
@@ -315,30 +317,43 @@ for (const locale of ['zh-CN', 'en']) {
     expect(fixture.errors).toEqual([]);
   });
 
-  test(`user reads ${locale} panels in both themes on a narrow screen without tiny text or horizontal overflow`, async ({ page, context }) => {
-    // Given both generated panels are rendered on a narrow viewport in the light theme
+  test(`user reads ${locale} panels in the Binance theme on a narrow screen without tiny text or horizontal overflow`, async ({ page, context }) => {
+    // Given both generated panels are rendered on a narrow viewport in the Binance light theme
     const fixture = await createDataPanelsFixture(context, { dataset: presentationDataset() });
     await fixture.open(page, { locale, viewport: { width: 390, height: 844 } });
-    const lightColors = await page.evaluate(ids => ids.map(id => getComputedStyle(document.getElementById(id)).color), DATA_PANELS.map(panel => panel.id));
+    await expect(page.locator(`#${DATA_PANELS[0].id}`)).toHaveCSS('background-color', binanceThemeRgb('light', 'BasicBg'));
 
-    // When the user changes to the dark theme and narrows the viewport further
+    // When only the operating system switches to a dark color scheme
     await page.emulateMedia({ colorScheme: 'dark' });
+
+    // Then the panels keep the light Binance theme colors
+    for (const panel of DATA_PANELS) {
+      await expect(page.locator(`#${panel.id}`)).toHaveCSS('background-color', binanceThemeRgb('light', 'BasicBg'));
+      await expect(page.locator(`#${panel.id}`)).toHaveCSS('color', binanceThemeRgb('light', 'PrimaryText'));
+    }
+
+    // When Binance switches to its dark theme and the viewport narrows further
+    await switchBinanceTheme(page, 'dark');
     await page.setViewportSize({ width: 320, height: 680 });
     await completedLayoutFrames(page);
 
-    // Then theme colors change while every visible annotation stays readable and within its panel width
+    // Then the panels use the dark Binance colors while every visible annotation stays readable and within its panel width
+    for (const panel of DATA_PANELS) {
+      await expect(page.locator(`#${panel.id}`)).toHaveCSS('background-color', binanceThemeRgb('dark', 'BasicBg'));
+      await expect(page.locator(`#${panel.id}`)).toHaveCSS('color', binanceThemeRgb('dark', 'PrimaryText'));
+      await expect(page.locator(`#${panel.id}-header`)).toHaveCSS('background-color', binanceThemeRgb('dark', 'Vessel'));
+    }
     const readings = await page.evaluate(ids => ids.map(id => {
       const panel = document.getElementById(id);
       const body = document.getElementById(`${id}-body`);
       const rect = panel.getBoundingClientRect();
       return {
-        color: getComputedStyle(panel).color, right: rect.right,
+        right: rect.right,
         bodyWidth: body.clientWidth, bodyScrollWidth: body.scrollWidth,
         minFont: Math.min(...[...panel.querySelectorAll('small')].filter(node => node.getClientRects().length > 0).map(node => parseFloat(getComputedStyle(node).fontSize))),
       };
     }), DATA_PANELS.map(panel => panel.id));
     for (let index = 0; index < readings.length; index += 1) {
-      expect(readings[index].color).not.toBe(lightColors[index]);
       expect(readings[index].right).toBeLessThanOrEqual(320);
       expect(readings[index].bodyScrollWidth).toBeLessThanOrEqual(readings[index].bodyWidth);
       expect(readings[index].minFont).toBeGreaterThanOrEqual(11);
@@ -555,5 +570,20 @@ test('user saves a collapsed panel lower once and expands a body that fits the r
     positions: { trading: target, cmc: null },
     writes: [{ key: DATA_PANELS[0].key, value: target }],
   });
+  expect(fixture.errors).toEqual([]);
+});
+
+test('user sees both data panels dimmed under a native Binance dialog like the page', async ({ page, context }) => {
+  // Given both generated data panels are visible and directly reachable on the page
+  const fixture = await createDataPanelsFixture(context, { dataset: presentationDataset() });
+  await fixture.open(page);
+  const selectors = DATA_PANELS.map(panel => `#${panel.id}`);
+  expect(await hitTargetsAtSurfaceCenters(page, selectors)).toEqual(Object.fromEntries(selectors.map(selector => [selector, 'script-surface'])));
+
+  // When Binance opens a dialog with its native page mask
+  await showNativeModalMask(page);
+
+  // Then the mask covers both panels instead of leaving them above the dimmed page
+  expect(await hitTargetsAtSurfaceCenters(page, selectors)).toEqual(Object.fromEntries(selectors.map(selector => [selector, 'native-mask'])));
   expect(fixture.errors).toEqual([]);
 });

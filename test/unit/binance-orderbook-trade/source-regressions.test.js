@@ -71,8 +71,8 @@ test('user receives shared emphasis styles for numeric values and selected optio
   const names = ['renderOrderbookPrecisionShortcut', 'ladderOptionButton'];
   // When their shipped styles are inspected.
   const buttons = names.map(readFunctionBody);
-  // Then selected values use the agreed black medium-weight text and native yellow border.
-  assert.match(source, /const PRIMARY_EMPHASIS_COLOR = '#000000';/);
+  // Then selected values use the Binance theme primary text at medium weight and the native yellow border.
+  assert.match(source, /const PRIMARY_EMPHASIS_COLOR = BINANCE_THEME\.text;/);
   assert.match(source, /const PRIMARY_EMPHASIS_FONT_WEIGHT = '500';/);
   for (const button of buttons) {
     assert.match(button, /border-color:var\(--color-PrimaryYellow\)/);
@@ -85,14 +85,14 @@ test('user receives disabled styles only for panel buttons and explicitly owned 
   const name = 'injectDisabledControlStyle';
   // When its emitted CSS contract is inspected.
   const style = readFunctionBody(name);
-  // Then native controls require an explicit ownership marker and panel controls retain explicit colors.
+  // Then native controls require an explicit ownership marker and panel controls use Binance theme colors.
   assert.match(style, /#\$\{PANEL_ID\} button:disabled/);
   assert.match(style, /button\[\$\{NATIVE_ACTION_DISABLED_ATTR\}="true"\]/);
   assert.doesNotMatch(style, /^\s*button:disabled\s*\{/m);
-  assert.match(source, /const CONTROL_BORDER_COLOR = '#d5d9e2';/);
-  assert.match(source, /const CONTROL_BACKGROUND_COLOR = '#ffffff';/);
-  assert.match(source, /const CONTROL_TEXT_COLOR = '#5e6673';/);
-  assert.match(source, /const MUTED_TEXT_COLOR = '#76808f';/);
+  assert.match(source, /const CONTROL_BORDER_COLOR = BINANCE_THEME\.controlLine;/);
+  assert.match(source, /const CONTROL_BACKGROUND_COLOR = BINANCE_THEME\.surface;/);
+  assert.match(source, /const CONTROL_TEXT_COLOR = BINANCE_THEME\.textMuted;/);
+  assert.match(source, /const MUTED_TEXT_COLOR = BINANCE_THEME\.textMuted;/);
 });
 
 test('user receives fixed single-line layout slots for dynamic text and actions', () => {
@@ -114,7 +114,7 @@ test('user receives a floating panel below the native Binance portal layer', () 
   // When their stacking declarations are inspected.
   const bodies = names.map(readFunctionBody);
   // Then both use the agreed level without the former overlay-blocking level.
-  assert.match(source, /const PANEL_Z_INDEX = 1000/);
+  assert.match(source, /const PANEL_Z_INDEX = BINANCE_SCRIPT_LAYERS\.orderbookPanel;/);
   for (const body of bodies) assert.match(body, /panel\.style\.zIndex = String\(PANEL_Z_INDEX\)/);
   assert.doesNotMatch(source, /panel\.style\.zIndex = '999999'/);
 });
@@ -134,7 +134,7 @@ test('user receives semantic panel groups and multiplier controls in the declare
     for (let index = 1; index < positions.length; index += 1) assert.ok(positions[index] > positions[index - 1]);
   }
   assert.match(panel, /data-panel-group="ladder" style="margin:12px -10px 0;padding:11px 10px 0;border-top:2px solid \$\{PANEL_DIVIDER_COLOR\}/);
-  assert.match(source, /const PANEL_DIVIDER_COLOR = '#ededed'/);
+  assert.match(source, /const PANEL_DIVIDER_COLOR = BINANCE_THEME\.line;/);
 });
 
 test('user receives accessible two-direction radio markup with a shared boundary', () => {

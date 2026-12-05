@@ -57,7 +57,7 @@ function setup() {
     isNativeOrderbookPrecisionMenuOpen,
     OrderbookPrecisionDomError,
     ORDERBOOK_PRECISION_SHORTCUT_LIMIT: 4,
-    MUTED_TEXT_COLOR: '#76808f',
+    MUTED_TEXT_COLOR: 'var(--color-SecondaryText)',
     renderOrderbookPrecisionShortcut: (value) => '<button data-orderbook-precision-value="' + value + '">' + value + '</button>',
   });
   for (const name of [

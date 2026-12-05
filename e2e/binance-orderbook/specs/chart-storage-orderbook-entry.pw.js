@@ -2,6 +2,7 @@ import { readFile } from 'node:fs/promises';
 import { test, expect } from '../test.js';
 import { createCancelScenario } from '../scenarios/cancel-current-symbol.js';
 import { openUserscriptScenario, readFixtureState } from '../helpers/userscript-page.js';
+import { binanceThemeRgb } from '../fixtures/binance-theme.js';
 
 const PANEL = '#jh-binance-close-qty-multiplier-panel';
 const INPUT = '#jh-binance-close-qty-multiplier-input';
@@ -46,7 +47,7 @@ test('user gets one working orderbook when document-start injection precedes the
   expect(initial).toEqual({ entry: { documentRootPresent: false, injections: 1, fixtureScriptLoads: 1 }, storageInstalled: true, queueCreated: false });
   expect(await page.evaluate(() => typeof window.__TM_CLOSE_LONG_DEBUG__)).toBe('object');
   await expect(page.locator('style#jh-disabled-control-style')).toHaveCount(1);
-  expect(disabledStyle).toEqual({ disabled: true, background: 'rgb(245, 245, 245)', cursor: 'not-allowed' });
+  expect(disabledStyle).toEqual({ disabled: true, background: binanceThemeRgb('light', 'Input'), cursor: 'not-allowed' });
   await expect(page.locator(PANEL)).toHaveCount(1);
   await expect(page.locator(PANEL)).toBeVisible();
   await expect(page.locator(INPUT)).toHaveValue('3');

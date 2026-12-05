@@ -3,6 +3,8 @@ import { isChartMutationBlocked } from '../shared/chart-mutation-owners.js';
 import { isFuturesTradingPathname, parseFuturesTradingSymbolFromPathname } from '../shared/binance-futures-route.js';
 import { ensureSpaRouteChangePatched, installSpaRouteChangeListener } from '../shared/spa-route-change.js';
 import { createStrategy29RemoteSummary } from './remote-summary.js';
+import { BINANCE_THEME } from '../shared/binance-theme.js';
+import { BINANCE_SCRIPT_LAYERS } from '../shared/binance-layers.js';
 import { SIGNAL_GATEWAY_BRIDGE } from '../shared/signal-gateway-bridge.js';
 
 import { SUMMARY_COPY as COPY, formatLocalizedText, resolveUiLocaleFromPathname } from './ui-copy.js';
@@ -33,7 +35,7 @@ export function installStrategy29(view, remoteAdapters = null) {
       notice = document.createElement('div');
       notice.id = upgradeNoticeId;
       notice.setAttribute('role', 'status');
-      notice.style.cssText = 'position:fixed;left:16px;top:16px;z-index:10000;max-width:420px;padding:10px;background:#332b16;color:#ffcf67;font:13px sans-serif;pointer-events:none';
+      notice.style.cssText = `position:fixed;left:16px;top:16px;z-index:${BINANCE_SCRIPT_LAYERS.status};max-width:420px;padding:10px;background:${BINANCE_THEME.warningSurface};color:${BINANCE_THEME.text};border:1px solid ${BINANCE_THEME.yellow};font:13px sans-serif;pointer-events:none`;
       document.body.append(notice);
     }
     notice.textContent = formatLocalizedText(COPY.upgradeClient, resolveUiLocaleFromPathname(view.location.pathname));
@@ -45,7 +47,7 @@ export function installStrategy29(view, remoteAdapters = null) {
       notice = document.createElement('div');
       notice.id = noticeId;
       notice.setAttribute('role', 'status');
-      notice.style.cssText = 'position:fixed;left:16px;bottom:16px;z-index:10000;max-width:420px;padding:10px;background:#332b16;color:#ffcf67;font:13px sans-serif;pointer-events:none';
+      notice.style.cssText = `position:fixed;left:16px;bottom:16px;z-index:${BINANCE_SCRIPT_LAYERS.status};max-width:420px;padding:10px;background:${BINANCE_THEME.warningSurface};color:${BINANCE_THEME.text};border:1px solid ${BINANCE_THEME.yellow};font:13px sans-serif;pointer-events:none`;
       document.body.append(notice);
     }
     notice.textContent = formatLocalizedText(failed, resolveUiLocaleFromPathname(view.location.pathname));

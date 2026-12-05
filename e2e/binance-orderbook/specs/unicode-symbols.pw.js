@@ -1,6 +1,12 @@
 import { test, expect } from '../test.js';
 import { createCancelScenario } from '../scenarios/cancel-current-symbol.js';
 import { openUserscriptScenario, readFixtureState } from '../helpers/userscript-page.js';
+import { binanceThemeRgb } from '../fixtures/binance-theme.js';
+
+/** Canvas pixels are compared channel by channel against the live light Binance token. */
+function themeRgbChannels(name) {
+  return binanceThemeRgb('light', name).match(/\d+/g).map(Number);
+}
 
 const nativeSocketFixture = `
   window.__DEPTH_FIXTURE_SOCKET_COUNT__ = 0;
@@ -84,15 +90,19 @@ for (const symbol of ['BTCUSDT', '龙虾USDT', '4USDT']) {
       status: { symbol, status: 'ready' }, bidCount: 2, askCount: 2,
     });
     await expect(page.locator('#jh-binance-depth-profile .jh-depth-profile-status')).toHaveText('');
-    await expect.poll(() => page.locator('#jh-binance-depth-profile canvas').evaluate((canvas) => {
+    const sideColors = { bid: themeRgbChannels('Buy'), ask: themeRgbChannels('Sell') };
+    await expect.poll(() => page.locator('#jh-binance-depth-profile canvas').evaluate((canvas, colors) => {
       const data = canvas.getContext('2d').getImageData(0, 0, canvas.width, canvas.height).data;
-      let green = 0, red = 0;
+      const matches = ([red, green, blue]) => (index) => data[index] === red && data[index + 1] === green && data[index + 2] === blue && data[index + 3] === 255;
+      const isBid = matches(colors.bid);
+      const isAsk = matches(colors.ask);
+      let bids = 0, asks = 0;
       for (let index = 0; index < data.length; index += 4) {
-        if (data[index] === 14 && data[index + 1] === 203 && data[index + 2] === 129 && data[index + 3] === 255) green += 1;
-        if (data[index] === 246 && data[index + 1] === 70 && data[index + 2] === 93 && data[index + 3] === 255) red += 1;
+        if (isBid(index)) bids += 1;
+        if (isAsk(index)) asks += 1;
       }
-      return { hasBids: green > 0, hasAsks: red > 0 };
-    })).toEqual({ hasBids: true, hasAsks: true });
+      return { hasBids: bids > 0, hasAsks: asks > 0 };
+    }, sideColors)).toEqual({ hasBids: true, hasAsks: true });
     expect(snapshotSymbols).toEqual([symbol]);
     expect(await page.evaluate(() => window.__DEPTH_FIXTURE_SOCKET_COUNT__)).toBe(1);
     const state = await readFixtureState(page);

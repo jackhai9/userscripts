@@ -29,7 +29,7 @@ test('user sees each independent status positioned only after its complete text 
 
   // Then hiding one does not remove or reposition the other or save any setting
   assert.deepEqual(measured, [{ text: 'Strategy 27', mounted: true }]);
-  assert.equal(node.style.borderColor, 'rgb(246, 70, 93)');
+  assert.equal(node.style.borderColor, 'var(--color-Sell)');
   assert.equal(node.isConnected, false);
   assert.equal(two.visible, true);
   assert.equal(dom.window.document.getElementById('status-two').style.left, '80px');

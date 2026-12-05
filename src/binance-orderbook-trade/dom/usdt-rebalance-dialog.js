@@ -1,3 +1,5 @@
+import { BINANCE_THEME } from '../../shared/binance-theme.js';
+
 export const USDT_REBALANCE_DIALOG_ID = 'jh-binance-usdt-rebalance-dialog';
 
 const STYLE_ID = 'jh-binance-usdt-rebalance-dialog-style';
@@ -59,17 +61,17 @@ function installDialogStyle(document) {
       margin: auto;
       padding: 0;
       overflow: hidden;
-      border: 1px solid var(--color-InputLine, #eaecef);
+      border: 1px solid var(--color-InputLine);
       border-radius: 12px;
-      background: var(--color-BasicBg, #fff);
-      color: var(--color-PrimaryText, #1e2329);
-      box-shadow: 0 8px 32px rgba(0, 0, 0, .18);
+      background: var(--color-BasicBg);
+      color: var(--color-PrimaryText);
+      box-shadow: 0 8px 32px ${BINANCE_THEME.shadow};
       font-family: BinancePlex, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, sans-serif;
       font-size: 14px;
       line-height: 20px;
     }
     #${USDT_REBALANCE_DIALOG_ID}::backdrop {
-      background: rgba(0, 0, 0, .48);
+      background: ${BINANCE_THEME.mask};
     }
     #${USDT_REBALANCE_DIALOG_ID} .jh-rebalance-dialog-header {
       padding: 20px 24px 12px;
@@ -84,21 +86,21 @@ function installDialogStyle(document) {
     }
     #${USDT_REBALANCE_DIALOG_ID} .jh-rebalance-dialog-summary {
       margin-bottom: 16px;
-      color: var(--color-SecondaryText, #474d57);
+      color: var(--color-SecondaryText);
     }
     #${USDT_REBALANCE_DIALOG_ID} .jh-rebalance-dialog-table {
       display: grid;
       grid-template-columns: minmax(0, 1fr) minmax(92px, auto) minmax(92px, auto);
       gap: 0;
       overflow: hidden;
-      border: 1px solid var(--color-InputLine, #eaecef);
+      border: 1px solid var(--color-InputLine);
       border-radius: 8px;
     }
     #${USDT_REBALANCE_DIALOG_ID} .jh-rebalance-dialog-cell {
       min-width: 0;
       padding: 9px 10px;
       overflow: hidden;
-      border-bottom: 1px solid var(--color-InputLine, #eaecef);
+      border-bottom: 1px solid var(--color-InputLine);
       white-space: nowrap;
       text-overflow: ellipsis;
     }
@@ -106,8 +108,8 @@ function installDialogStyle(document) {
       border-bottom: 0;
     }
     #${USDT_REBALANCE_DIALOG_ID} .jh-rebalance-dialog-cell--heading {
-      background: var(--color-InputBg, #f5f5f5);
-      color: var(--color-TertiaryText, #707a8a);
+      background: var(--color-Input);
+      color: var(--color-TertiaryText);
       font-size: 12px;
       font-weight: 500;
     }
@@ -125,7 +127,7 @@ function installDialogStyle(document) {
       justify-content: space-between;
       gap: 16px;
       padding: 8px 0;
-      border-bottom: 1px solid var(--color-InputLine, #eaecef);
+      border-bottom: 1px solid var(--color-InputLine);
     }
     #${USDT_REBALANCE_DIALOG_ID} .jh-rebalance-dialog-transfer:last-child {
       border-bottom: 0;
@@ -137,7 +139,7 @@ function installDialogStyle(document) {
     }
     #${USDT_REBALANCE_DIALOG_ID} .jh-rebalance-dialog-question {
       margin-top: 14px;
-      color: var(--color-SecondaryText, #474d57);
+      color: var(--color-SecondaryText);
     }
     #${USDT_REBALANCE_DIALOG_ID} .jh-rebalance-dialog-footer {
       display: grid;
@@ -153,14 +155,14 @@ function installDialogStyle(document) {
       cursor: pointer;
     }
     #${USDT_REBALANCE_DIALOG_ID} .jh-rebalance-dialog-button--cancel {
-      border: 1px solid var(--color-InputLine, #d8dce1);
-      background: var(--color-BasicBg, #fff);
-      color: var(--color-PrimaryText, #1e2329);
+      border: 1px solid var(--color-InputLine);
+      background: var(--color-BasicBg);
+      color: var(--color-PrimaryText);
     }
     #${USDT_REBALANCE_DIALOG_ID} .jh-rebalance-dialog-button--confirm {
-      border: 1px solid var(--color-PrimaryYellow, #f0b90b);
-      background: var(--color-PrimaryYellow, #f0b90b);
-      color: var(--color-TextOnYellow, #202630);
+      border: 1px solid var(--color-PrimaryYellow);
+      background: var(--color-PrimaryYellow);
+      color: var(--color-TextOnYellow);
     }
   `;
   (document.head || document.documentElement).appendChild(style);

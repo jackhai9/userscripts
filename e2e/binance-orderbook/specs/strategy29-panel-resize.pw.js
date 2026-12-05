@@ -1,6 +1,8 @@
 import { readFile } from 'node:fs/promises';
 import { build } from 'esbuild';
 import { test, expect } from '../test.js';
+import { binanceThemeRgb, renderBinanceThemeStyle, switchBinanceTheme } from '../fixtures/binance-theme.js';
+import { hitTargetsAtSurfaceCenters, showNativeModalMask } from '../fixtures/binance-layers.js';
 
 const bundle = await build({ entryPoints: ['src/binance-strategy29-bollinger/dom/strategy29-summary-panel.js'],
   bundle: true, write: false, format: 'iife', globalName: 'summaryApi' });
@@ -24,7 +26,7 @@ test('user receives same-size summary updates without forced geometry while nati
   const errors = [];
   page.on('pageerror', error => errors.push(error.message));
   await page.setViewportSize({ width: 1100, height: 1000 });
-  await page.setContent('<!doctype html><html><body style="background:#0b0e11"></body></html>');
+  await page.setContent(`<!doctype html><html><head>${renderBinanceThemeStyle('dark')}</head><body class="theme-root dark"></body></html>`);
   await page.addScriptTag({ content: bundle.outputFiles[0].text });
   await page.evaluate(({ status, events }) => {
     window.panelEvidence = { reads: 0, deliveries: 0, disconnected: 0, observations: [], positions: [], collapsed: [] };
@@ -139,5 +141,59 @@ test('user receives same-size summary updates without forced geometry while nati
   expect(await page.evaluate(() => ({ reads: window.panelEvidence.reads, deliveries: window.panelEvidence.deliveries,
     disconnected: window.panelEvidence.disconnected, attached: window.summaryElement.isConnected, error: window.panelEvidence.error ?? null })))
     .toEqual({ reads: 0, deliveries: 0, disconnected: 1, attached: false, error: null });
+  expect(errors).toEqual([]);
+});
+
+test('user sees the summary panel follow the Binance theme switch', async ({ page }) => {
+  // Given the real summary panel shows gateway status and events on a Binance page in the light theme
+  const errors = [];
+  page.on('pageerror', error => errors.push(error.message));
+  await page.setContent(`<!doctype html><html><head>${renderBinanceThemeStyle('light')}</head><body class="theme-root light"></body></html>`);
+  await page.addScriptTag({ content: bundle.outputFiles[0].text });
+  await page.evaluate(({ status, events }) => {
+    window.summaryPanel = summaryApi.createStrategy29SummaryPanel(document, 'BTC/USDT:USDT', {
+      locale: 'en', loadPosition: () => null, savePosition: () => {},
+      loadCollapsed: () => false, saveCollapsed: () => {},
+    });
+    window.summaryPanel.renderStatus(status);
+    window.summaryPanel.addEvents(events.events, events.observed_at_ms);
+  }, { status, events });
+  const panel = page.locator('#jh-strategy29-summary-panel');
+  await expect(panel).toHaveCSS('color', binanceThemeRgb('light', 'PrimaryText'));
+  await expect(panel.locator('[data-role=connection]')).toHaveCSS('color', binanceThemeRgb('light', 'SecondaryText'));
+  await expect(panel).toHaveCSS('border-top-color', binanceThemeRgb('light', 'Line'));
+
+  // When Binance switches to its dark theme
+  await switchBinanceTheme(page, 'dark');
+
+  // Then the panel text, secondary text and border use the dark Binance colors
+  await expect(panel).toHaveCSS('color', binanceThemeRgb('dark', 'PrimaryText'));
+  await expect(panel.locator('[data-role=connection]')).toHaveCSS('color', binanceThemeRgb('dark', 'SecondaryText'));
+  await expect(panel).toHaveCSS('border-top-color', binanceThemeRgb('dark', 'Line'));
+  expect(errors).toEqual([]);
+});
+
+test('user sees the summary panel dimmed under a native Binance dialog like the page', async ({ page }) => {
+  // Given the real summary panel is visible and directly reachable on a Binance page
+  const errors = [];
+  page.on('pageerror', error => errors.push(error.message));
+  await page.setContent(`<!doctype html><html><head>${renderBinanceThemeStyle('light')}</head><body class="theme-root light"></body></html>`);
+  await page.addScriptTag({ content: bundle.outputFiles[0].text });
+  await page.evaluate(({ status, events }) => {
+    window.summaryPanel = summaryApi.createStrategy29SummaryPanel(document, 'BTC/USDT:USDT', {
+      locale: 'en', loadPosition: () => ({ left: 40, top: 40 }), savePosition: () => {},
+      loadCollapsed: () => false, saveCollapsed: () => {},
+    });
+    window.summaryPanel.renderStatus(status);
+    window.summaryPanel.addEvents(events.events, events.observed_at_ms);
+  }, { status, events });
+  const selector = '#jh-strategy29-summary-panel';
+  expect(await hitTargetsAtSurfaceCenters(page, [selector])).toEqual({ [selector]: 'script-surface' });
+
+  // When Binance opens a dialog with its native page mask
+  await showNativeModalMask(page);
+
+  // Then the mask covers the panel instead of leaving it above the dimmed page
+  expect(await hitTargetsAtSurfaceCenters(page, [selector])).toEqual({ [selector]: 'native-mask' });
   expect(errors).toEqual([]);
 });

@@ -3,6 +3,8 @@ import { test, expect } from '../test.js';
 import { POSITION_SETS, createCancelScenario } from '../scenarios/cancel-current-symbol.js';
 import { openUserscriptScenario } from '../helpers/userscript-page.js';
 import { readPanelVisualContract } from '../helpers/visual-contract.js';
+import { binanceThemeRgb, switchBinanceTheme } from '../fixtures/binance-theme.js';
+import { hitTargetsAtSurfaceCenters, showNativeModalMask } from '../fixtures/binance-layers.js';
 
 const PANEL_SELECTOR = '#jh-binance-close-qty-multiplier-panel';
 
@@ -69,4 +71,36 @@ test('user sees only valid close directions enabled in the fixed panel layout', 
   await expectPrecisionReady(page);
   await expectNativeDivider(page);
   await expectVisualContract(page, 'close-fixed.visual.json');
+});
+
+test('user sees the fixed panel follow the Binance dark theme', async ({ page }) => {
+  // Given the open-mode panel is rendered on a Binance page in the light theme.
+  const scenario = createCancelScenario({
+    ui: { tradeMode: 'OPEN' },
+  });
+  await openUserscriptScenario(page, scenario);
+  await expectPrecisionReady(page);
+  const panel = page.locator(PANEL_SELECTOR);
+  await expect(panel).toHaveCSS('background-color', binanceThemeRgb('light', 'BasicBg'));
+  // When Binance switches to its dark theme.
+  await switchBinanceTheme(page, 'dark');
+  // Then the panel surface, text, border and every control use the dark Binance colors.
+  await expect(panel).toHaveCSS('background-color', binanceThemeRgb('dark', 'BasicBg'));
+  await expect(panel).toHaveCSS('color', binanceThemeRgb('dark', 'PrimaryText'));
+  await expect(panel).toHaveCSS('border-top-color', binanceThemeRgb('dark', 'Line'));
+  await expect(panel.locator('[data-panel-group="ladder"]')).toHaveCSS('border-top-color', binanceThemeRgb('dark', 'Line'));
+  // The multiplier input animates its border color, so the contract is read after it settles.
+  await expect(panel.locator('#jh-binance-close-qty-multiplier-input')).toHaveCSS('border-top-color', binanceThemeRgb('dark', 'InputLine'));
+  await expectVisualContract(page, 'open-fixed-dark.visual.json');
+});
+
+test('user sees the fixed panel dimmed under a native Binance dialog like the page', async ({ page }) => {
+  // Given the open-mode panel is visible and directly reachable on the page.
+  await openUserscriptScenario(page, createCancelScenario({ ui: { tradeMode: 'OPEN' } }));
+  await expectPrecisionReady(page);
+  expect(await hitTargetsAtSurfaceCenters(page, [PANEL_SELECTOR])).toEqual({ [PANEL_SELECTOR]: 'script-surface' });
+  // When Binance opens a dialog with its native page mask.
+  await showNativeModalMask(page);
+  // Then the mask covers the panel instead of leaving it above the dimmed page.
+  expect(await hitTargetsAtSurfaceCenters(page, [PANEL_SELECTOR])).toEqual({ [PANEL_SELECTOR]: 'native-mask' });
 });

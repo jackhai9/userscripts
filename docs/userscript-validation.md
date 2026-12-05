@@ -107,6 +107,41 @@ read the Node version from `.nvmrc`.
   The CoinMarketCap panel's 30-second refresh still rebuilds its rows in one task
   because its fetch time changes on every refresh. Tests observe the affected
   elements with `MutationObserver` and require `characterData` changes only.
+- Every surface the Binance scripts add (orderbook panel, depth profile, USDT
+  rebalance dialog, both data panels, Strategy 27/29/31 panels, statuses and
+  notices) takes its colors from Binance's own `--color-*` tokens through
+  `src/shared/binance-theme.js`, so it follows the native light/dark theme and
+  later Binance palette changes without a script update. Binance writes these
+  tokens on `<body>` (inline style and the `webstudio-universal-uikit-colors`
+  `body` rule) and rewrites them on a theme switch; `body` carries
+  `theme-root light|dark`. Its `color-scheme` stays `normal`, so
+  `prefers-color-scheme` and `light-dark()` follow the operating system instead:
+  on 2026-12-05 an Intel Mac in macOS light mode showed the Binance dark theme,
+  and the panels, built for light, stayed white. Token references carry no
+  fallback, and `test/unit/binance-theme-tokens.test.js` rejects token names
+  absent from the live sets in `e2e/binance-orderbook/fixtures/binance-theme.js`
+  and literal colors outside the TradingView marker definitions. Those markers
+  are drawn inside the chart iframe through TradingView's shape API, which
+  cannot resolve page CSS variables. Canvas drawing reads the current token
+  value at draw time. Recapture the token sets from both themes when Binance
+  renames or adds tokens. Live check on 2026-12-05: after installing orderbook
+  2.7.283 on that Intel Mac, its panel rendered `rgb(24, 26, 32)` with
+  `rgb(234, 236, 239)` text and no light control backgrounds on the dark
+  BTCUSDT page; on the light-theme Mac the six updated scripts rendered the
+  light tokens. The live theme toggle itself was exercised only in browser
+  fixtures, not on a live page.
+- Every floating script surface takes its page level from
+  `src/shared/binance-layers.js`: the orderbook panel at 1000 and the other
+  panels, statuses and notices at 1001–1005 in their previous relative order.
+  On a live futures page (2026-12-05) the trading layout stays below 1000,
+  native popper menus use 1100, an open dialog's `.bn-mask.bn-modal` mask uses
+  1200 with `rgba(0, 0, 0, 0.3)`, and notifications use 1300. Keeping script
+  surfaces below 1100 lets native menus open over them and a native dialog dim
+  them with the page; the data and strategy panels previously used 10000–999998
+  and stayed bright above the mask. `test/unit/binance-script-layers.test.js`
+  rejects page-level literals outside that module, and the browser scenarios
+  open a native-like mask from `e2e/binance-orderbook/fixtures/binance-layers.js`
+  and require it to cover each surface.
 
 ### Data panel positions
 
@@ -574,6 +609,9 @@ claim live behavior from source inspection alone.
 
 - After each migrated-source build, compare the generated metadata, version,
   install URLs, and source identity with the editable source.
+- For color or panel styling changes, switch the Binance page theme (top-right
+  theme control) in both directions and confirm every visible script surface
+  matches the native panels without a reload.
 - Run `git diff --check` and report failures rather than retrying until a green
   result appears.
 - State live/browser paths that were not exercised, and keep account, order,

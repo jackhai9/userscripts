@@ -11,6 +11,7 @@ function annotation({ time = 1_000, summary = '价格 +4.2 bps · 点差 1.2 bps
   return {
     title: '订单流观察',
     eventTimeMs: time,
+    markerShape: 'arrow_up',
     markerColor: '#0ECB81',
     windowText: '统计 1 秒 · 4 桶',
     candidateText: '卖出推动失效 · 抛压转弱',
@@ -129,8 +130,8 @@ function compoundAnnotation(time, family = '买入推动失效') {
   return {
     kind: 'compound',
     title: '复合候选高',
-    titleColor: '#FF718A',
     eventTimeMs: time,
+    markerShape: 'arrow_down',
     markerColor: '#B71C3B',
     ruleIdentity: `impact_failure/high/${'a'.repeat(64)}`,
     candidateId: 'b'.repeat(64),
@@ -473,7 +474,7 @@ test('user sees neutral facts without a directional color or an empty detail sep
   const { document } = dom.window;
   const panel = createStrategy27EventPanel(document, document.querySelector('.chart-widget-root'), panelOptions(2));
   t.after(() => panel.destroy());
-  const neutral = { ...annotation(), markerColor: null, candidateText: null, forceRows: [{ label: 'Trades', value: '0 trades', detail: null }] };
+  const neutral = { ...annotation(), markerShape: null, markerColor: null, candidateText: null, forceRows: [{ label: 'Trades', value: '0 trades', detail: null }] };
 
   // When the neutral observation becomes the selected event
   panel.upsert('neutral', neutral, 2000);
@@ -481,8 +482,8 @@ test('user sees neutral facts without a directional color or an empty detail sep
   const row = document.querySelector('[data-event-id="neutral"]');
 
   // Then neutral text remains readable and the event dot has no direction
-  assert.equal(detail.firstElementChild.firstElementChild.style.color, 'rgb(234, 236, 239)');
-  assert.equal([...detail.children].find(element => element.textContent.includes(neutral.summary)).lastElementChild.style.color, 'rgb(234, 236, 239)');
+  assert.equal(detail.firstElementChild.firstElementChild.style.color, 'var(--color-PrimaryText)');
+  assert.equal([...detail.children].find(element => element.textContent.includes(neutral.summary)).lastElementChild.style.color, 'var(--color-PrimaryText)');
   assert.equal(row.firstElementChild.style.background, 'transparent');
   assert.match(detail.textContent, /0 trades/);
   assert.doesNotMatch(detail.textContent, /0 trades｜/);
@@ -531,7 +532,7 @@ test('user keeps the selected event while collapsing the panel and changing lang
   assert.equal(body.style.display, 'none');
   assert.equal(collapse.textContent, 'Expand');
   assert.match(document.querySelector('[data-role="event-detail"]').textContent, /Order flow observation/);
-  assert.equal(document.querySelector('[data-role="follow-latest"]').style.color, 'rgb(234, 236, 239)');
+  assert.equal(document.querySelector('[data-role="follow-latest"]').style.color, 'var(--color-PrimaryText)');
   assert.equal(panel.size, 1);
 
   // When the user expands the same panel

@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { loadFixtureDom, isVisibleElement } from '../../helpers/dom.js';
+import { installBinanceTheme } from '../../helpers/binance-theme-dom.js';
 import {
   clearDepthProfile,
   ensureDepthProfileView,
@@ -91,6 +92,7 @@ function installCanvasRecorder(root) {
 
 function openProfile(t) {
   const host = openChart(t);
+  installBinanceTheme(host.document);
   const parent = findDepthProfileHost(host.document).host;
   const root = ensureDepthProfileView(host.document, parent, {
     onToggle: () => { root.dataset.toggleRequested = 'true'; },

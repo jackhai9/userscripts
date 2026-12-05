@@ -2,6 +2,7 @@ import { formatFundingPercent } from './market-data.js';
 import { createHistoryChart } from './sparkline.js';
 import { DATA_PANEL_WIDTHS } from '../shared/data-panel-layout.js';
 import { setElementText } from '../shared/dom-text.js';
+import { BINANCE_THEME } from '../shared/binance-theme.js';
 import {
   formatFundingPeriod, formatHistoryCount, formatHistoryTime, formatVotes,
   tradingMetricText, tradingText,
@@ -17,23 +18,22 @@ function styles() {
   const scope = `#${PANEL_ID}`;
   return `
     ${scope} {
-      --td-bg: var(--color-PrimaryBg, light-dark(#ffffff, #1e2329));
-      --td-head: var(--color-SecondaryBg, light-dark(#fafbfc, #242a32));
-      --td-text: var(--color-TextPrimary, light-dark(#202630, #eaecef));
-      --td-muted: var(--color-TextSecondary, light-dark(#626c7d, #a6b0bf));
-      --td-border: var(--color-Line, light-dark(#e4e8ef, #353d48));
-      --td-buy: var(--color-Buy, light-dark(#24865e, #65c59c));
-      --td-sell: var(--color-Sell, light-dark(#db3a50, #ff7c8f));
-      --td-chart: var(--color-PrimaryYellow, light-dark(#b68208, #f0b90b));
+      --td-bg: ${BINANCE_THEME.surface};
+      --td-head: ${BINANCE_THEME.raised};
+      --td-text: ${BINANCE_THEME.text};
+      --td-muted: ${BINANCE_THEME.textMuted};
+      --td-border: ${BINANCE_THEME.line};
+      --td-buy: ${BINANCE_THEME.buy};
+      --td-sell: ${BINANCE_THEME.sell};
+      --td-chart: ${BINANCE_THEME.yellow};
       --td-highlight: color-mix(in srgb, var(--td-chart) 7%, var(--td-bg));
-      --td-focus: light-dark(#315fe8, #9bb7ff);
-      color-scheme: light dark;
+      --td-focus: ${BINANCE_THEME.yellow};
       box-sizing: border-box;
       background: var(--td-bg);
       color: var(--td-text);
       border: 1px solid var(--td-border);
       border-radius: 10px;
-      box-shadow: 0 6px 24px #00000020;
+      box-shadow: 0 6px 24px ${BINANCE_THEME.shadow};
       font: 400 13px/1.35 BinancePlex, system-ui, -apple-system, sans-serif;
       text-align: left;
       overflow: hidden;

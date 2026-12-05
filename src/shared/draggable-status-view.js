@@ -1,4 +1,6 @@
 import { installPanelPosition } from './panel-position.js';
+import { BINANCE_THEME } from './binance-theme.js';
+import { BINANCE_SCRIPT_LAYERS } from './binance-layers.js';
 
 function readPosition(loadPosition) {
   const position = loadPosition();
@@ -44,9 +46,9 @@ export function createDraggableStatusView(view, { id, loadPosition, savePosition
         node.setAttribute('aria-live', 'polite');
         /** Keep intrinsic width independent of the saved left offset when the viewport shrinks. */
         Object.assign(node.style, {
-          position: 'fixed', zIndex: '10000', boxSizing: 'border-box',
+          position: 'fixed', zIndex: String(BINANCE_SCRIPT_LAYERS.status), boxSizing: 'border-box',
           width: 'max-content', maxWidth: 'min(520px, calc(100vw - 16px))', padding: '6px 8px',
-          border: '1px solid #474D57', borderRadius: '6px', background: '#181A20', color: '#DDD',
+          border: `1px solid ${BINANCE_THEME.controlLine}`, borderRadius: '6px', background: BINANCE_THEME.surface, color: BINANCE_THEME.text,
           font: '12px/18px BinancePlex, ui-sans-serif, system-ui, sans-serif',
           pointerEvents: 'auto', userSelect: 'none', whiteSpace: 'normal', overflowWrap: 'anywhere',
         });
@@ -64,7 +66,7 @@ export function createDraggableStatusView(view, { id, loadPosition, savePosition
       if (node.title !== text) node.title = text;
       if (node.dataset.state !== state) {
         node.dataset.state = state;
-        node.style.borderColor = state === 'error' ? '#F6465D' : '#474D57';
+        node.style.borderColor = state === 'error' ? BINANCE_THEME.sell : BINANCE_THEME.controlLine;
       }
     },
     hide,

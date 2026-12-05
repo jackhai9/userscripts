@@ -1,4 +1,5 @@
 import { setElementText } from '../../shared/dom-text.js';
+import { readBinanceThemeColor } from '../../shared/binance-theme.js';
 
 export const DEPTH_PROFILE_ID = 'jh-binance-depth-profile';
 
@@ -151,8 +152,8 @@ function installStyle(document) {
   style.id = STYLE_ID;
   style.textContent = `
     #${DEPTH_PROFILE_ID} {
-      --jh-depth-label-background: var(--color-BasicBg, #fff);
-      --jh-depth-label-color: var(--color-SecondaryText, #474d57);
+      --jh-depth-label-background: var(--color-BasicBg);
+      --jh-depth-label-color: var(--color-SecondaryText);
       position: absolute;
       z-index: 3;
       top: 0;
@@ -183,10 +184,10 @@ function installStyle(document) {
       width: 24px;
       height: 24px;
       padding: 0;
-      border: 1px solid var(--color-InputLine, #d8dce1);
+      border: 1px solid var(--color-InputLine);
       border-radius: 6px;
-      background: color-mix(in srgb, var(--color-BasicBg, #fff) 88%, transparent);
-      color: var(--color-SecondaryText, #474d57);
+      background: color-mix(in srgb, var(--color-BasicBg) 88%, transparent);
+      color: var(--color-SecondaryText);
       font-size: 12px;
       line-height: 22px;
       text-align: center;
@@ -204,8 +205,8 @@ function installStyle(document) {
       padding: 3px 6px;
       overflow: hidden;
       border-radius: 4px;
-      background: color-mix(in srgb, var(--color-BasicBg, #fff) 90%, transparent);
-      color: var(--color-TertiaryText, #707a8a);
+      background: color-mix(in srgb, var(--color-BasicBg) 90%, transparent);
+      color: var(--color-TertiaryText);
       font-size: 10px;
       line-height: 14px;
       text-overflow: ellipsis;
@@ -436,14 +437,15 @@ export function renderDepthProfile(root, profile, geometry, currentPrice) {
   const bids = bucketVisibleLevels(profile.bids, geometry);
   const maxVisibleCumulative = getMaxVisibleCumulative(asks, bids);
   if (maxVisibleCumulative > 0) {
-    drawSide(context, asks, maxVisibleCumulative, rect.width, '#f6465d');
-    drawSide(context, bids, maxVisibleCumulative, rect.width, '#0ecb81');
+    drawSide(context, asks, maxVisibleCumulative, rect.width, readBinanceThemeColor(root, '--color-Sell'));
+    drawSide(context, bids, maxVisibleCumulative, rect.width, readBinanceThemeColor(root, '--color-Buy'));
   }
 
   const currentPriceY = geometry.priceToCoordinate(currentPrice);
   if (Number.isFinite(currentPriceY)) {
     context.save();
-    context.strokeStyle = 'rgba(240, 185, 11, .85)';
+    context.strokeStyle = readBinanceThemeColor(root, '--color-PrimaryYellow');
+    context.globalAlpha = 0.85;
     context.lineWidth = 1;
     context.setLineDash([3, 3]);
     context.beginPath();

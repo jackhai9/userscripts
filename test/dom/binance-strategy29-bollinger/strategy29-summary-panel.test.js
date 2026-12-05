@@ -153,7 +153,7 @@ test('user distinguishes stored processing success from current live readiness',
   assert.match(dom.window.document.body.textContent, /Stored processing status does not confirm current live readiness/);
   const processing = dom.window.document.querySelector('[data-role=unit]').children[1];
   assert.equal(processing.textContent, 'Processed');
-  assert.equal(processing.style.color, 'rgb(132, 142, 156)');
+  assert.equal(processing.style.color, 'var(--color-SecondaryText)');
   panel.destroy();
   dom.window.close();
 });
@@ -333,7 +333,7 @@ test('user sees a changed unit status replace the processing rows', () => {
   assert.notEqual(after, before);
   assert.equal(before.children[1].textContent, 'Processed');
   assert.equal(after.children[1].textContent, 'Data gap');
-  assert.equal(after.children[1].style.color, 'rgb(246, 70, 93)');
+  assert.equal(after.children[1].style.color, 'var(--color-Sell)');
   panel.destroy();
   dom.window.close();
 });

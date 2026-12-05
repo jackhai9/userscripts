@@ -43,8 +43,8 @@ remains the public error contract.
 A transient native candle snapshot inconsistency retains existing arrows and
 waits for the next sample; malformed signal contracts still stop the observer.
 
-The status notice is independently draggable, with an opaque `#181A20` background
-and light text. Without a saved position it appears 16 pixels from the left and
+The status notice is independently draggable, with an opaque Binance-theme surface
+and text (`--color-BasicBg`, `--color-PrimaryText`) that follow the page theme. Without a saved position it appears 16 pixels from the left and
 40 pixels above the bottom. Pointer release saves `{left, top}` under
 `strategy31StatusPosition` through this script's private `GM_getValue` and
 `GM_setValue` grants. The shared presentation module supplies code and styles;

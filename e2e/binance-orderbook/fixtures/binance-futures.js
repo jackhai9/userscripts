@@ -1,3 +1,6 @@
+import { renderBinanceThemeStyle } from './binance-theme.js';
+import { BINANCE_NATIVE_LAYERS } from './binance-layers.js';
+
 function escapeJsonForScript(value) {
   return JSON.stringify(value).replace(/</g, '\\u003c');
 }
@@ -8,6 +11,7 @@ export function renderBinanceFuturesFixture(scenario) {
 <head>
   <meta charset="utf-8">
   <title>Binance Futures UI Fixture</title>
+  ${renderBinanceThemeStyle('light')}
   <style>
     * { box-sizing: border-box; }
     body { margin: 0; font-family: Arial, sans-serif; color: #1e2329; background: #fafafa; }
@@ -45,13 +49,13 @@ export function renderBinanceFuturesFixture(scenario) {
     [role="checkbox"] { display: inline-block; min-width: 150px; min-height: 28px; padding: 4px 8px; border: 1px solid #d8dce1; }
     .open-order-row { display: grid; grid-template-columns: repeat(12, minmax(60px, 1fr)); min-height: 28px; margin-top: 6px; }
     .cursor-pointer { display: inline-block; min-width: 60px; min-height: 28px; margin-top: 8px; padding: 4px 8px; border: 1px solid #d8dce1; }
-    .bn-modal-root { position: fixed; inset: 0; z-index: 1000000; background: #0003; display: grid; place-items: center; }
+    .bn-modal-root { position: fixed; inset: 0; z-index: ${BINANCE_NATIVE_LAYERS.modalMask}; background: rgba(0, 0, 0, 0.3); display: grid; place-items: center; }
     [role="dialog"] { width: 340px; min-height: 150px; padding: 20px; background: #fff; }
     [role="dialog"] button { width: 120px; height: 36px; margin: 24px 8px 0 0; }
   </style>
   <script src="/__binance_orderbook_userscript__.js"></script>
 </head>
-<body>
+<body class="theme-root light">
   ${scenario.host.markPrice === null ? '' : `<div class="ticker-mark"><div><div class="bn-tooltips-wrap"><div class="bn-tooltips-ele">${scenario.host.markLabel}</div></div></div><div>${scenario.host.markPrice}</div></div>`.repeat(scenario.host.duplicateMarkTicker ? 2 : 1)}${scenario.host.hiddenMarkTicker ? `<div class="ticker-mark" style="display:none"><div><div class="bn-tooltips-wrap"><div class="bn-tooltips-ele">${scenario.host.markLabel}</div></div></div><div>1</div></div>` : ''}
   <div id="fixture-layout">
     <main id="fixture-main">

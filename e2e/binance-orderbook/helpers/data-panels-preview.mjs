@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import { cmcDetail, tradingDataset } from '../../../test/helpers/data-media-migration-host.js';
+import { binanceThemeRule } from '../fixtures/binance-theme.js';
 
 const output = new URL('../../../output/data-panels-preview/', import.meta.url);
 const anchor = Date.UTC(2026, 9, 9, 0, 0, 0);
@@ -55,13 +56,13 @@ function bootPreview(configuration) {
   }
   const detail = configuration.detail;
   detail.latestUpdateTime = new Date(now).toISOString();
-  const colors = theme === 'dark'
-    ? { PrimaryBg: '#1e2329', SecondaryBg: '#242a32', TextPrimary: '#eaecef', TextSecondary: '#a6b0bf', Line: '#353d48', Buy: '#65c59c', Sell: '#ff7c8f', PrimaryYellow: '#f0b90b' }
-    : { PrimaryBg: '#ffffff', SecondaryBg: '#fafbfc', TextPrimary: '#202630', TextSecondary: '#626c7d', Line: '#e4e8ef', Buy: '#24865e', Sell: '#db3a50', PrimaryYellow: '#b68208' };
+  const themeStyle = document.createElement('style');
+  themeStyle.id = 'webstudio-universal-uikit-colors';
+  themeStyle.textContent = configuration.themeRules[theme];
+  document.head.append(themeStyle);
+  document.body.className = `theme-root ${theme}`;
   document.documentElement.lang = locale;
-  document.documentElement.style.colorScheme = theme;
-  for (const [name, color] of Object.entries(colors)) document.documentElement.style.setProperty(`--color-${name}`, color);
-  document.body.style.cssText = `margin:0;background:${theme === 'dark' ? '#0b0e11' : '#f0f2f5'};font:13px system-ui;color:var(--color-TextSecondary)`;
+  document.body.style.cssText = 'margin:0;background:var(--color-SecondaryBg);font:13px system-ui;color:var(--color-SecondaryText)';
   const note = document.createElement('div');
   note.textContent = locale === 'zh-CN' ? '示例数据 · BTCUSDT · 离线预览' : 'Example data · BTCUSDT · Offline preview';
   note.style.cssText = 'position:fixed;left:16px;top:14px;font-size:12px;z-index:1';
@@ -150,7 +151,9 @@ function bootPreview(configuration) {
   }
 }
 
-const payload = { anchor, dataset, detail: cmcDetail(), artifacts };
+/** The live Binance token rules, applied the way the native page applies them. */
+const themeRules = { light: binanceThemeRule('light'), dark: binanceThemeRule('dark') };
+const payload = { anchor, dataset, detail: cmcDetail(), artifacts, themeRules };
 const safeJson = value => JSON.stringify(value).replaceAll('<', '\\u003c');
 const html = `<!doctype html>
 <html lang="zh-CN">

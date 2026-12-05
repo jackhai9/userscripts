@@ -2,6 +2,7 @@ import { test, expect } from '../test.js';
 import { OTHER_SYMBOL, createCancelScenario } from '../scenarios/cancel-current-symbol.js';
 import { openUserscriptScenario, readFixtureState } from '../helpers/userscript-page.js';
 import { installScenarioClock, pauseScenarioClock } from '../helpers/scenario-clock.js';
+import { binanceThemeRgb } from '../fixtures/binance-theme.js';
 
 const FINAL_QUANTITY = '#jh-binance-close-qty-final';
 const STATUS = '#jh-binance-ladder-status';
@@ -357,7 +358,7 @@ test('user sees the amount constraint separated from the formula only while an o
   await expect(divider).toHaveAttribute('aria-hidden', 'true');
   await expect(divider).toHaveCSS('display', 'block');
   await expect(divider).toHaveCSS('flex-shrink', '0');
-  await expect(divider).toHaveCSS('background-color', 'rgb(213, 217, 226)');
+  await expect(divider).toHaveCSS('background-color', binanceThemeRgb('light', 'InputLine'));
   expect({ width: geometry.width, height: geometry.height }).toEqual({ width: 1, height: 12 });
 
   // When the native page switches to a close order without an opening notional requirement.
