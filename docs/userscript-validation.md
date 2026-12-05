@@ -130,6 +130,18 @@ read the Node version from `.nvmrc`.
   BTCUSDT page; on the light-theme Mac the six updated scripts rendered the
   light tokens. The live theme toggle itself was exercised only in browser
   fixtures, not on a live page.
+- Every floating script surface takes its page level from
+  `src/shared/binance-layers.js`: the orderbook panel at 1000 and the other
+  panels, statuses and notices at 1001–1005 in their previous relative order.
+  On a live futures page (2026-12-05) the trading layout stays below 1000,
+  native popper menus use 1100, an open dialog's `.bn-mask.bn-modal` mask uses
+  1200 with `rgba(0, 0, 0, 0.3)`, and notifications use 1300. Keeping script
+  surfaces below 1100 lets native menus open over them and a native dialog dim
+  them with the page; the data and strategy panels previously used 10000–999998
+  and stayed bright above the mask. `test/unit/binance-script-layers.test.js`
+  rejects page-level literals outside that module, and the browser scenarios
+  open a native-like mask from `e2e/binance-orderbook/fixtures/binance-layers.js`
+  and require it to cover each surface.
 
 ### Data panel positions
 

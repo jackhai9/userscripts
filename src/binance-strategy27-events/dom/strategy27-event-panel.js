@@ -1,5 +1,6 @@
 import { createStrategy27Translator, localizeAnnotation } from '../core/ui-copy.js';
 import { BINANCE_THEME } from '../../shared/binance-theme.js';
+import { BINANCE_SCRIPT_LAYERS } from '../../shared/binance-layers.js';
 const PANEL_ID = 'jh-strategy27-event-panel';
 const PANEL_WIDTH = 320;
 const DEFAULT_RIGHT_OFFSET = 84;
@@ -192,7 +193,7 @@ export function createStrategy27EventPanel(document, chartRoot, {
   const panel = createElement(document, 'section', {
     styles: {
       position: 'fixed',
-      zIndex: '999996',
+      zIndex: String(BINANCE_SCRIPT_LAYERS.strategy27Panel),
       left: '0',
       top: '0',
       width: `${PANEL_WIDTH}px`,

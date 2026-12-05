@@ -4,6 +4,7 @@ import { test, expect, reloadPageWithCoverage } from '../test.js';
 import { installScenarioClock, pauseScenarioClock } from '../helpers/scenario-clock.js';
 import { installSimulatedVisibility, setSimulatedVisibility } from '../helpers/simulated-visibility.js';
 import { binanceThemeRgb, renderBinanceThemeStyle, switchBinanceTheme } from '../fixtures/binance-theme.js';
+import { hitTargetsAtSurfaceCenters, showNativeModalMask } from '../fixtures/binance-layers.js';
 
 const fixtureOrigin = 'https://strategy-status.example.test';
 const scripts = await Promise.all([
@@ -456,6 +457,22 @@ test('user keeps status updates silent and releases dragging on route departure 
   expect((await snapshot(page)).capture).toEqual({ 'jh-strategy27-event-status': false, 'jh-strategy31-status': false });
   expect((await snapshot(page)).writes).toEqual({ 27: [{ key: 'strategy27StatusPosition', value: { left: 80, top: 150 } }], 31: [] });
   await expect(page.frameLocator('iframe').locator('body')).toHaveAttribute('data-clicks', '1');
+  expect(h.errors).toEqual([]);
+  expect(h.unexpectedRequests).toEqual([]);
+});
+
+test('user sees both strategy statuses dimmed under a native Binance dialog like the page', async ({ page }) => {
+  // Given both generated strategy statuses are visible and directly reachable on the page
+  const h = await openHost(page, 'en');
+  await installScripts(page);
+  const statusSelectors = [selectors[27], selectors[31]];
+  expect(await hitTargetsAtSurfaceCenters(page, statusSelectors)).toEqual({ [selectors[27]]: 'script-surface', [selectors[31]]: 'script-surface' });
+
+  // When Binance opens a dialog with its native page mask
+  await showNativeModalMask(page);
+
+  // Then the mask covers both statuses instead of leaving them above the dimmed page
+  expect(await hitTargetsAtSurfaceCenters(page, statusSelectors)).toEqual({ [selectors[27]]: 'native-mask', [selectors[31]]: 'native-mask' });
   expect(h.errors).toEqual([]);
   expect(h.unexpectedRequests).toEqual([]);
 });

@@ -3,7 +3,7 @@
 // @namespace    binance.strategy29.bollinger
 // @icon         data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2064%2064%22%3E%3Crect%20width%3D%2264%22%20height%3D%2264%22%20rx%3D%2214%22%20fill%3D%22%23f0b90b%22%2F%3E%3Ctext%20x%3D%2232%22%20y%3D%2249%22%20text-anchor%3D%22middle%22%20font-family%3D%22Arial%2C%20sans-serif%22%20font-size%3D%2242%22%20font-weight%3D%22800%22%20fill%3D%22%23111827%22%3EJ%3C%2Ftext%3E%3C%2Fsvg%3E
 // @icon64       data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2064%2064%22%3E%3Crect%20width%3D%2264%22%20height%3D%2264%22%20rx%3D%2214%22%20fill%3D%22%23f0b90b%22%2F%3E%3Ctext%20x%3D%2232%22%20y%3D%2249%22%20text-anchor%3D%22middle%22%20font-family%3D%22Arial%2C%20sans-serif%22%20font-size%3D%2242%22%20font-weight%3D%22800%22%20fill%3D%22%23111827%22%3EJ%3C%2Ftext%3E%3C%2Fsvg%3E
-// @version      0.5.19
+// @version      0.5.20
 // @author       jackhai9
 // @description  Bollinger/SMA60 overlay markers and the default read-only cross-timeframe summary
 // @match        https://www.binance.com/*/futures/*
@@ -2074,6 +2074,16 @@
     overlaySurface: "color-mix(in srgb, var(--color-BasicBg) 95%, transparent)"
   });
 
+  // src/shared/binance-layers.js
+  var BINANCE_SCRIPT_LAYERS = Object.freeze({
+    orderbookPanel: 1e3,
+    status: 1001,
+    strategy29Summary: 1002,
+    strategy27Panel: 1003,
+    cmcPanel: 1004,
+    tradingPanel: 1005
+  });
+
   // src/binance-strategy29-bollinger/dom/strategy29-summary-panel.js
   var PANEL_ID = "jh-strategy29-summary-panel";
   function newestSignalFirst(left, right) {
@@ -2144,7 +2154,7 @@
     const panel = element(document, "section", {
       styles: {
         position: "fixed",
-        zIndex: "999995",
+        zIndex: String(BINANCE_SCRIPT_LAYERS.strategy29Summary),
         left: "0",
         top: "0",
         width: "340px",
@@ -2664,7 +2674,7 @@
         const notice = view.document.createElement("div");
         notice.id = "jh-strategy29-summary-error";
         notice.setAttribute("role", "status");
-        notice.style.cssText = `position:fixed;left:16px;top:68px;z-index:10000;max-width:420px;padding:10px;background:${BINANCE_THEME.warningSurface};color:${BINANCE_THEME.text};border:1px solid ${BINANCE_THEME.yellow};font:13px sans-serif;pointer-events:none`;
+        notice.style.cssText = `position:fixed;left:16px;top:68px;z-index:${BINANCE_SCRIPT_LAYERS.status};max-width:420px;padding:10px;background:${BINANCE_THEME.warningSurface};color:${BINANCE_THEME.text};border:1px solid ${BINANCE_THEME.yellow};font:13px sans-serif;pointer-events:none`;
         view.document.body.append(notice);
         failureNotice = notice;
       }
@@ -2760,7 +2770,7 @@
         notice = document.createElement("div");
         notice.id = upgradeNoticeId;
         notice.setAttribute("role", "status");
-        notice.style.cssText = `position:fixed;left:16px;top:16px;z-index:10000;max-width:420px;padding:10px;background:${BINANCE_THEME.warningSurface};color:${BINANCE_THEME.text};border:1px solid ${BINANCE_THEME.yellow};font:13px sans-serif;pointer-events:none`;
+        notice.style.cssText = `position:fixed;left:16px;top:16px;z-index:${BINANCE_SCRIPT_LAYERS.status};max-width:420px;padding:10px;background:${BINANCE_THEME.warningSurface};color:${BINANCE_THEME.text};border:1px solid ${BINANCE_THEME.yellow};font:13px sans-serif;pointer-events:none`;
         document.body.append(notice);
       }
       notice.textContent = formatLocalizedText(SUMMARY_COPY.upgradeClient, resolveUiLocaleFromPathname(view.location.pathname));
@@ -2772,7 +2782,7 @@
         notice = document.createElement("div");
         notice.id = noticeId;
         notice.setAttribute("role", "status");
-        notice.style.cssText = `position:fixed;left:16px;bottom:16px;z-index:10000;max-width:420px;padding:10px;background:${BINANCE_THEME.warningSurface};color:${BINANCE_THEME.text};border:1px solid ${BINANCE_THEME.yellow};font:13px sans-serif;pointer-events:none`;
+        notice.style.cssText = `position:fixed;left:16px;bottom:16px;z-index:${BINANCE_SCRIPT_LAYERS.status};max-width:420px;padding:10px;background:${BINANCE_THEME.warningSurface};color:${BINANCE_THEME.text};border:1px solid ${BINANCE_THEME.yellow};font:13px sans-serif;pointer-events:none`;
         document.body.append(notice);
       }
       notice.textContent = formatLocalizedText(failed, resolveUiLocaleFromPathname(view.location.pathname));

@@ -114,7 +114,7 @@ test('user receives a floating panel below the native Binance portal layer', () 
   // When their stacking declarations are inspected.
   const bodies = names.map(readFunctionBody);
   // Then both use the agreed level without the former overlay-blocking level.
-  assert.match(source, /const PANEL_Z_INDEX = 1000/);
+  assert.match(source, /const PANEL_Z_INDEX = BINANCE_SCRIPT_LAYERS\.orderbookPanel;/);
   for (const body of bodies) assert.match(body, /panel\.style\.zIndex = String\(PANEL_Z_INDEX\)/);
   assert.doesNotMatch(source, /panel\.style\.zIndex = '999999'/);
 });

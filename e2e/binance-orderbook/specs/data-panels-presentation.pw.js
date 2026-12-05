@@ -5,6 +5,7 @@ import {
 } from '../helpers/data-panels-host.js';
 import { installSimulatedVisibility, setSimulatedVisibility } from '../helpers/simulated-visibility.js';
 import { binanceThemeRgb, switchBinanceTheme } from '../fixtures/binance-theme.js';
+import { hitTargetsAtSurfaceCenters, showNativeModalMask } from '../fixtures/binance-layers.js';
 
 const SIDE_BY_SIDE = { trading: { left: 1040, top: 60 }, cmc: { left: 520, top: 60 } };
 
@@ -569,5 +570,20 @@ test('user saves a collapsed panel lower once and expands a body that fits the r
     positions: { trading: target, cmc: null },
     writes: [{ key: DATA_PANELS[0].key, value: target }],
   });
+  expect(fixture.errors).toEqual([]);
+});
+
+test('user sees both data panels dimmed under a native Binance dialog like the page', async ({ page, context }) => {
+  // Given both generated data panels are visible and directly reachable on the page
+  const fixture = await createDataPanelsFixture(context, { dataset: presentationDataset() });
+  await fixture.open(page);
+  const selectors = DATA_PANELS.map(panel => `#${panel.id}`);
+  expect(await hitTargetsAtSurfaceCenters(page, selectors)).toEqual(Object.fromEntries(selectors.map(selector => [selector, 'script-surface'])));
+
+  // When Binance opens a dialog with its native page mask
+  await showNativeModalMask(page);
+
+  // Then the mask covers both panels instead of leaving them above the dimmed page
+  expect(await hitTargetsAtSurfaceCenters(page, selectors)).toEqual(Object.fromEntries(selectors.map(selector => [selector, 'native-mask'])));
   expect(fixture.errors).toEqual([]);
 });

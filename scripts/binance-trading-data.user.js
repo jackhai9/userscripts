@@ -3,7 +3,7 @@
 // @namespace    binance.trading.data
 // @icon         data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2064%2064%22%3E%3Crect%20width%3D%2264%22%20height%3D%2264%22%20rx%3D%2214%22%20fill%3D%22%23f0b90b%22%2F%3E%3Ctext%20x%3D%2232%22%20y%3D%2249%22%20text-anchor%3D%22middle%22%20font-family%3D%22Arial%2C%20sans-serif%22%20font-size%3D%2242%22%20font-weight%3D%22800%22%20fill%3D%22%23111827%22%3EJ%3C%2Ftext%3E%3C%2Fsvg%3E
 // @icon64       data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2064%2064%22%3E%3Crect%20width%3D%2264%22%20height%3D%2264%22%20rx%3D%2214%22%20fill%3D%22%23f0b90b%22%2F%3E%3Ctext%20x%3D%2232%22%20y%3D%2249%22%20text-anchor%3D%22middle%22%20font-family%3D%22Arial%2C%20sans-serif%22%20font-size%3D%2242%22%20font-weight%3D%22800%22%20fill%3D%22%23111827%22%3EJ%3C%2Ftext%3E%3C%2Fsvg%3E
-// @version      1.2.9
+// @version      1.2.10
 // @author       jackhai9
 // @description  Bilingual futures metrics with historical trends, current funding, settlement countdown, and indicator signals.
 // @match        https://www.binance.com/*/futures/*
@@ -1094,6 +1094,16 @@ ${formatHistoryTime(time, locale)}` };
     };
   }
 
+  // src/shared/binance-layers.js
+  var BINANCE_SCRIPT_LAYERS = Object.freeze({
+    orderbookPanel: 1e3,
+    status: 1001,
+    strategy29Summary: 1002,
+    strategy27Panel: 1003,
+    cmcPanel: 1004,
+    tradingPanel: 1005
+  });
+
   // src/binance-trading-data/index.user.js
   (function() {
     "use strict";
@@ -1336,7 +1346,7 @@ ${formatHistoryTime(time, locale)}` };
       if (panel) return panel;
       panel = document.createElement("section");
       panel.id = PANEL_ID2;
-      Object.assign(panel.style, { position: "fixed", top: "60px", right: "16px", zIndex: "999998" });
+      Object.assign(panel.style, { position: "fixed", top: "60px", right: "16px", zIndex: String(BINANCE_SCRIPT_LAYERS.tradingPanel) });
       document.body.appendChild(panel);
       panelView = createTradingDataView({
         document,

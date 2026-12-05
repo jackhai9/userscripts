@@ -1,4 +1,5 @@
 import { BINANCE_THEME } from '../shared/binance-theme.js';
+import { BINANCE_SCRIPT_LAYERS } from '../shared/binance-layers.js';
 
 export function cmcPanelStyles(panelId) {
   const scope = `#${panelId}`;
@@ -21,7 +22,7 @@ export function cmcPanelStyles(panelId) {
       display: flex;
       flex-direction: column;
       box-sizing: border-box;
-      z-index: 999997;
+      z-index: ${BINANCE_SCRIPT_LAYERS.cmcPanel};
       color: var(--cmc-text);
       background: var(--cmc-bg);
       border: 1px solid var(--cmc-border);

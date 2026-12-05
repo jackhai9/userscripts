@@ -10,6 +10,7 @@ import {
 import { createStrategy29SummaryPanel } from './dom/strategy29-summary-panel.js';
 import { parseFuturesTradingSymbolFromPathname } from '../shared/binance-futures-route.js';
 import { BINANCE_THEME } from '../shared/binance-theme.js';
+import { BINANCE_SCRIPT_LAYERS } from '../shared/binance-layers.js';
 
 import { SUMMARY_COPY as COPY, formatLocalizedText, resolveUiLocaleFromPathname } from './ui-copy.js';
 
@@ -210,7 +211,7 @@ export function createStrategy29RemoteSummary({
       const notice = view.document.createElement('div');
       notice.id = 'jh-strategy29-summary-error';
       notice.setAttribute('role', 'status');
-      notice.style.cssText = `position:fixed;left:16px;top:68px;z-index:10000;max-width:420px;padding:10px;background:${BINANCE_THEME.warningSurface};color:${BINANCE_THEME.text};border:1px solid ${BINANCE_THEME.yellow};font:13px sans-serif;pointer-events:none`;
+      notice.style.cssText = `position:fixed;left:16px;top:68px;z-index:${BINANCE_SCRIPT_LAYERS.status};max-width:420px;padding:10px;background:${BINANCE_THEME.warningSurface};color:${BINANCE_THEME.text};border:1px solid ${BINANCE_THEME.yellow};font:13px sans-serif;pointer-events:none`;
       view.document.body.append(notice);
       failureNotice = notice;
     }

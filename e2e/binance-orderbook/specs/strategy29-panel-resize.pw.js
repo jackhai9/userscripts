@@ -2,6 +2,7 @@ import { readFile } from 'node:fs/promises';
 import { build } from 'esbuild';
 import { test, expect } from '../test.js';
 import { binanceThemeRgb, renderBinanceThemeStyle, switchBinanceTheme } from '../fixtures/binance-theme.js';
+import { hitTargetsAtSurfaceCenters, showNativeModalMask } from '../fixtures/binance-layers.js';
 
 const bundle = await build({ entryPoints: ['src/binance-strategy29-bollinger/dom/strategy29-summary-panel.js'],
   bundle: true, write: false, format: 'iife', globalName: 'summaryApi' });
@@ -169,5 +170,30 @@ test('user sees the summary panel follow the Binance theme switch', async ({ pag
   await expect(panel).toHaveCSS('color', binanceThemeRgb('dark', 'PrimaryText'));
   await expect(panel.locator('[data-role=connection]')).toHaveCSS('color', binanceThemeRgb('dark', 'SecondaryText'));
   await expect(panel).toHaveCSS('border-top-color', binanceThemeRgb('dark', 'Line'));
+  expect(errors).toEqual([]);
+});
+
+test('user sees the summary panel dimmed under a native Binance dialog like the page', async ({ page }) => {
+  // Given the real summary panel is visible and directly reachable on a Binance page
+  const errors = [];
+  page.on('pageerror', error => errors.push(error.message));
+  await page.setContent(`<!doctype html><html><head>${renderBinanceThemeStyle('light')}</head><body class="theme-root light"></body></html>`);
+  await page.addScriptTag({ content: bundle.outputFiles[0].text });
+  await page.evaluate(({ status, events }) => {
+    window.summaryPanel = summaryApi.createStrategy29SummaryPanel(document, 'BTC/USDT:USDT', {
+      locale: 'en', loadPosition: () => ({ left: 40, top: 40 }), savePosition: () => {},
+      loadCollapsed: () => false, saveCollapsed: () => {},
+    });
+    window.summaryPanel.renderStatus(status);
+    window.summaryPanel.addEvents(events.events, events.observed_at_ms);
+  }, { status, events });
+  const selector = '#jh-strategy29-summary-panel';
+  expect(await hitTargetsAtSurfaceCenters(page, [selector])).toEqual({ [selector]: 'script-surface' });
+
+  // When Binance opens a dialog with its native page mask
+  await showNativeModalMask(page);
+
+  // Then the mask covers the panel instead of leaving it above the dimmed page
+  expect(await hitTargetsAtSurfaceCenters(page, [selector])).toEqual({ [selector]: 'native-mask' });
   expect(errors).toEqual([]);
 });

@@ -4,6 +4,7 @@ import { SUMMARY_COPY as COPY, SELECTION_REASONS, STATUS_LABELS, SIGNAL_LABELS, 
 import { installPanelPosition } from '../../shared/panel-position.js';
 import { setElementText } from '../../shared/dom-text.js';
 import { BINANCE_THEME } from '../../shared/binance-theme.js';
+import { BINANCE_SCRIPT_LAYERS } from '../../shared/binance-layers.js';
 
 const PANEL_ID = 'jh-strategy29-summary-panel';
 
@@ -72,7 +73,7 @@ export function createStrategy29SummaryPanel(document, canonicalSymbol, {
 
   const panel = element(document, 'section', {
     styles: {
-      position: 'fixed', zIndex: '999995', left: '0', top: '0', width: '340px',
+      position: 'fixed', zIndex: String(BINANCE_SCRIPT_LAYERS.strategy29Summary), left: '0', top: '0', width: '340px',
       boxSizing: 'border-box',
       maxWidth: 'calc(100vw - 112px)', maxHeight: 'calc(100vh - 92px)', overflow: 'hidden',
       border: `1px solid ${BINANCE_THEME.line}`, borderRadius: '9px',
