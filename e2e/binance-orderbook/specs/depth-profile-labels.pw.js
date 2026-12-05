@@ -8,6 +8,7 @@ import {
   readDepthChartLayout,
   readDepthDrawing,
 } from '../helpers/depth-profile-fixture.js';
+import { BINANCE_THEME_TOKENS } from '../fixtures/binance-theme.js';
 
 const labelTexts = async (page) => (await readDepthDrawing(page)).texts.map(({ text }) => text).sort();
 const backgrounds = (drawing) => drawing.rectangles.filter(({ height }) => height === 16);
@@ -82,7 +83,7 @@ test('user reads compact depth quantities without changing chart layout or block
   await expect.poll(() => labelTexts(page)).toEqual(['1.3 · 620K', '1.8 · 3.8M', '2 · 2.4M']);
   const { drawing, boxes, canvas } = await expectCompactLabelGeometry(page, { currentPriceY: 182 });
   const largeAskBar = drawing.rectangles.find((rectangle) => (
-    rectangle.height === 1 && rectangle.fillStyle === '#f6465d' && rectangle.y === 104
+    rectangle.height === 1 && rectangle.fillStyle === BINANCE_THEME_TOKENS.light.Sell.toLowerCase() && rectangle.y === 104
   ));
   expect(largeAskBar.width).toBeCloseTo(3_825_000 / 6_225_000 * 132, 6);
   expect(largeAskBar.x + largeAskBar.width).toBeCloseTo(132, 6);
@@ -122,11 +123,11 @@ test('user reads aggregated depth quantities when a wide price band has no lates
   const { drawing } = await expectCompactLabelGeometry(page);
   await expect(page.locator('.tradew-tradelist .price.emit-price').first()).toHaveText('—');
   const aggregatedBar = drawing.rectangles.find((rectangle) => (
-    rectangle.height === 1 && rectangle.fillStyle === '#f6465d' && rectangle.y === 104
+    rectangle.height === 1 && rectangle.fillStyle === BINANCE_THEME_TOKENS.light.Sell.toLowerCase() && rectangle.y === 104
   ));
   expect(aggregatedBar.width).toBeCloseTo(3_800_000 / 8_200_000 * 132, 6);
   expect(drawing.rectangles.filter((rectangle) => (
-    rectangle.height === 1 && rectangle.fillStyle === '#f6465d' && rectangle.y === 104
+    rectangle.height === 1 && rectangle.fillStyle === BINANCE_THEME_TOKENS.light.Sell.toLowerCase() && rectangle.y === 104
   ))).toHaveLength(1);
   expect(await readDepthChartLayout(page)).toEqual(evidence.initialLayout);
   await expectIsolatedReadOnlyFixture(page, evidence);
