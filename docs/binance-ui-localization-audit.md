@@ -1,17 +1,28 @@
 # Binance UI Localization Audit
 
-Audited on 2026-10-08. Source and isolated runtime evidence cover the six Binance
-userscripts. This is not a live-page or whole-program proof that every possible
-provider error is translated.
+Re-audited on 2026-12-05 against source, the real status localizer, and the six
+generated Binance userscripts; the first audit was on 2026-10-08. This is not a
+live-page proof that every provider error is translated.
 
 | Script | Finding and current scope |
 | --- | --- |
-| Orderbook | Automatic rebalance status bypassed paired copy. Waiting, progress, completion, refusal, and tooltips now retain both languages; account-operation lock refusal is translated too. Existing single-order status literals now explicitly carry both languages. |
-| Strategy 27 | Existing paired panel/menu/status text and SPA refresh inspected; targeted tests passed. Diagnostic identifiers and provider errors intentionally remain unchanged. |
-| Strategy 29 | Existing paired summary/status/signal labels and SPA refresh inspected; targeted tests passed. Provider diagnostics intentionally remain unchanged. |
-| Strategy 31 | Previously all status messages were English. Status copy now supports Chinese/English, including route-only redraw while a request is pending or the observer has stopped. Redraw does not start requests or replace chart annotations. |
-| Trading data | Historical Chinese-only UI. Buttons, indicators, direction labels, and timestamps do not follow English routes. Full bilingual support remains unimplemented. Preserve indicator identities when adding localized labels: display names currently also participate in change highlighting. |
-| CoinMarketCap data | Historical Chinese UI with mixed English metric names: Unlocked Mkt Cap, Vol/Mkt Cap(24h), Liq/Mkt Cap, and Profile score. Full bilingual support remains unimplemented. UI localization must not change the explicitly Chinese upstream resource/API language contract. |
+| Orderbook | Status messages are authored in Chinese and translated by `localizeKnownUiStatus` (exact table, regex rules, and `LOCALIZED_STATUS_PATTERNS` with `STATUS_TERMS_EN` for interpolated labels). 137 message sites fell through as Chinese on English routes, including the ladder quantity messages (insufficient balance, openable quantity 0), the Maker price-move check, the single-order failure fallback and its tooltip, symbol/mode-change stops, cancellation and chart-orders failures, and USDT rebalance validation. All now translate; `status-localization-coverage.test.js` enforces this. |
+| Strategy 27 | Paired through `createStrategy27Translator(locale)(zhCN, en)`; no gap found. Diagnostic identifiers and provider errors intentionally remain unchanged. |
+| Strategy 29 | Paired summary/status/signal labels; no gap found. Provider diagnostics intentionally remain unchanged. |
+| Strategy 31 | Paired status copy; no gap found. |
+| Trading data | Fully bilingual since 1.2.0 (locale conditionals and `ui-copy.js`); no gap found. Console logs remain Chinese. |
+| CoinMarketCap data | Fully bilingual since 0.2.0 (`{ zh, en }` readings and `ui-copy.js`); no gap found. The upstream resource language stays Chinese by contract. |
+
+Binance-owned page text recognized only in Chinese has a language-neutral primary
+path, so English pages keep working: the reduce-only conflict uses error code
+`90802022` before its Chinese toast fallback, openable/closable quantities use
+`data-testid` before the `可开`/`可平` labels, and the trade inputs use their `id`
+before Chinese `aria-label`/`placeholder` selectors.
+
+Japanese and Korean were evaluated on 2026-12-05. Binance's futures page lists
+`ja` but redirected `/ja/futures/BTCUSDT` to the `/ja` home page for the user's
+logged-in account on a Japanese network, and it offers no Korean locale, so the
+UI contract remains `zh-CN` plus English (other Binance languages render English).
 
 ## Why the omission escaped
 
@@ -21,11 +32,23 @@ automatic status strings therefore bypassed the dictionary without failing its
 completeness test. Some browser tests even asserted English output on the default
 Chinese fixture route.
 
+The 2026-12-05 gaps had a second route: thrown errors and fallback messages are
+authored in Chinese and only translated when `localizeKnownUiStatus` recognizes
+them. An unrecognized message passes through unchanged, and `lint:ui-copy` only
+sees literals written directly at the status setters, so messages created far
+from the setter (for example in `core/ladder-plan.js`) rendered as Chinese on
+English routes without failing any check.
+
 ## Prevention and limits
 
 - Author script-owned UI as `localizedText(zhCN, en)` or a paired copy entry.
   Keep the object until rendering; do not save a language-specific rendered
   string as the persistent status.
+- `test/unit/binance-orderbook-trade/status-localization-coverage.test.js` collects every
+  Chinese message that can reach an orderbook status (errors, message factories,
+  status setters, result and fallback messages) and requires the real
+  `localizeKnownUiStatus` to render it in English. Add a table entry or pattern
+  with any new message.
 - CI runs `lint:ui-copy`. The rule checks text and title at the two orderbook
   status setters, including direct templates, concatenations, conditional
   branches, and raw words inside `combineLocalizedText`. It permits numeric
@@ -42,7 +65,6 @@ Chinese fixture route.
   identifiers copyable. Translate script-owned explanatory text around them;
   do not rewrite arbitrary diagnostics or change financial error handling.
 
-Regression evidence lives in `automatic-account-rebalance.pw.js`,
+Regression evidence lives in `status-localization-coverage.test.js`, `automatic-account-rebalance.pw.js`,
 `binance-strategy31-volume-reversal-locale.test.js`, and
-`ui-localization-policy.test.js`. Remaining historical gaps above are explicit
-follow-up scope, not covered by passing tests for the bilingual scripts.
+`ui-localization-policy.test.js`.
