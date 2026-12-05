@@ -1,0 +1,6 @@
+{
+  "asOf": "2026-12-06",
+  "nodeTests": 2748,
+  "browserTests": 776,
+  "note": "Counts from `npm test` and `npx playwright test --list` on main at asOf; update them together with asOf."
+}

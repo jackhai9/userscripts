@@ -8,3 +8,11 @@ node_modules/
 playwright-report/
 test-results/
 output/
+site/dist/
+
+# wrangler files
+.wrangler
+.dev.vars*
+!.dev.vars.example
+.env*
+!.env.example

@@ -1,0 +1,289 @@
+<!doctype html>
+<html lang="zh-CN" data-lang="zh">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>3535267 — 浏览器里的交易台 · Binance 合约油猴脚本</title>
+  <meta name="description" content="3535267 为 Binance U 本位合约打造的一组油猴脚本：订单簿单击下单、阶梯挂单、合约数据与估值面板、K 线信号标注。代码可读、不存密钥、不绕过原生确认。">
+  <meta name="theme-color" content="#f3f0e8" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#0c0c0b" media="(prefers-color-scheme: dark)">
+  <meta property="og:title" content="3535267 — Your trading desk, right in the tab">
+  <meta property="og:description" content="Readable Tampermonkey userscripts for Binance USDⓈ-M futures: one-click orderbook orders, ladders, data panels and chart signals.">
+  <meta property="og:image" content="https://3535267.xyz/assets/og.jpg">
+  <meta property="og:url" content="https://3535267.xyz/">
+  <meta name="twitter:card" content="summary_large_image">
+  <link rel="icon" href="/assets/favicon.svg" type="image/svg+xml">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600&family=Geist+Mono:wght@400;500&family=Instrument+Serif:ital@0;1&display=swap">
+  <link rel="stylesheet" href="{{cjkSerifCss}}">
+  <script>
+    /* Resolve language and theme before first paint to avoid a flash of the wrong state. */
+    (function () {
+      var root = document.documentElement;
+      var lang = null; var theme = null;
+      try { lang = localStorage.getItem('lang'); theme = localStorage.getItem('theme'); } catch (e) {}
+      if (lang !== 'zh' && lang !== 'en') lang = /^zh\b/i.test(navigator.language || '') ? 'zh' : 'en';
+      root.dataset.lang = lang; root.lang = lang === 'zh' ? 'zh-CN' : 'en';
+      if (theme === 'light' || theme === 'dark') root.dataset.theme = theme;
+    })();
+  </script>
+  <link rel="stylesheet" href="/styles.css?v={{assetVersion}}">
+</head>
+<body>
+  <a class="skip" href="#main"><span class="zh">跳到正文</span><span class="en">Skip to content</span></a>
+  <div class="progress" aria-hidden="true"><span></span></div>
+
+  <header class="nav" data-nav>
+    <a class="wordmark" href="#top" aria-label="3535267">
+      <span class="wordmark__digits">3535267</span><span class="wordmark__caret" aria-hidden="true"></span>
+    </a>
+    <nav class="nav__links" aria-label="Primary">
+      <a href="#orderbook"><span class="zh">下单</span><span class="en">Orders</span></a>
+      <a href="#data"><span class="zh">数据</span><span class="en">Data</span></a>
+      <a href="#signals"><span class="zh">信号</span><span class="en">Signals</span></a>
+      <a href="#install"><span class="zh">安装</span><span class="en">Install</span></a>
+    </nav>
+    <div class="nav__tools">
+      <button class="chip" type="button" data-lang-toggle aria-label="切换语言 / Switch language">
+        <span class="chip__opt" data-opt="zh">中</span><span class="chip__sep">/</span><span class="chip__opt" data-opt="en">EN</span>
+      </button>
+      <button class="icon-btn" type="button" data-theme-toggle data-zh-label="切换深浅色" data-en-label="Toggle light and dark">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="M12 3.5a8.5 8.5 0 0 1 0 17z" fill="currentColor"/></svg>
+      </button>
+      <a class="icon-btn" href="https://github.com/jackhai9/userscripts" target="_blank" rel="noopener" aria-label="GitHub">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M12 2.5a9.5 9.5 0 0 0-3 18.5c.5.1.6-.2.6-.5v-1.7c-2.6.6-3.2-1.2-3.2-1.2-.4-1.1-1-1.4-1-1.4-.9-.6 0-.6 0-.6 1 .1 1.5 1 1.5 1 .9 1.5 2.3 1.1 2.8.8.1-.6.4-1.1.6-1.3-2.1-.2-4.3-1-4.3-4.6 0-1 .4-1.9 1-2.6-.1-.2-.4-1.2.1-2.5 0 0 .8-.3 2.6 1a9 9 0 0 1 4.8 0c1.8-1.3 2.6-1 2.6-1 .5 1.3.2 2.3.1 2.5.6.7 1 1.6 1 2.6 0 3.6-2.2 4.4-4.3 4.6.3.3.6.9.6 1.8v2.6c0 .3.2.6.7.5A9.5 9.5 0 0 0 12 2.5z"/></svg>
+      </a>
+    </div>
+  </header>
+
+  <main id="main">
+    <!-- Hero -->
+    <section class="hero" id="top">
+      <div class="hero__copy">
+        <p class="eyebrow" data-reveal>
+          <span class="dot" aria-hidden="true"></span>
+          <span class="zh">Binance U 本位合约 · 油猴脚本</span><span class="en">Binance USDⓈ-M futures · Tampermonkey userscripts</span>
+        </p>
+        <h1 class="display" data-split>
+          <span class="zh"><span class="line">交易台，</span><span class="line">就在<em>浏览器</em>里。</span></span>
+          <span class="en"><span class="line">Your trading desk,</span><span class="line">right <em>in the tab.</em></span></span>
+        </h1>
+        <p class="lede" data-reveal>
+          <span class="zh">订单簿单击下单、阶梯挂单、合约数据与估值面板、K 线信号标注——直接长在 Binance 合约页面上。代码逐行可读，不存密钥，不绕过任何原生确认。</span>
+          <span class="en">One-click orderbook orders, ladders, futures data and valuation panels, chart signals — grown directly into the Binance futures page. Every line is readable, no keys are stored, and no native confirmation is bypassed.</span>
+        </p>
+        <div class="cta" data-reveal>
+          <a class="btn btn--primary" href="#install" data-magnetic>
+            <span class="zh">安装脚本</span><span class="en">Install the scripts</span>
+            <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 3v12m0 0-5-5m5 5 5-5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>
+          </a>
+          <a class="btn btn--ghost" href="https://github.com/jackhai9/userscripts" target="_blank" rel="noopener">
+            <span class="zh">阅读源码</span><span class="en">Read the source</span>
+            <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M6 14 14 6m0 0H7m7 0v7" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>
+          </a>
+        </div>
+      </div>
+
+      <figure class="ladder" data-ladder data-reveal aria-label="Simulated order book demo">
+        <div class="ladder__head">
+          <span class="ladder__sym">BTCUSDT <i>PERP</i></span>
+          <span class="ladder__tag"><span class="zh">模拟演示</span><span class="en">Simulated</span></span>
+        </div>
+        <div class="ladder__cols" aria-hidden="true">
+          <span><span class="zh">价格</span><span class="en">Price</span></span>
+          <span><span class="zh">数量</span><span class="en">Size</span></span>
+          <span><span class="zh">累计</span><span class="en">Total</span></span>
+        </div>
+        <ol class="ladder__book ladder__book--asks" data-asks></ol>
+        <div class="ladder__mid"><span data-mid>43,271.5</span><span class="ladder__mark" data-mark>43,268.9</span></div>
+        <ol class="ladder__book ladder__book--bids" data-bids></ol>
+        <div class="ladder__status" data-status aria-live="polite"></div>
+        <span class="ladder__cursor" data-cursor aria-hidden="true"></span>
+        <figcaption><span class="zh">点击价位即按面板所选方向下一笔只做 Maker 限价单 · 模拟行情，不连接交易所</span><span class="en">Clicking a level places one Post Only limit order in the direction chosen on the panel · simulated market, no exchange connection</span></figcaption>
+      </figure>
+    </section>
+
+    <div class="ticker" aria-hidden="true">
+      <div class="ticker__track">
+        <span class="zh">不压缩 ✦ 不混淆 ✦ 不存 API Key ✦ 不跳过原生确认 ✦ 跟随页面深浅色 ✦ 中英双语 ✦ {{nodeTests}} 项单元与组件测试 ✦ {{browserTests}} 个浏览器场景 ✦ MIT 开源 ✦</span>
+        <span class="en">Unminified ✦ Unobfuscated ✦ No API keys ✦ Native confirmations intact ✦ Follows the page theme ✦ Chinese &amp; English ✦ {{nodeTests}} unit &amp; DOM tests ✦ {{browserTests}} browser scenarios ✦ MIT licensed ✦</span>
+      </div>
+    </div>
+
+    <!-- 01 Orderbook -->
+    <section class="feature" id="orderbook">
+      <div class="feature__text">
+        <p class="index" data-reveal>01 <span class="zh">— 订单簿下单</span><span class="en">— Orderbook orders</span></p>
+        <h2 class="h2" data-reveal>
+          <span class="zh">点一下价格，<br>就是一笔<em>挂单</em>。</span>
+          <span class="en">Click a price.<br>That's the <em>order.</em></span>
+        </h2>
+        <p class="body" data-reveal>
+          <span class="zh">脚本读取当前开仓 / 平仓标签、交易对精度与数量规则，替你填好价格和数量，再交给 Binance 自己的下单按钮。你看到的每一步，都发生在原生表单里。</span>
+          <span class="en">The script reads the active open/close tab, the symbol's precision and quantity rules, fills price and size for you, then hands off to Binance's own order button. Every step you see happens inside the native form.</span>
+        </p>
+        <ul class="specs" data-reveal-group>
+          <li><b>Click</b><span class="zh">单击订单簿任意价位开多、开空、平多、平空，最小开仓量 × 倍率一目了然</span><span class="en">One click on any orderbook level opens or closes long and short, with minimum size × multiplier always in view</span></li>
+          <li><b>Ladder</b><span class="zh">阶梯挂单：按比例、笔数与档距一次铺开多笔只做 Maker，盘口移动时自动重定价</span><span class="en">Ladders: spread several Post Only orders by ratio, count and gap; reprice when the book moves</span></li>
+          <li><b>Depth</b><span class="zh">图表右侧的纵向深度剖面，与 K 线价格坐标逐像素对齐</span><span class="en">A vertical depth profile beside the chart, aligned to the candle price scale pixel for pixel</span></li>
+          <li><b>Guard</b><span class="zh">撤单只作用于当前交易对与意图方向；原生确认弹窗由你亲手确认</span><span class="en">Cancellation stays scoped to the current symbol and intended direction; you confirm the native dialog yourself</span></li>
+        </ul>
+      </div>
+      <figure class="shot" data-tilt data-reveal>
+        <div class="shot__frame">
+          <img data-shot="orderbook" src="/assets/shots/orderbook-zh-CN-light.png" width="314" height="431" alt="" data-zh-alt="订单簿下单面板截图" data-en-alt="Orderbook order panel screenshot" decoding="async">
+        </div>
+        <figcaption><span class="zh">真实面板 {{v:binance-orderbook-trade}} · 由生成脚本在离线测试夹具中渲染，随本页语言与深浅色切换</span><span class="en">The real panel, {{v:binance-orderbook-trade}} — rendered by the generated script in an offline fixture; follows this page's language and theme</span></figcaption>
+      </figure>
+    </section>
+
+    <!-- 02 Data -->
+    <section class="data" id="data">
+      <div class="data__head">
+        <p class="index" data-reveal>02 <span class="zh">— 合约数据与估值</span><span class="en">— Futures data &amp; valuation</span></p>
+        <h2 class="h2" data-reveal>
+          <span class="zh">盘口之外的数据，<br>搬到<em>盘口旁边</em>。</span>
+          <span class="en">The numbers beyond the book,<br><em>beside the book.</em></span>
+        </h2>
+        <p class="body" data-reveal>
+          <span class="zh">持仓量、大户多空比、主动买卖、基差、资金费率与结算倒计时，加上 CoinMarketCap 的市值、FDV、解锁与流通。每项都给出解读和依据，少开五个标签页。</span>
+          <span class="en">Open interest, top-trader ratios, taker flow, basis, funding with its settlement countdown — plus CoinMarketCap market cap, FDV, unlocks and supply. Every reading states its basis. Five fewer tabs.</span>
+        </p>
+      </div>
+      <div class="stage" data-reveal>
+        <div class="stage__bar">
+          <div class="seg" role="tablist" data-zh-label="选择面板" data-en-label="Choose panels">
+            <button role="tab" aria-selected="true" data-selection="both"><span class="zh">两个面板</span><span class="en">Both</span></button>
+            <button role="tab" aria-selected="false" data-selection="trading"><span class="zh">交易数据</span><span class="en">Trading data</span></button>
+            <button role="tab" aria-selected="false" data-selection="cmc"><span class="zh">CMC 数据</span><span class="en">CMC data</span></button>
+          </div>
+          <span class="stage__live"><span class="pulse" aria-hidden="true"></span><span class="zh">真实脚本 · 示例数据 · 可拖动、可展开</span><span class="en">Real scripts · example data · drag and expand</span></span>
+        </div>
+        <div class="stage__viewport">
+          <iframe data-demo title="Data panels demo" loading="lazy" sandbox="allow-scripts" referrerpolicy="no-referrer"></iframe>
+          <button class="stage__start" type="button" data-demo-start>
+            <span class="zh">运行演示</span><span class="en">Run the demo</span>
+          </button>
+        </div>
+        <p class="stage__foot"><span class="zh">交易数据 {{v:binance-trading-data}} · CMC 数据 {{v:binance-coinmarketcap-data}} · 运行于沙箱，不发起任何网络请求</span><span class="en">Trading data {{v:binance-trading-data}} · CMC data {{v:binance-coinmarketcap-data}} · sandboxed, makes no network requests</span></p>
+      </div>
+    </section>
+
+    <!-- 03 Signals -->
+    <section class="signals" id="signals">
+      <div class="signals__head">
+        <p class="index" data-reveal>03 <span class="zh">— K 线信号</span><span class="en">— Chart signals</span></p>
+        <h2 class="h2" data-reveal>
+          <span class="zh">信号，画在它<em>发生</em>的<br>那根 K 线上。</span>
+          <span class="en">Signals, drawn on the candle<br>where they <em>happened.</em></span>
+        </h2>
+      </div>
+      <figure class="chart" data-chart data-reveal>
+        <div class="chart__scroll">
+        <svg viewBox="0 0 960 360" role="img" aria-labelledby="chart-title">
+          <title id="chart-title">Illustration of chart signal annotations</title>
+          <g class="chart__grid" data-grid></g>
+          <path class="chart__band" data-band d=""/>
+          <path class="chart__mid" data-midline d=""/>
+          <g data-candles></g>
+          <g data-markers></g>
+        </svg>
+        </div>
+        <figcaption><span class="zh">示意图 · 标注由服务端确认后绘制，不写入你的图表存档</span><span class="en">Illustration · markers are drawn after server confirmation and never written into your saved chart</span></figcaption>
+      </figure>
+      <div class="cards" data-reveal-group>
+        <article class="card">
+          <p class="card__k">Strategy 27 · {{v:binance-strategy27-events}}</p>
+          <h3><span class="zh">逐秒订单流事件</span><span class="en">Per-second order-flow events</span></h3>
+          <p><span class="zh">在 1 秒图上标出四力事件与复合候选，附客观的成交、盘口迁移注释。</span><span class="en">Marks four-force events and compound candidates on the one-second chart, with objective notes on flow and book shifts.</span></p>
+        </article>
+        <article class="card">
+          <p class="card__k">Strategy 29 · {{v:binance-strategy29-bollinger}}</p>
+          <h3><span class="zh">布林带跨周期汇总</span><span class="en">Bollinger, across timeframes</span></h3>
+          <p><span class="zh">中轨与 SMA60 交叉的形态预警，叠加服务端多周期监测汇总面板。</span><span class="en">Middle-band and SMA60 cross setups, with a server-side multi-timeframe monitoring summary.</span></p>
+        </article>
+        <article class="card">
+          <p class="card__k">Strategy 31 · {{v:binance-strategy31-volume-reversal}}</p>
+          <h3><span class="zh">放量反转箭头</span><span class="en">Volume reversal arrows</span></h3>
+          <p><span class="zh">服务端确认的“红转绿且放量”K 线，以向上箭头标出。</span><span class="en">Server-confirmed red-to-green candles on higher volume, marked with an upward arrow.</span></p>
+        </article>
+      </div>
+      <p class="note" data-reveal><span class="zh">信号脚本需要连接私有的 CorsairQuant 信号网关，只读取经认证的本机回环端口，不在浏览器中新增任何 Binance 行情连接或 API Key。</span><span class="en">Signal scripts connect to the private CorsairQuant gateway through an authenticated loopback port only — no extra Binance market connection or API key in the browser.</span></p>
+    </section>
+
+    <!-- 04 Principles -->
+    <section class="principles" aria-labelledby="principles-title">
+      <h2 class="h2 principles__title" id="principles-title" data-reveal>
+        <span class="zh">四条不会让步的<em>原则</em>。</span>
+        <span class="en">Four <em>non-negotiables.</em></span>
+      </h2>
+      <ol class="principles__list" data-reveal-group>
+        <li>
+          <span class="principles__n">i</span>
+          <h3><span class="zh">逐行可读</span><span class="en">Readable, line by line</span></h3>
+          <p><span class="zh">安装文件不压缩、不混淆，{{readableLines}} 行代码与仓库源码一一对应，随时可审计。</span><span class="en">Install files are never minified or obfuscated: {{readableLines}} lines that map to the repository source, auditable any time.</span></p>
+        </li>
+        <li>
+          <span class="principles__n">ii</span>
+          <h3><span class="zh">不碰密钥</span><span class="en">Keys stay untouched</span></h3>
+          <p><span class="zh">不保存 API Key，不申请提现权限。下单走的是你已登录的 Binance 页面本身。</span><span class="en">No API keys are stored and no withdrawal permission is requested. Orders go through the Binance page you are already signed in to.</span></p>
+        </li>
+        <li>
+          <span class="principles__n">iii</span>
+          <h3><span class="zh">确认权在你</span><span class="en">You keep the final say</span></h3>
+          <p><span class="zh">危险操作最多替你打开原生确认弹窗，从不代你点击确认。</span><span class="en">Destructive actions at most open Binance's native confirmation — they never click it for you.</span></p>
+        </li>
+        <li>
+          <span class="principles__n">iv</span>
+          <h3><span class="zh">像原生一样</span><span class="en">Native by nature</span></h3>
+          <p><span class="zh">颜色取自页面主题变量，层级让位于原生菜单与弹窗，语言跟随页面切换。</span><span class="en">Colours come from the page's own theme tokens, layers yield to native menus and dialogs, and language follows the page.</span></p>
+        </li>
+      </ol>
+    </section>
+
+    <!-- 05 Numbers -->
+    <section class="numbers" aria-labelledby="numbers-title">
+      <h2 class="visually-hidden" id="numbers-title"><span class="zh">工程数据</span><span class="en">Engineering numbers</span></h2>
+      <dl class="numbers__grid" data-reveal-group>
+        <div><dt><span class="zh">单元与组件测试</span><span class="en">Unit &amp; DOM tests</span></dt><dd data-count="{{nodeTestsRaw}}">{{nodeTests}}</dd></div>
+        <div><dt><span class="zh">浏览器端到端场景</span><span class="en">Browser scenarios</span></dt><dd data-count="{{browserTestsRaw}}">{{browserTests}}</dd></div>
+        <div><dt><span class="zh">分支覆盖率门槛</span><span class="en">Branch coverage gate</span></dt><dd data-count="90" data-suffix="%">90%</dd></div>
+        <div><dt><span class="zh">压缩或混淆的代码</span><span class="en">Minified lines</span></dt><dd>0</dd></div>
+      </dl>
+      <p class="numbers__as-of"><span class="zh">数据截至 {{factsDate}}</span><span class="en">As of {{factsDate}}</span></p>
+    </section>
+
+    <!-- 06 Install -->
+    <section class="install" id="install">
+      <div class="install__head">
+        <p class="index" data-reveal>04 <span class="zh">— 安装</span><span class="en">— Install</span></p>
+        <h2 class="h2" data-reveal>
+          <span class="zh">两步，<em>装好</em>。</span>
+          <span class="en">Two steps. <em>Done.</em></span>
+        </h2>
+        <ol class="steps" data-reveal-group>
+          <li><span class="steps__n">1</span><p><span class="zh">在浏览器中安装 <a href="https://www.tampermonkey.net/" target="_blank" rel="noopener">Tampermonkey</a> 扩展。</span><span class="en">Add the <a href="https://www.tampermonkey.net/" target="_blank" rel="noopener">Tampermonkey</a> extension to your browser.</span></p></li>
+          <li><span class="steps__n">2</span><p><span class="zh">点下方的“安装”，在 Tampermonkey 页面确认。之后的更新会自动从同一地址获取。</span><span class="en">Press “Install” below and confirm in Tampermonkey. Updates arrive automatically from the same address.</span></p></li>
+        </ol>
+      </div>
+      <ul class="scripts" data-reveal-group>
+        {{scriptRows}}
+      </ul>
+      <p class="note"><span class="zh">请先用小仓位、非关键仓位验证交易类脚本。脚本不替代 Binance 的最终确认与风控。</span><span class="en">Try trading helpers with small, non-critical positions first. They do not replace Binance's final confirmations or risk controls.</span></p>
+    </section>
+  </main>
+
+  <footer class="footer">
+    <p class="footer__line"><span class="zh">为每天盯盘的人而做。</span><span class="en">Built for people who watch the book every day.</span></p>
+    <div class="footer__meta">
+      <a href="https://github.com/jackhai9/userscripts" target="_blank" rel="noopener">GitHub</a>
+      <a href="https://github.com/jackhai9/userscripts/blob/main/LICENSE" target="_blank" rel="noopener">MIT License</a>
+      <span class="footer__legal"><span class="zh">与 Binance 无隶属关系。合约交易有高风险，可能损失全部本金。</span><span class="en">Not affiliated with Binance. Futures trading is high risk; you can lose all of your margin.</span></span>
+    </div>
+    <p class="footer__mark" aria-hidden="true">3535267</p>
+  </footer>
+
+  <script src="/main.js?v={{assetVersion}}" defer></script>
+</body>
+</html>
