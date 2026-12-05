@@ -3,7 +3,7 @@
 // @namespace    binance.orderbook.trade
 // @icon         data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2064%2064%22%3E%3Crect%20width%3D%2264%22%20height%3D%2264%22%20rx%3D%2214%22%20fill%3D%22%23f0b90b%22%2F%3E%3Ctext%20x%3D%2232%22%20y%3D%2249%22%20text-anchor%3D%22middle%22%20font-family%3D%22Arial%2C%20sans-serif%22%20font-size%3D%2242%22%20font-weight%3D%22800%22%20fill%3D%22%23111827%22%3EJ%3C%2Ftext%3E%3C%2Fsvg%3E
 // @icon64       data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2064%2064%22%3E%3Crect%20width%3D%2264%22%20height%3D%2264%22%20rx%3D%2214%22%20fill%3D%22%23f0b90b%22%2F%3E%3Ctext%20x%3D%2232%22%20y%3D%2249%22%20text-anchor%3D%22middle%22%20font-family%3D%22Arial%2C%20sans-serif%22%20font-size%3D%2242%22%20font-weight%3D%22800%22%20fill%3D%22%23111827%22%3EJ%3C%2Ftext%3E%3C%2Fsvg%3E
-// @version      2.7.284
+// @version      2.7.285
 // @author       jackhai9
 // @description  单击订单簿价格，按当前开仓/平仓 tab 自动填数量并执行下单，内置数量倍率面板
 // @match        https://www.binance.com/*/futures/*
@@ -1234,6 +1234,147 @@ const hasCancellationAccountStream = installOrderSoundScope(
     ['全账户仍有当前委托', 'Open orders still exist in the account'],
     ['Binance 登录态已失效', 'Binance session has expired'],
     ['Binance 请求超时', 'Binance request timed out'],
+    ['已停止', 'Stopped'],
+    ['未知阶梯模式', 'Unknown ladder mode'],
+    ['单击下单处理中', 'A single order is in progress'],
+    ['仓位确认暂未完成', 'Position confirmation is not complete yet'],
+    ['币安请求头尚未就绪', 'Binance request headers are not ready'],
+    ['仓位确认请求频率受限', 'Position confirmation is rate-limited'],
+    ['最新成交价样本状态异常', 'Latest trade price samples are in an invalid state'],
+    ['确认平仓结果时交易对已变化', 'Symbol changed while confirming the close result'],
+    ['确认平仓结果时下单模式已变化', 'Trade mode changed while confirming the close result'],
+    ['确认平仓结果时币安请求头尚未就绪', 'Binance request headers were not ready while confirming the close result'],
+    ['下单结果跟踪状态异常，已停止', 'Order result tracking entered an invalid state; stopped'],
+    ['未确认下单结果文案必须提供中英文', 'An unconfirmed order message must provide Chinese and English text'],
+    ['读取交易规则时交易对已变化，已停止', 'Symbol changed while reading trading rules; stopped'],
+    ['未读取到当前成交价，无法选择最远挂单', 'Latest trade price unavailable; cannot choose the farthest orders'],
+    ['已释放挂单名额，但本轮仍达到最大下单限制', 'Order slots were freed, but this round still hit the maximum open orders'],
+    ['价格精度已变化，已停止提交', 'Precision changed; submission stopped'],
+    ['刷新盘口后数量校验失败，已停止', 'Quantity check failed after refreshing the order book; stopped'],
+    ['加载待撤挂单时交易对已变化', 'Symbol changed while loading orders to cancel'],
+    ['单行撤单确认弹窗仍未关闭，未恢复页面状态', 'The single-order cancellation dialog is still open; page state was not restored'],
+    ['原挂单未完成替换', 'Previous orders were not fully replaced'],
+    ['图表“显示当前委托”控件已变化', 'The chart "Show open orders" control changed'],
+    ['图表“显示当前委托”菜单未关闭', 'The chart "Show open orders" menu did not close'],
+    ['图表“显示当前委托”菜单未打开', 'The chart "Show open orders" menu did not open'],
+    ['图表“显示当前委托”菜单标识缺失', 'The chart "Show open orders" menu identifier is missing'],
+    ['未找到图表“显示当前委托”控件', 'Chart "Show open orders" control not found'],
+    ['图表委托线保存参数异常', 'Chart order-line save options are invalid'],
+    ['已有容量撤单任务正在执行', 'A capacity cancellation is already running'],
+    ['开仓/平仓模式已变化，已停止提交', 'Trade mode changed; submission stopped'],
+    ['当前委托状态无法观察，已停止', 'Open orders cannot be observed; stopped'],
+    ['待撤订单按钮已失效', 'The cancel button for the order is no longer valid'],
+    ['待替换挂单已成交或消失，重新核对持仓', 'Orders to replace were filled or removed; rechecking positions'],
+    ['待替换挂单撤销失败，已停止重新挂单', 'Cancelling orders to replace failed; replacement stopped'],
+    ['执行中下单模式已变化，已停止', 'Trade mode changed during execution; stopped'],
+    ['执行中交易对已变化，已停止', 'Symbol changed during execution; stopped'],
+    ['执行中只做 Maker 已失效，请刷新页面后重试', 'Post Only became inactive during execution; refresh the page and try again'],
+    ['持仓接口数据格式异常', 'Position API returned an unexpected format'],
+    ['持仓接口缺少交易对', 'Position API response is missing the symbol'],
+    ['持仓接口返回失败', 'Position API returned a failure'],
+    ['提交前交易对已变化，已停止', 'Symbol changed before submission; stopped'],
+    ['撤单图表保存合并已启动', 'Chart-save coalescing for cancellation is already running'],
+    ['撤单确认回调无效', 'Cancellation confirmation callback is invalid'],
+    ['撤单确认弹窗状态无法观察，已停止', 'The cancellation dialog cannot be observed; stopped'],
+    ['最大挂单限制响应缺少 success=false', 'Maximum open orders response is missing success=false'],
+    ['未找到图表保存接口', 'Chart save interface not found'],
+    ['未收到匹配的成功撤单回执，已停止本轮', 'No matching successful cancellation receipt; this round stopped'],
+    ['未知交易输入字段', 'Unknown trade input field'],
+    ['未能释放挂单名额', 'Could not free order slots'],
+    ['未读取到可开数量', 'Openable quantity unavailable'],
+    ['未读取到可平数量', 'Closable quantity unavailable'],
+    ['可用余额不足', 'Insufficient available balance'],
+    ['当前可开数量为 0', 'Openable quantity is 0'],
+    ['当前方向没有可平仓位', 'No closable position in this direction'],
+    ['本次连续任务已有未确认的撤单，已停止', 'This continuous task already has an unconfirmed cancellation; stopped'],
+    ['没有待重定价的阶梯订单', 'No ladder orders to reprice'],
+    ['点击后等待过久，已停止提交', 'Waited too long after the click; submission stopped'],
+    ['盘口价格校验失败', 'Order book price check failed'],
+    ['自动杠杆检查缺少交易对', 'Automatic leverage check is missing the symbol'],
+    ['订单簿点击提交失败', 'Order book click submission failed'],
+    ['运行中的连续阶梯任务缺少轮次进度', 'The running continuous ladder task has no round progress'],
+    ['运行中的阶梯任务缺少动作类型', 'The running ladder task has no action type'],
+    ['连续交易仅支持阶梯平仓', 'Continuous trading supports ladder close only'],
+    ['重挂前交易对已变化，已停止', 'Symbol changed before replacement; stopped'],
+    ['重挂前开仓/平仓模式已变化，已停止', 'Trade mode changed before replacement; stopped'],
+    ['钱包余额接口数据格式异常', 'Wallet balance API returned an unexpected format'],
+    ['钱包余额接口返回失败', 'Wallet balance API returned a failure'],
+    ['阶梯重挂流程异常', 'Ladder replacement flow failed'],
+    ['USDT 余额精度超过 8 位', 'USDT balance has more than 8 decimal places'],
+    ['USDT 再平衡比例合计必须为 100', 'USDT rebalance ratios must total 100'],
+    ['USDT 再平衡比例必须且只能包含资金、现货和 U本位合约', 'USDT rebalance ratios must cover exactly Funding, Spot, and USDⓈ-M Futures'],
+    ['USDT 再平衡比例必须是不小于 1 的整数百分比', 'USDT rebalance ratios must be whole percentages of at least 1'],
+    ['USDT 再平衡计划出现非正划转金额', 'USDT rebalance plan contains a non-positive transfer'],
+    ['USDT 再平衡计划未闭合', 'USDT rebalance plan does not balance'],
+    ['USDT 再平衡计划超过两笔划转', 'USDT rebalance plan needs more than two transfers'],
+    ['USDT 划出账户余额不足', 'Insufficient USDT in the source account'],
+    ['USDT 划转失败', 'USDT transfer failed'],
+    ['USDT 划转账户不能相同', 'USDT transfer accounts must differ'],
+    ['USDT 划转账户无效', 'USDT transfer account is invalid'],
+    ['USDT 划转金额必须大于 0', 'USDT transfer amount must be greater than 0'],
+    ['达到最大下单限制', 'Maximum open orders reached'],
+    ['未知错误', 'Unknown error'],
+  ]);
+
+  /** English for labels the script interpolates into status messages; other values (amounts, codes, Binance text) stay unchanged. */
+  const STATUS_TERMS_EN = Object.freeze({
+    开仓: 'Open', 平仓: 'Close', 开多: 'Open Long', 开空: 'Open Short', 平多: 'Close Long', 平空: 'Close Short',
+    可开数量: 'openable quantity', 可平数量: 'closable quantity',
+    点击价: 'clicked price', 目标量: 'target quantity', 计划价: 'planned price', 计划量: 'planned quantity', 吃单量: 'taker quantity',
+    资金: 'Funding', 现货: 'Spot', U本位合约: 'USDⓈ-M Futures',
+    钱包余额接口: 'Wallet balance API', U本位可划转余额接口: 'USDⓈ-M transferable balance API', 'USDT 划转接口': 'USDT transfer API',
+    持仓接口: 'Position API', 杠杆调整接口: 'Leverage API', 'Binance 接口': 'Binance API',
+    显示: 'shown', 隐藏: 'hidden', 未捕获错误码: 'no error code captured',
+  });
+
+  function statusTermEn(value) {
+    return STATUS_TERMS_EN[value] ?? value;
+  }
+
+  /** Status messages with runtime values; each renderer receives the match and returns English. */
+  const LOCALIZED_STATUS_PATTERNS = Object.freeze([
+    [/^切换至(.+)时交易对已变化，已停止$/, (m) => `Symbol changed while switching to ${statusTermEn(m[1])} mode; stopped`],
+    [/^读取(.+)时交易对已变化，已停止$/, (m) => `Symbol changed while reading the ${statusTermEn(m[1])}; stopped`],
+    [/^读取(.+)时下单模式已变化，已停止$/, (m) => `Trade mode changed while reading the ${statusTermEn(m[1])}; stopped`],
+    [/^读取(.+)时只做 Maker 已失效，请刷新页面后重试$/, (m) => `Post Only became inactive while reading the ${statusTermEn(m[1])}; refresh the page and try again`],
+    [/^提交前(.+)按钮状态已变化，已停止$/, (m) => `${statusTermEn(m[1])} button changed before submission; stopped`],
+    [/^未找到可用(.+)动作$/, (m) => `No available ${statusTermEn(m[1])} action`],
+    [/^交易对已变化，点击时 (.+)，当前 (.+)$/, (m) => `Symbol changed: ${m[1]} when clicked, ${m[2]} now`],
+    [/^价格框未同步，(.+?) (\S+)，当前提交价 (.*)$/, (m) => `Price input did not sync: ${statusTermEn(m[1])} ${m[2]}, submitted price ${m[3]}`],
+    [/^数量框未同步，(.+?) (\S+)，当前提交量 (.*)$/, (m) => `Quantity input did not sync: ${statusTermEn(m[1])} ${m[2]}, submitted quantity ${m[3]}`],
+    [/^盘口已移动，买单 (\S+) 可能吃单，对手卖一 (\S+)$/, (m) => `Order book moved: buy order ${m[1]} could take liquidity at best ask ${m[2]}`],
+    [/^盘口已移动，卖单 (\S+) 可能吃单，对手买一 (\S+)$/, (m) => `Order book moved: sell order ${m[1]} could take liquidity at best bid ${m[2]}`],
+    [/^刷新盘口后第 (\d+) 档数量 (\S+) 低于最小下单量 (\S+)，已停止$/, (m) => `After refreshing the order book, level ${m[1]} quantity ${m[2]} is below the minimum ${m[3]}; stopped`],
+    [/^Maker 挂单被拒绝（错误码 (.+)）$/, (m) => `Maker order rejected (error code ${m[1]})`],
+    [/^(.+)（错误码 ([^（）]+)）$/, (m) => `${formatLocalizedText(localizeKnownUiStatus(m[1]), 'en')} (error code ${m[2]})`],
+    [/^(.+)（(未捕获错误码|错误码 [^（）]+)）$/, (m) => `${formatLocalizedText(localizeKnownUiStatus(m[1]), 'en')} (${m[2] === '未捕获错误码' ? statusTermEn(m[2]) : m[2].replace('错误码', 'error code')})`],
+    [/^(.+)异常：HTTP (\d+)$/, (m) => `${statusTermEn(m[1])} failed: HTTP ${m[2]}`],
+    [/^U本位可划转余额读取失败：(.*)$/, (m) => `Could not read the USDⓈ-M transferable balance: ${formatLocalizedText(localizeKnownUiStatus(m[1]), 'en')}`],
+    [/^(.+)账户未启用$/, (m) => `${statusTermEn(m[1])} account is not activated`],
+    [/^(.+)账户余额格式异常$/, (m) => `${statusTermEn(m[1])} account balance has an unexpected format`],
+    [/^(.+)账户存在重复的 USDT 余额$/, (m) => `${statusTermEn(m[1])} account has duplicate USDT balances`],
+    [/^(.+)账户仍有不可划转 USDT$/, (m) => `${statusTermEn(m[1])} account still has non-transferable USDT`],
+    [/^(.+)账户 USDT (可用|锁定|冻结|划出中)余额无效$/, (m) => `${statusTermEn(m[1])} account USDT ${{ 可用: 'available', 锁定: 'locked', 冻结: 'frozen', 划出中: 'withdrawing' }[m[2]]} balance is invalid`],
+    [/^钱包余额缺少 (.+)账户$/, (m) => `Wallet balances are missing the ${statusTermEn(m[1])} account`],
+    [/^钱包余额存在重复的(.+)账户$/, (m) => `Wallet balances contain duplicate ${statusTermEn(m[1])} accounts`],
+    [/^USDT 余额无效：(.*)$/, (m) => `Invalid USDT balance: ${m[1]}`],
+    [/^U本位可划转余额无效$/, () => 'USDⓈ-M transferable balance is invalid'],
+    [/^持仓数量无效：(.*)$/, (m) => `Invalid position amount: ${m[1]}`],
+    [/^持仓方向无效：(.*)$/, (m) => `Invalid position side: ${m[1]}`],
+    [/^目标持仓方向无效：(.*)$/, (m) => `Invalid target position side: ${m[1]}`],
+    [/^自动杠杆持仓状态无效：(.*)$/, (m) => `Invalid automatic leverage position state: ${m[1]}`],
+    [/^未知阶梯数量模式：(.*)$/, (m) => `Unknown ladder quantity mode: ${m[1]}`],
+    [/^未知连续交易停止原因：(.*)$/, (m) => `Unknown continuous trading stop reason: ${m[1]}`],
+    [/^无效的价格精度快捷值: (.*)$/, (m) => `Invalid precision shortcut: ${m[1]}`],
+    [/^价格精度刷新反馈状态异常：(.*)$/, (m) => `Invalid precision refresh feedback state: ${m[1]}`],
+    [/^撤单确认弹窗按钮数量异常：(\d+)$/, (m) => `Unexpected cancellation dialog button count: ${m[1]}`],
+    [/^撤单确认按钮数量异常：(\d+)$/, (m) => `Unexpected cancellation confirm button count: ${m[1]}`],
+    [/^撤单确认弹窗操作区域数量异常：(\d+)$/, (m) => `Unexpected cancellation dialog action area count: ${m[1]}`],
+    [/^图表工具栏数量异常：(\d+)$/, (m) => `Unexpected chart toolbar count: ${m[1]}`],
+    [/^图表“显示当前委托”菜单入口数量异常：(\d+)$/, (m) => `Unexpected chart "Show open orders" menu entry count: ${m[1]}`],
+    [/^图表“显示当前委托”选项数量异常：(\d+)$/, (m) => `Unexpected chart "Show open orders" option count: ${m[1]}`],
+    [/^图表“显示当前委托”状态异常：(.*)$/, (m) => `Unexpected chart "Show open orders" state: ${m[1]}`],
+    [/^图表“显示当前委托”未切换为(.+)$/, (m) => `Chart open orders were not ${statusTermEn(m[1])}`],
   ]);
 
   const LOCALIZED_REBALANCE_ERRORS = new Map(Object.values(PANEL_COPY.rebalanceErrors)
@@ -1324,6 +1465,10 @@ const hasCancellationAccountStream = installOrderSoundScope(
     match = /^撤销 (\d+) 笔同向挂单$/.exec(text);
     if (match) return localizedText(text, `Cancelling ${match[1]} same-direction orders`);
 
+    for (const [pattern, renderEnglish] of LOCALIZED_STATUS_PATTERNS) {
+      match = pattern.exec(text);
+      if (match) return localizedText(text, renderEnglish(match));
+    }
     return text;
   }
 
