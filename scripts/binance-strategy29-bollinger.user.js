@@ -3,7 +3,7 @@
 // @namespace    binance.strategy29.bollinger
 // @icon         data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2064%2064%22%3E%3Crect%20width%3D%2264%22%20height%3D%2264%22%20rx%3D%2214%22%20fill%3D%22%23f0b90b%22%2F%3E%3Ctext%20x%3D%2232%22%20y%3D%2249%22%20text-anchor%3D%22middle%22%20font-family%3D%22Arial%2C%20sans-serif%22%20font-size%3D%2242%22%20font-weight%3D%22800%22%20fill%3D%22%23111827%22%3EJ%3C%2Ftext%3E%3C%2Fsvg%3E
 // @icon64       data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2064%2064%22%3E%3Crect%20width%3D%2264%22%20height%3D%2264%22%20rx%3D%2214%22%20fill%3D%22%23f0b90b%22%2F%3E%3Ctext%20x%3D%2232%22%20y%3D%2249%22%20text-anchor%3D%22middle%22%20font-family%3D%22Arial%2C%20sans-serif%22%20font-size%3D%2242%22%20font-weight%3D%22800%22%20fill%3D%22%23111827%22%3EJ%3C%2Ftext%3E%3C%2Fsvg%3E
-// @version      0.5.18
+// @version      0.5.19
 // @author       jackhai9
 // @description  Bollinger/SMA60 overlay markers and the default read-only cross-timeframe summary
 // @match        https://www.binance.com/*/futures/*
@@ -2047,30 +2047,57 @@
     if (element2.textContent !== text) element2.textContent = text;
   }
 
+  // src/shared/binance-theme.js
+  var BINANCE_THEME = Object.freeze({
+    surface: "var(--color-BasicBg)",
+    raised: "var(--color-Vessel)",
+    text: "var(--color-PrimaryText)",
+    textMuted: "var(--color-SecondaryText)",
+    textSubtle: "var(--color-TertiaryText)",
+    line: "var(--color-Line)",
+    controlLine: "var(--color-InputLine)",
+    control: "var(--color-SecondaryBtn)",
+    rowHighlight: "var(--color-WidgetSecondaryBg)",
+    disabledSurface: "var(--color-Input)",
+    disabledText: "var(--color-DisableText)",
+    buy: "var(--color-Buy)",
+    sell: "var(--color-Sell)",
+    yellow: "var(--color-PrimaryYellow)",
+    link: "var(--color-TextLink)",
+    /** Primary yellow is too light for text on white; mixing toward the theme text keeps it readable in both themes. */
+    warningText: "color-mix(in srgb, var(--color-PrimaryYellow) 70%, var(--color-PrimaryText))",
+    warningSurface: "color-mix(in srgb, var(--color-PrimaryYellow) 15%, var(--color-BasicBg))",
+    /** Binance's modal mask, also the base for panel shadows. */
+    mask: "var(--color-Mask)",
+    shadow: "color-mix(in srgb, var(--color-Mask) 25%, transparent)",
+    /** Panels floating over the chart keep a slight translucency against either theme's chart. */
+    overlaySurface: "color-mix(in srgb, var(--color-BasicBg) 95%, transparent)"
+  });
+
   // src/binance-strategy29-bollinger/dom/strategy29-summary-panel.js
   var PANEL_ID = "jh-strategy29-summary-panel";
   function newestSignalFirst(left, right) {
     return right.bar_close_ms - left.bar_close_ms || right.sequence - left.sequence;
   }
   var STATE_COLORS = Object.freeze({
-    disabled: "#848E9C",
-    module_disabled: "#848E9C",
-    gateway_unavailable: "#F0B90B",
-    connected: "#0ECB81",
-    connecting: "#F0B90B",
-    unavailable: "#F0B90B",
-    disconnected: "#F6465D",
-    stopped: "#F6465D",
-    incompatible: "#F6465D",
-    configuration_required: "#F0B90B"
+    disabled: BINANCE_THEME.textMuted,
+    module_disabled: BINANCE_THEME.textMuted,
+    gateway_unavailable: BINANCE_THEME.warningText,
+    connected: BINANCE_THEME.buy,
+    connecting: BINANCE_THEME.warningText,
+    unavailable: BINANCE_THEME.warningText,
+    disconnected: BINANCE_THEME.sell,
+    stopped: BINANCE_THEME.sell,
+    incompatible: BINANCE_THEME.sell,
+    configuration_required: BINANCE_THEME.warningText
   });
   var STATUS_COLORS = Object.freeze({
-    ready: "#848E9C",
-    warming: "#F0B90B",
-    stale: "#F6465D",
-    insufficient_history: "#F0B90B",
-    data_gap: "#F6465D",
-    failed: "#F6465D"
+    ready: BINANCE_THEME.textMuted,
+    warming: BINANCE_THEME.warningText,
+    stale: BINANCE_THEME.sell,
+    insufficient_history: BINANCE_THEME.warningText,
+    data_gap: BINANCE_THEME.sell,
+    failed: BINANCE_THEME.sell
   });
   var CLOCK_FORMATTER = new Intl.DateTimeFormat("en-GB", {
     month: "2-digit",
@@ -2125,11 +2152,11 @@
         maxWidth: "calc(100vw - 112px)",
         maxHeight: "calc(100vh - 92px)",
         overflow: "hidden",
-        border: "1px solid rgba(132,142,156,.30)",
+        border: `1px solid ${BINANCE_THEME.line}`,
         borderRadius: "9px",
-        background: "rgba(24,26,32,.96)",
-        boxShadow: "0 5px 18px rgba(0,0,0,.30)",
-        color: "#EAECEF",
+        background: BINANCE_THEME.overlaySurface,
+        boxShadow: `0 5px 18px ${BINANCE_THEME.shadow}`,
+        color: BINANCE_THEME.text,
         font: "12px/17px BinancePlex,ui-sans-serif,system-ui,sans-serif",
         pointerEvents: "auto",
         userSelect: "none"
@@ -2137,48 +2164,48 @@
     });
     panel.id = PANEL_ID;
     const header = element(document, "header", {
-      styles: { display: "flex", alignItems: "center", gap: "7px", padding: "8px 10px", borderBottom: "1px solid rgba(132,142,156,.20)" }
+      styles: { display: "flex", alignItems: "center", gap: "7px", padding: "8px 10px", borderBottom: `1px solid ${BINANCE_THEME.line}` }
     });
     const heading = element(document, "strong", { text: text(SUMMARY_COPY.title), styles: { flex: "1", fontSize: "13px" } });
-    header.appendChild(element(document, "span", { text: "☰", styles: { color: "#848E9C" } }));
+    header.appendChild(element(document, "span", { text: "☰", styles: { color: BINANCE_THEME.textMuted } }));
     header.appendChild(heading);
     header.title = text(SUMMARY_COPY.drag);
     const collapse = element(document, "button", {
       text: text(SUMMARY_COPY.collapse),
       role: "collapse",
-      styles: { border: "0", borderRadius: "5px", padding: "2px 7px", background: "rgba(132,142,156,.18)", color: "#EAECEF", cursor: "pointer" }
+      styles: { border: "0", borderRadius: "5px", padding: "2px 7px", background: BINANCE_THEME.control, color: BINANCE_THEME.text, cursor: "pointer" }
     });
     collapse.type = "button";
     header.appendChild(collapse);
     const body = element(document, "div", { role: "body", styles: { maxHeight: "calc(100vh - 150px)", overflow: "auto" } });
     const overview = element(document, "div", { styles: { display: "grid", gap: "4px", padding: "9px 10px" } });
     overview.appendChild(element(document, "div", { text: canonicalSymbol, role: "symbol", styles: { fontWeight: "700" } }));
-    const connection = element(document, "div", { text: text(SUMMARY_COPY.waiting), role: "connection", styles: { color: "#848E9C", fontSize: "11px" } });
-    const spec = element(document, "div", { text: text(SUMMARY_COPY.observerSpec(STRATEGY29_API_SPEC_VERSION)), role: "spec", styles: { color: "#848E9C", fontSize: "11px" } });
-    const reference = element(document, "div", { text: text(SUMMARY_COPY.reference(STRATEGY29_REFERENCE_SHA256)), role: "reference", styles: { color: "#848E9C", fontSize: "10px", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", userSelect: "text" } });
-    const statusFreshness = element(document, "div", { text: text(SUMMARY_COPY.noStatus), role: "status-freshness", styles: { color: "#848E9C", fontSize: "11px" } });
-    const eventsFreshness = element(document, "div", { text: text(SUMMARY_COPY.noEventsCheck), role: "events-freshness", styles: { color: "#848E9C", fontSize: "11px" } });
-    const selection = element(document, "div", { role: "selection", styles: { color: "#EAECEF", fontSize: "11px" } });
-    const timeframeSummary = element(document, "div", { role: "timeframes", styles: { color: "#848E9C", fontSize: "11px" } });
-    const notices = element(document, "div", { role: "notices", styles: { color: "#F0B90B", fontSize: "11px", whiteSpace: "pre-line" } });
+    const connection = element(document, "div", { text: text(SUMMARY_COPY.waiting), role: "connection", styles: { color: BINANCE_THEME.textMuted, fontSize: "11px" } });
+    const spec = element(document, "div", { text: text(SUMMARY_COPY.observerSpec(STRATEGY29_API_SPEC_VERSION)), role: "spec", styles: { color: BINANCE_THEME.textMuted, fontSize: "11px" } });
+    const reference = element(document, "div", { text: text(SUMMARY_COPY.reference(STRATEGY29_REFERENCE_SHA256)), role: "reference", styles: { color: BINANCE_THEME.textMuted, fontSize: "10px", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", userSelect: "text" } });
+    const statusFreshness = element(document, "div", { text: text(SUMMARY_COPY.noStatus), role: "status-freshness", styles: { color: BINANCE_THEME.textMuted, fontSize: "11px" } });
+    const eventsFreshness = element(document, "div", { text: text(SUMMARY_COPY.noEventsCheck), role: "events-freshness", styles: { color: BINANCE_THEME.textMuted, fontSize: "11px" } });
+    const selection = element(document, "div", { role: "selection", styles: { color: BINANCE_THEME.text, fontSize: "11px" } });
+    const timeframeSummary = element(document, "div", { role: "timeframes", styles: { color: BINANCE_THEME.textMuted, fontSize: "11px" } });
+    const notices = element(document, "div", { role: "notices", styles: { color: BINANCE_THEME.warningText, fontSize: "11px", whiteSpace: "pre-line" } });
     notices.setAttribute("aria-live", "polite");
-    const selectionDetails = element(document, "div", { role: "selection-details", styles: { color: "#848E9C", fontSize: "11px" } });
-    const selectionRefresh = element(document, "div", { role: "selection-refresh", styles: { color: "#848E9C", fontSize: "11px" } });
+    const selectionDetails = element(document, "div", { role: "selection-details", styles: { color: BINANCE_THEME.textMuted, fontSize: "11px" } });
+    const selectionRefresh = element(document, "div", { role: "selection-refresh", styles: { color: BINANCE_THEME.textMuted, fontSize: "11px" } });
     overview.append(connection, selection, timeframeSummary, eventsFreshness, notices);
-    const unitsTitle = element(document, "div", { text: text(SUMMARY_COPY.processing), styles: { padding: "7px 10px 4px", borderTop: "1px solid rgba(132,142,156,.18)", color: "#848E9C", fontWeight: "600" } });
+    const unitsTitle = element(document, "div", { text: text(SUMMARY_COPY.processing), styles: { padding: "7px 10px 4px", borderTop: `1px solid ${BINANCE_THEME.line}`, color: BINANCE_THEME.textMuted, fontWeight: "600" } });
     const processingHint = element(document, "div", {
       text: text(SUMMARY_COPY.processingHint),
       styles: { fontSize: "11px", fontWeight: "400" }
     });
     unitsTitle.appendChild(processingHint);
     const units = element(document, "div", { role: "units", styles: { display: "grid", gap: "3px", padding: "0 7px 8px" } });
-    const delivery = element(document, "div", { text: text(SUMMARY_COPY.waitingDelivery), role: "delivery", styles: { padding: "7px 10px", borderTop: "1px solid rgba(132,142,156,.18)", color: "#848E9C", fontSize: "11px" } });
-    const eventsTitle = element(document, "div", { text: text(SUMMARY_COPY.recent), styles: { padding: "7px 10px 4px", borderTop: "1px solid rgba(132,142,156,.18)", color: "#848E9C", fontWeight: "600" } });
-    const eventsHint = element(document, "div", { text: text(SUMMARY_COPY.perTimeframe(STRATEGY29_RECENT_EVENTS_PER_TIMEFRAME)), styles: { padding: "0 10px 5px", color: "#848E9C", fontSize: "11px" } });
+    const delivery = element(document, "div", { text: text(SUMMARY_COPY.waitingDelivery), role: "delivery", styles: { padding: "7px 10px", borderTop: `1px solid ${BINANCE_THEME.line}`, color: BINANCE_THEME.textMuted, fontSize: "11px" } });
+    const eventsTitle = element(document, "div", { text: text(SUMMARY_COPY.recent), styles: { padding: "7px 10px 4px", borderTop: `1px solid ${BINANCE_THEME.line}`, color: BINANCE_THEME.textMuted, fontWeight: "600" } });
+    const eventsHint = element(document, "div", { text: text(SUMMARY_COPY.perTimeframe(STRATEGY29_RECENT_EVENTS_PER_TIMEFRAME)), styles: { padding: "0 10px 5px", color: BINANCE_THEME.textMuted, fontSize: "11px" } });
     const events = element(document, "div", { role: "events", styles: { display: "grid", gap: "3px", padding: "0 7px 8px" } });
-    const missingSignals = element(document, "div", { role: "missing-signals", styles: { padding: "0 10px 8px", color: "#848E9C", fontSize: "11px" } });
-    const diagnostics = element(document, "details", { role: "diagnostics", styles: { borderTop: "1px solid rgba(132,142,156,.18)" } });
-    const diagnosticsTitle = element(document, "summary", { text: text(SUMMARY_COPY.diagnostics), styles: { padding: "8px 10px", color: "#848E9C", cursor: "pointer" } });
+    const missingSignals = element(document, "div", { role: "missing-signals", styles: { padding: "0 10px 8px", color: BINANCE_THEME.textMuted, fontSize: "11px" } });
+    const diagnostics = element(document, "details", { role: "diagnostics", styles: { borderTop: `1px solid ${BINANCE_THEME.line}` } });
+    const diagnosticsTitle = element(document, "summary", { text: text(SUMMARY_COPY.diagnostics), styles: { padding: "8px 10px", color: BINANCE_THEME.textMuted, cursor: "pointer" } });
     const diagnosticOverview = element(document, "div", { styles: { display: "grid", gap: "4px", padding: "0 10px 8px" } });
     diagnosticOverview.append(spec, reference, statusFreshness, selectionDetails, selectionRefresh);
     diagnostics.append(diagnosticsTitle, diagnosticOverview, unitsTitle, units, delivery);
@@ -2200,11 +2227,11 @@
     function clearCurrentStatus() {
       lastStatus = null;
       spec.dataset.state = "unavailable";
-      spec.style.color = "#848E9C";
+      spec.style.color = BINANCE_THEME.textMuted;
       setElementText(spec, text(SUMMARY_COPY.observerSpec(STRATEGY29_API_SPEC_VERSION)));
       setElementText(statusFreshness, text(SUMMARY_COPY.noStatus));
       selection.dataset.state = "unavailable";
-      selection.style.color = "#848E9C";
+      selection.style.color = BINANCE_THEME.textMuted;
       setElementText(selection, text(SUMMARY_COPY.noLiveStatus));
       setElementText(selectionDetails, "");
       setElementText(selectionRefresh, "");
@@ -2249,7 +2276,7 @@
         id: event.event_id,
         timeframe: event.timeframe,
         label: text(SIGNAL_LABELS[`${event.setup_direction}:${event.signal_type}`]),
-        color: event.signal_side === "long" ? "#0ECB81" : "#F6465D",
+        color: event.signal_side === "long" ? BINANCE_THEME.buy : BINANCE_THEME.sell,
         close: text(SUMMARY_COPY.close(formatClock(event.bar_close_ms)))
       }));
       const placeholder = rows.length === 0 ? text(lastEventsAt === null ? SUMMARY_COPY.waitingSignals : SUMMARY_COPY.noEvents) : null;
@@ -2257,18 +2284,18 @@
         const nodes = rows.map((item) => {
           const row = element(document, "div", {
             role: "remote-event",
-            styles: { display: "grid", gridTemplateColumns: "36px minmax(0,1fr) 116px", gap: "6px", alignItems: "center", padding: "5px 6px", borderRadius: "5px", background: "rgba(132,142,156,.08)" }
+            styles: { display: "grid", gridTemplateColumns: "36px minmax(0,1fr) 116px", gap: "6px", alignItems: "center", padding: "5px 6px", borderRadius: "5px", background: BINANCE_THEME.rowHighlight }
           });
           row.dataset.eventId = item.id;
-          row.appendChild(element(document, "strong", { text: item.timeframe, styles: { color: "#F0B90B" } }));
+          row.appendChild(element(document, "strong", { text: item.timeframe, styles: { color: BINANCE_THEME.warningText } }));
           row.appendChild(element(document, "span", {
             text: item.label,
             styles: { color: item.color, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }
           }));
-          row.appendChild(element(document, "span", { text: item.close, styles: { color: "#848E9C", fontSize: "10px", textAlign: "right" } }));
+          row.appendChild(element(document, "span", { text: item.close, styles: { color: BINANCE_THEME.textMuted, fontSize: "10px", textAlign: "right" } }));
           return row;
         });
-        if (placeholder !== null) nodes.push(element(document, "span", { text: placeholder, styles: { color: "#848E9C", padding: "4px" } }));
+        if (placeholder !== null) nodes.push(element(document, "span", { text: placeholder, styles: { color: BINANCE_THEME.textMuted, padding: "4px" } }));
         return nodes;
       });
       renderMissingSignals();
@@ -2325,14 +2352,14 @@
         lastStatus = snapshot;
         const matched = snapshot.spec_version === STRATEGY29_API_SPEC_VERSION;
         spec.dataset.state = matched ? "matched" : "error";
-        spec.style.color = matched ? "#0ECB81" : "#F6465D";
+        spec.style.color = matched ? BINANCE_THEME.buy : BINANCE_THEME.sell;
         setElementText(spec, matched ? text(SUMMARY_COPY.matched(STRATEGY29_API_SPEC_VERSION)) : text(SUMMARY_COPY.mismatch(STRATEGY29_API_SPEC_VERSION, snapshot.spec_version)));
         setElementText(statusFreshness, text(SUMMARY_COPY.statusAt(formatClock(snapshot.observed_at_ms))));
         if (!matched) {
           statusUnreliable = true;
           statusMessages = [text(SUMMARY_COPY.updateRequired)];
           selection.dataset.state = "incompatible";
-          selection.style.color = "#F6465D";
+          selection.style.color = BINANCE_THEME.sell;
           setElementText(selection, text(SUMMARY_COPY.incompatibleSelection));
           setElementText(selectionDetails, "");
           setElementText(selectionRefresh, "");
@@ -2362,7 +2389,7 @@
         }
         setElementText(timeframeSummary, configuredTimeframes === null ? "" : text(SUMMARY_COPY.intervals(configuredTimeframes.join(", "))));
         selection.dataset.state = universe.refresh_status;
-        selection.style.color = unavailable ? "#F6465D" : universe.refresh_status === "fresh" ? "#0ECB81" : "#F0B90B";
+        selection.style.color = unavailable ? BINANCE_THEME.sell : universe.refresh_status === "fresh" ? BINANCE_THEME.buy : BINANCE_THEME.warningText;
         setElementText(selection, text(unavailable ? SELECTION_REASONS[universe.reason] : selected ? SUMMARY_COPY.selected : SUMMARY_COPY.notSelected));
         setElementText(selectionDetails, [text(SELECTION_REASONS[universe.reason]), text(SUMMARY_COPY.generation(universe.generation ?? text(SUMMARY_COPY.pending))), text(SUMMARY_COPY.markets(universe.selected_markets.length)), text(SUMMARY_COPY.ready(universe.ready_unit_count, universe.selected_unit_count))].join(" · "));
         setElementText(selectionRefresh, universe.last_successful_refreshed_at_ms === null ? text(SUMMARY_COPY.noSuccess) : text(SUMMARY_COPY.lastSuccess(formatClock(universe.last_successful_refreshed_at_ms), universe.last_success_age_seconds.toFixed(1))));
@@ -2383,14 +2410,14 @@
           const nodes = unitRows.map((item) => {
             const row = element(document, "div", {
               role: "unit",
-              styles: { display: "grid", gridTemplateColumns: "36px 78px minmax(0,1fr)", gap: "6px", padding: "4px 6px", borderRadius: "5px", background: "rgba(132,142,156,.08)" }
+              styles: { display: "grid", gridTemplateColumns: "36px 78px minmax(0,1fr)", gap: "6px", padding: "4px 6px", borderRadius: "5px", background: BINANCE_THEME.rowHighlight }
             });
-            row.appendChild(element(document, "strong", { text: item.timeframe, styles: { color: "#EAECEF" } }));
+            row.appendChild(element(document, "strong", { text: item.timeframe, styles: { color: BINANCE_THEME.text } }));
             row.appendChild(element(document, "span", { text: item.label, styles: { color: item.color } }));
-            row.appendChild(element(document, "span", { text: item.reason, styles: { color: "#848E9C", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" } }));
+            row.appendChild(element(document, "span", { text: item.reason, styles: { color: BINANCE_THEME.textMuted, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" } }));
             return row;
           });
-          if (unitPlaceholder !== null) nodes.push(element(document, "span", { text: unitPlaceholder, styles: { color: "#F0B90B", padding: "4px" } }));
+          if (unitPlaceholder !== null) nodes.push(element(document, "span", { text: unitPlaceholder, styles: { color: BINANCE_THEME.warningText, padding: "4px" } }));
           return nodes;
         });
         if (!unavailable && selected && matching.length === 0) statusMessages.push(text(SUMMARY_COPY.awaitingUnits));
@@ -2637,7 +2664,7 @@
         const notice = view.document.createElement("div");
         notice.id = "jh-strategy29-summary-error";
         notice.setAttribute("role", "status");
-        notice.style.cssText = "position:fixed;left:16px;top:68px;z-index:10000;max-width:420px;padding:10px;background:#332b16;color:#ffcf67;font:13px sans-serif;pointer-events:none";
+        notice.style.cssText = `position:fixed;left:16px;top:68px;z-index:10000;max-width:420px;padding:10px;background:${BINANCE_THEME.warningSurface};color:${BINANCE_THEME.text};border:1px solid ${BINANCE_THEME.yellow};font:13px sans-serif;pointer-events:none`;
         view.document.body.append(notice);
         failureNotice = notice;
       }
@@ -2733,7 +2760,7 @@
         notice = document.createElement("div");
         notice.id = upgradeNoticeId;
         notice.setAttribute("role", "status");
-        notice.style.cssText = "position:fixed;left:16px;top:16px;z-index:10000;max-width:420px;padding:10px;background:#332b16;color:#ffcf67;font:13px sans-serif;pointer-events:none";
+        notice.style.cssText = `position:fixed;left:16px;top:16px;z-index:10000;max-width:420px;padding:10px;background:${BINANCE_THEME.warningSurface};color:${BINANCE_THEME.text};border:1px solid ${BINANCE_THEME.yellow};font:13px sans-serif;pointer-events:none`;
         document.body.append(notice);
       }
       notice.textContent = formatLocalizedText(SUMMARY_COPY.upgradeClient, resolveUiLocaleFromPathname(view.location.pathname));
@@ -2745,7 +2772,7 @@
         notice = document.createElement("div");
         notice.id = noticeId;
         notice.setAttribute("role", "status");
-        notice.style.cssText = "position:fixed;left:16px;bottom:16px;z-index:10000;max-width:420px;padding:10px;background:#332b16;color:#ffcf67;font:13px sans-serif;pointer-events:none";
+        notice.style.cssText = `position:fixed;left:16px;bottom:16px;z-index:10000;max-width:420px;padding:10px;background:${BINANCE_THEME.warningSurface};color:${BINANCE_THEME.text};border:1px solid ${BINANCE_THEME.yellow};font:13px sans-serif;pointer-events:none`;
         document.body.append(notice);
       }
       notice.textContent = formatLocalizedText(failed, resolveUiLocaleFromPathname(view.location.pathname));

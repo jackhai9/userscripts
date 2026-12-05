@@ -206,7 +206,7 @@ test('user sees only configured timeframe events and long signals use their actu
   const rows = [...fixture.panel().querySelectorAll('[data-role=remote-event]')];
   assert.deepEqual(rows.map(row => row.dataset.eventId), [longEvent.event_id]);
   assert.equal(rows[0].children[1].textContent, 'Bullish warning');
-  assert.equal(rows[0].children[1].style.color, 'rgb(14, 203, 129)');
+  assert.equal(rows[0].children[1].style.color, 'var(--color-Buy)');
   assert.equal(fixture.remote.diagnostics.cursor, 42);
   assert.equal(fixture.panel().querySelector('[data-role=missing-signals]').textContent, 'No retained signals: 5m, 1h');
 });

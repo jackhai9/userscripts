@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { fileURLToPath } from 'node:url';
 import { expect } from '@playwright/test';
 import { cmcDetail, tradingDataset } from '../../../test/helpers/data-media-migration-host.js';
+import { renderBinanceThemeStyle, switchBinanceTheme } from '../fixtures/binance-theme.js';
 
 export const DATA_PANEL_ORIGIN = 'https://www.binance.com';
 export const DATA_PANEL_NOW = Date.UTC(2026, 9, 9, 0, 0, 0);
@@ -101,8 +102,8 @@ export async function createDataPanelsFixture(context, {
       await route.fulfill({
         contentType: 'text/html; charset=utf-8',
         body: '<!doctype html><html><head><meta charset="utf-8"><title>Offline data panel fixture</title>'
-          + '<link rel="icon" href="data:,"><style>html{color-scheme:light dark}body{margin:0;background:light-dark(#edf1f5,#0b0e11);font:16px system-ui}main{padding:24px;color:light-dark(#475569,#a6b0bf)}</style>'
-          + '</head><body><main>Offline data panel fixture · Example data</main></body></html>',
+          + `<link rel="icon" href="data:,">${renderBinanceThemeStyle('light')}<style>body{margin:0;font:16px system-ui}main{padding:24px;color:var(--color-SecondaryText)}</style>`
+          + '</head><body class="theme-root light"><main>Offline data panel fixture · Example data</main></body></html>',
       });
       return;
     }
@@ -142,7 +143,6 @@ export async function createDataPanelsFixture(context, {
   } = {}) {
     page.on('pageerror', error => errors.push(error.message));
     await page.setViewportSize(viewport);
-    await page.emulateMedia({ colorScheme: theme });
     if (controlledClock) {
       await page.clock.install({ time: DATA_PANEL_NOW });
       await page.clock.pauseAt(DATA_PANEL_NOW);
@@ -150,6 +150,7 @@ export async function createDataPanelsFixture(context, {
       await page.clock.setFixedTime(DATA_PANEL_NOW);
     }
     await page.goto(`${DATA_PANEL_ORIGIN}/${locale}/futures/BTCUSDT`);
+    await switchBinanceTheme(page, theme);
     if (positions) {
       await page.evaluate(({ definitions, positions, auditKey }) => {
         for (const panel of definitions) {

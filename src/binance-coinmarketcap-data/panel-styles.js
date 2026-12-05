@@ -1,15 +1,18 @@
+import { BINANCE_THEME } from '../shared/binance-theme.js';
+
 export function cmcPanelStyles(panelId) {
   const scope = `#${panelId}`;
   return `
     ${scope} {
-      --cmc-bg: var(--color-PrimaryBg, light-dark(#ffffff, #181a20));
-      --cmc-head: var(--color-SecondaryBg, light-dark(#fafafa, #20232b));
-      --cmc-text: var(--color-TextPrimary, light-dark(#1e2329, #eaecef));
-      --cmc-muted: var(--color-TextSecondary, light-dark(#5e6673, #a6afbb));
-      --cmc-border: var(--color-Line, light-dark(#eaecef, #33383f));
-      --cmc-accent: light-dark(#315fe8, #8aaaff);
-      --cmc-buy: var(--color-Buy, light-dark(#087f5b, #0ecb81));
-      --cmc-sell: var(--color-Sell, light-dark(#c42e45, #f6465d));
+      --cmc-bg: ${BINANCE_THEME.surface};
+      --cmc-head: ${BINANCE_THEME.raised};
+      --cmc-text: ${BINANCE_THEME.text};
+      --cmc-muted: ${BINANCE_THEME.textMuted};
+      --cmc-border: ${BINANCE_THEME.line};
+      --cmc-focus: ${BINANCE_THEME.yellow};
+      --cmc-link: ${BINANCE_THEME.link};
+      --cmc-buy: ${BINANCE_THEME.buy};
+      --cmc-sell: ${BINANCE_THEME.sell};
       position: fixed;
       top: 360px;
       right: 16px;
@@ -23,7 +26,7 @@ export function cmcPanelStyles(panelId) {
       background: var(--cmc-bg);
       border: 1px solid var(--cmc-border);
       border-radius: 10px;
-      box-shadow: 0 6px 24px #00000020;
+      box-shadow: 0 6px 24px ${BINANCE_THEME.shadow};
       font-family: BinancePlex, system-ui, -apple-system, sans-serif;
       font-size: 12px;
       line-height: 1.35;
@@ -53,7 +56,7 @@ export function cmcPanelStyles(panelId) {
     ${scope} .cmc-controls { display: flex; gap: 2px; flex: 0 0 auto; }
     ${scope} button { font: inherit; cursor: pointer; color: inherit; background: transparent; border: 0; }
     ${scope} .cmc-controls button { min-width: 24px; min-height: 24px; font-size: 16px; padding: 2px 4px; color: var(--cmc-muted); }
-    ${scope} button:focus-visible, ${scope} a:focus-visible { outline: 2px solid var(--cmc-accent); outline-offset: 2px; border-radius: 3px; }
+    ${scope} button:focus-visible, ${scope} a:focus-visible { outline: 2px solid var(--cmc-focus); outline-offset: 2px; border-radius: 3px; }
     ${scope} #${panelId}-body { min-height: 0; overflow: auto; overscroll-behavior: contain; }
     /* Reserve space for complete prices and changes before wrapping the surrounding prose. */
     ${scope} table { width: 100%; table-layout: auto; border-collapse: collapse; }
@@ -74,7 +77,7 @@ export function cmcPanelStyles(panelId) {
     ${scope} .cmc-change[data-tone="positive"], ${scope} [data-tone="positive"] .cmc-reading-text { color: var(--cmc-buy); }
     ${scope} .cmc-change[data-tone="negative"], ${scope} [data-tone="negative"] .cmc-reading-text { color: var(--cmc-sell); }
     ${scope} .cmc-change[data-tone="neutral"] { color: var(--cmc-muted); }
-    ${scope} .cmc-key { background: color-mix(in srgb, var(--color-PrimaryYellow, #f0b90b) 7%, var(--cmc-bg)); }
+    ${scope} .cmc-key { background: color-mix(in srgb, ${BINANCE_THEME.yellow} 7%, var(--cmc-bg)); }
     ${scope} .cmc-group th, ${scope} .cmc-group td { border-top-width: 2px; }
     ${scope} .cmc-reading-button { display: flex; align-items: center; justify-content: flex-end; gap: 3px; width: 100%; min-height: 24px; padding: 0; line-height: inherit; text-align: right; }
     ${scope} .cmc-reading-text { font-size: 11px; font-weight: 500; line-height: 1.3; }
@@ -86,7 +89,7 @@ export function cmcPanelStyles(panelId) {
     ${scope} .cmc-error-title { font-weight: 600; color: var(--cmc-sell); margin-bottom: 4px; }
     ${scope} #${panelId}-footer { padding: 5px 8px; color: var(--cmc-muted); font-size: 11px; border-top: 1px solid var(--cmc-border); }
     ${scope} .cmc-source-line { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 3px 8px; }
-    ${scope} #${panelId}-footer a { color: var(--cmc-accent); text-decoration: none; }
+    ${scope} #${panelId}-footer a { color: var(--cmc-link); text-decoration: none; }
     ${scope} .cmc-times { font-variant-numeric: tabular-nums; }
     @media (max-width: 540px) {
       ${scope} { font-size: 11px; }

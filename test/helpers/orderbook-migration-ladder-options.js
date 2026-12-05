@@ -13,6 +13,7 @@ import { shouldDisableCloseControl } from '../../src/binance-orderbook-trade/cor
 import { normalizeDecimalString } from '../../src/binance-orderbook-trade/core/decimal.js';
 import { parseTradeModeLabel } from '../../src/binance-orderbook-trade/dom/trade-form.js';
 import { parseFuturesTradingSymbolFromPathname } from '../../src/shared/binance-futures-route.js';
+import { BINANCE_THEME } from '../../src/shared/binance-theme.js';
 import {
   PANEL_COPY,
 } from '../../src/binance-orderbook-trade/contracts/panel-copy.js';
@@ -77,6 +78,7 @@ export function createLadderOptionHarness() {
     normalizeDecimalString,
     parseTradeModeLabel,
     parseFuturesTradingSymbolFromPathname,
+    BINANCE_THEME,
     PANEL_COPY, combineLocalizedText, formatLocalizedText, localizedText,
     activeUiLocale: 'en',
     ladderTask: null,

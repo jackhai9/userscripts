@@ -3,7 +3,7 @@
 // @namespace    binance.trading.data
 // @icon         data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2064%2064%22%3E%3Crect%20width%3D%2264%22%20height%3D%2264%22%20rx%3D%2214%22%20fill%3D%22%23f0b90b%22%2F%3E%3Ctext%20x%3D%2232%22%20y%3D%2249%22%20text-anchor%3D%22middle%22%20font-family%3D%22Arial%2C%20sans-serif%22%20font-size%3D%2242%22%20font-weight%3D%22800%22%20fill%3D%22%23111827%22%3EJ%3C%2Ftext%3E%3C%2Fsvg%3E
 // @icon64       data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2064%2064%22%3E%3Crect%20width%3D%2264%22%20height%3D%2264%22%20rx%3D%2214%22%20fill%3D%22%23f0b90b%22%2F%3E%3Ctext%20x%3D%2232%22%20y%3D%2249%22%20text-anchor%3D%22middle%22%20font-family%3D%22Arial%2C%20sans-serif%22%20font-size%3D%2242%22%20font-weight%3D%22800%22%20fill%3D%22%23111827%22%3EJ%3C%2Ftext%3E%3C%2Fsvg%3E
-// @version      1.2.8
+// @version      1.2.9
 // @author       jackhai9
 // @description  Bilingual futures metrics with historical trends, current funding, settlement countdown, and indicator signals.
 // @match        https://www.binance.com/*/futures/*
@@ -632,6 +632,33 @@ ${item.value}`;
     return { left, top, maxHeight: stacked ? Math.min(sectionHeight, availableHeight) : availableHeight };
   }
 
+  // src/shared/binance-theme.js
+  var BINANCE_THEME = Object.freeze({
+    surface: "var(--color-BasicBg)",
+    raised: "var(--color-Vessel)",
+    text: "var(--color-PrimaryText)",
+    textMuted: "var(--color-SecondaryText)",
+    textSubtle: "var(--color-TertiaryText)",
+    line: "var(--color-Line)",
+    controlLine: "var(--color-InputLine)",
+    control: "var(--color-SecondaryBtn)",
+    rowHighlight: "var(--color-WidgetSecondaryBg)",
+    disabledSurface: "var(--color-Input)",
+    disabledText: "var(--color-DisableText)",
+    buy: "var(--color-Buy)",
+    sell: "var(--color-Sell)",
+    yellow: "var(--color-PrimaryYellow)",
+    link: "var(--color-TextLink)",
+    /** Primary yellow is too light for text on white; mixing toward the theme text keeps it readable in both themes. */
+    warningText: "color-mix(in srgb, var(--color-PrimaryYellow) 70%, var(--color-PrimaryText))",
+    warningSurface: "color-mix(in srgb, var(--color-PrimaryYellow) 15%, var(--color-BasicBg))",
+    /** Binance's modal mask, also the base for panel shadows. */
+    mask: "var(--color-Mask)",
+    shadow: "color-mix(in srgb, var(--color-Mask) 25%, transparent)",
+    /** Panels floating over the chart keep a slight translucency against either theme's chart. */
+    overlaySurface: "color-mix(in srgb, var(--color-BasicBg) 95%, transparent)"
+  });
+
   // src/binance-trading-data/panel-view.js
   var PANEL_ID = "jh-binance-trading-data-panel";
   var INITIAL_FUNDING_STATE = Object.freeze({
@@ -647,23 +674,22 @@ ${item.value}`;
     const scope = `#${PANEL_ID}`;
     return `
     ${scope} {
-      --td-bg: var(--color-PrimaryBg, light-dark(#ffffff, #1e2329));
-      --td-head: var(--color-SecondaryBg, light-dark(#fafbfc, #242a32));
-      --td-text: var(--color-TextPrimary, light-dark(#202630, #eaecef));
-      --td-muted: var(--color-TextSecondary, light-dark(#626c7d, #a6b0bf));
-      --td-border: var(--color-Line, light-dark(#e4e8ef, #353d48));
-      --td-buy: var(--color-Buy, light-dark(#24865e, #65c59c));
-      --td-sell: var(--color-Sell, light-dark(#db3a50, #ff7c8f));
-      --td-chart: var(--color-PrimaryYellow, light-dark(#b68208, #f0b90b));
+      --td-bg: ${BINANCE_THEME.surface};
+      --td-head: ${BINANCE_THEME.raised};
+      --td-text: ${BINANCE_THEME.text};
+      --td-muted: ${BINANCE_THEME.textMuted};
+      --td-border: ${BINANCE_THEME.line};
+      --td-buy: ${BINANCE_THEME.buy};
+      --td-sell: ${BINANCE_THEME.sell};
+      --td-chart: ${BINANCE_THEME.yellow};
       --td-highlight: color-mix(in srgb, var(--td-chart) 7%, var(--td-bg));
-      --td-focus: light-dark(#315fe8, #9bb7ff);
-      color-scheme: light dark;
+      --td-focus: ${BINANCE_THEME.yellow};
       box-sizing: border-box;
       background: var(--td-bg);
       color: var(--td-text);
       border: 1px solid var(--td-border);
       border-radius: 10px;
-      box-shadow: 0 6px 24px #00000020;
+      box-shadow: 0 6px 24px ${BINANCE_THEME.shadow};
       font: 400 13px/1.35 BinancePlex, system-ui, -apple-system, sans-serif;
       text-align: left;
       overflow: hidden;

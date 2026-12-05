@@ -33,7 +33,7 @@ function harness(t, steps, { render, reconcile, createError, removeError, clearE
     loadCollapsed: () => false, saveCollapsed: () => {},
   });
   panel.upsert('ordinary-owned', {
-    title: '订单流观察', eventTimeMs: 1, markerColor: '#0ECB81', summary: 'ordinary sentinel',
+    title: '订单流观察', eventTimeMs: 1, markerShape: 'arrow_up', markerColor: '#0ECB81', summary: 'ordinary sentinel',
     forceRows: [], notices: [], closeText: null, triggerText: '',
   }, 1);
   const parked = deferred();

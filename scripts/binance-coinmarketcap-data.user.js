@@ -3,7 +3,7 @@
 // @namespace    binance.coinmarketcap.data
 // @icon         data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2064%2064%22%3E%3Crect%20width%3D%2264%22%20height%3D%2264%22%20rx%3D%2214%22%20fill%3D%22%23f0b90b%22%2F%3E%3Ctext%20x%3D%2232%22%20y%3D%2249%22%20text-anchor%3D%22middle%22%20font-family%3D%22Arial%2C%20sans-serif%22%20font-size%3D%2242%22%20font-weight%3D%22800%22%20fill%3D%22%23111827%22%3EJ%3C%2Ftext%3E%3C%2Fsvg%3E
 // @icon64       data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2064%2064%22%3E%3Crect%20width%3D%2264%22%20height%3D%2264%22%20rx%3D%2214%22%20fill%3D%22%23f0b90b%22%2F%3E%3Ctext%20x%3D%2232%22%20y%3D%2249%22%20text-anchor%3D%22middle%22%20font-family%3D%22Arial%2C%20sans-serif%22%20font-size%3D%2242%22%20font-weight%3D%22800%22%20fill%3D%22%23111827%22%3EJ%3C%2Ftext%3E%3C%2Fsvg%3E
-// @version      0.3.0
+// @version      0.3.1
 // @author       jackhai9
 // @description  Show localized CoinMarketCap valuation, supply, and metric interpretations on Binance futures pages
 // @match        https://www.binance.com/*/futures/*
@@ -477,19 +477,47 @@
     };
   }
 
+  // src/shared/binance-theme.js
+  var BINANCE_THEME = Object.freeze({
+    surface: "var(--color-BasicBg)",
+    raised: "var(--color-Vessel)",
+    text: "var(--color-PrimaryText)",
+    textMuted: "var(--color-SecondaryText)",
+    textSubtle: "var(--color-TertiaryText)",
+    line: "var(--color-Line)",
+    controlLine: "var(--color-InputLine)",
+    control: "var(--color-SecondaryBtn)",
+    rowHighlight: "var(--color-WidgetSecondaryBg)",
+    disabledSurface: "var(--color-Input)",
+    disabledText: "var(--color-DisableText)",
+    buy: "var(--color-Buy)",
+    sell: "var(--color-Sell)",
+    yellow: "var(--color-PrimaryYellow)",
+    link: "var(--color-TextLink)",
+    /** Primary yellow is too light for text on white; mixing toward the theme text keeps it readable in both themes. */
+    warningText: "color-mix(in srgb, var(--color-PrimaryYellow) 70%, var(--color-PrimaryText))",
+    warningSurface: "color-mix(in srgb, var(--color-PrimaryYellow) 15%, var(--color-BasicBg))",
+    /** Binance's modal mask, also the base for panel shadows. */
+    mask: "var(--color-Mask)",
+    shadow: "color-mix(in srgb, var(--color-Mask) 25%, transparent)",
+    /** Panels floating over the chart keep a slight translucency against either theme's chart. */
+    overlaySurface: "color-mix(in srgb, var(--color-BasicBg) 95%, transparent)"
+  });
+
   // src/binance-coinmarketcap-data/panel-styles.js
   function cmcPanelStyles(panelId) {
     const scope = `#${panelId}`;
     return `
     ${scope} {
-      --cmc-bg: var(--color-PrimaryBg, light-dark(#ffffff, #181a20));
-      --cmc-head: var(--color-SecondaryBg, light-dark(#fafafa, #20232b));
-      --cmc-text: var(--color-TextPrimary, light-dark(#1e2329, #eaecef));
-      --cmc-muted: var(--color-TextSecondary, light-dark(#5e6673, #a6afbb));
-      --cmc-border: var(--color-Line, light-dark(#eaecef, #33383f));
-      --cmc-accent: light-dark(#315fe8, #8aaaff);
-      --cmc-buy: var(--color-Buy, light-dark(#087f5b, #0ecb81));
-      --cmc-sell: var(--color-Sell, light-dark(#c42e45, #f6465d));
+      --cmc-bg: ${BINANCE_THEME.surface};
+      --cmc-head: ${BINANCE_THEME.raised};
+      --cmc-text: ${BINANCE_THEME.text};
+      --cmc-muted: ${BINANCE_THEME.textMuted};
+      --cmc-border: ${BINANCE_THEME.line};
+      --cmc-focus: ${BINANCE_THEME.yellow};
+      --cmc-link: ${BINANCE_THEME.link};
+      --cmc-buy: ${BINANCE_THEME.buy};
+      --cmc-sell: ${BINANCE_THEME.sell};
       position: fixed;
       top: 360px;
       right: 16px;
@@ -503,7 +531,7 @@
       background: var(--cmc-bg);
       border: 1px solid var(--cmc-border);
       border-radius: 10px;
-      box-shadow: 0 6px 24px #00000020;
+      box-shadow: 0 6px 24px ${BINANCE_THEME.shadow};
       font-family: BinancePlex, system-ui, -apple-system, sans-serif;
       font-size: 12px;
       line-height: 1.35;
@@ -533,7 +561,7 @@
     ${scope} .cmc-controls { display: flex; gap: 2px; flex: 0 0 auto; }
     ${scope} button { font: inherit; cursor: pointer; color: inherit; background: transparent; border: 0; }
     ${scope} .cmc-controls button { min-width: 24px; min-height: 24px; font-size: 16px; padding: 2px 4px; color: var(--cmc-muted); }
-    ${scope} button:focus-visible, ${scope} a:focus-visible { outline: 2px solid var(--cmc-accent); outline-offset: 2px; border-radius: 3px; }
+    ${scope} button:focus-visible, ${scope} a:focus-visible { outline: 2px solid var(--cmc-focus); outline-offset: 2px; border-radius: 3px; }
     ${scope} #${panelId}-body { min-height: 0; overflow: auto; overscroll-behavior: contain; }
     /* Reserve space for complete prices and changes before wrapping the surrounding prose. */
     ${scope} table { width: 100%; table-layout: auto; border-collapse: collapse; }
@@ -554,7 +582,7 @@
     ${scope} .cmc-change[data-tone="positive"], ${scope} [data-tone="positive"] .cmc-reading-text { color: var(--cmc-buy); }
     ${scope} .cmc-change[data-tone="negative"], ${scope} [data-tone="negative"] .cmc-reading-text { color: var(--cmc-sell); }
     ${scope} .cmc-change[data-tone="neutral"] { color: var(--cmc-muted); }
-    ${scope} .cmc-key { background: color-mix(in srgb, var(--color-PrimaryYellow, #f0b90b) 7%, var(--cmc-bg)); }
+    ${scope} .cmc-key { background: color-mix(in srgb, ${BINANCE_THEME.yellow} 7%, var(--cmc-bg)); }
     ${scope} .cmc-group th, ${scope} .cmc-group td { border-top-width: 2px; }
     ${scope} .cmc-reading-button { display: flex; align-items: center; justify-content: flex-end; gap: 3px; width: 100%; min-height: 24px; padding: 0; line-height: inherit; text-align: right; }
     ${scope} .cmc-reading-text { font-size: 11px; font-weight: 500; line-height: 1.3; }
@@ -566,7 +594,7 @@
     ${scope} .cmc-error-title { font-weight: 600; color: var(--cmc-sell); margin-bottom: 4px; }
     ${scope} #${panelId}-footer { padding: 5px 8px; color: var(--cmc-muted); font-size: 11px; border-top: 1px solid var(--cmc-border); }
     ${scope} .cmc-source-line { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 3px 8px; }
-    ${scope} #${panelId}-footer a { color: var(--cmc-accent); text-decoration: none; }
+    ${scope} #${panelId}-footer a { color: var(--cmc-link); text-decoration: none; }
     ${scope} .cmc-times { font-variant-numeric: tabular-nums; }
     @media (max-width: 540px) {
       ${scope} { font-size: 11px; }

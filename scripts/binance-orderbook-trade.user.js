@@ -3,7 +3,7 @@
 // @namespace    binance.orderbook.trade
 // @icon         data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2064%2064%22%3E%3Crect%20width%3D%2264%22%20height%3D%2264%22%20rx%3D%2214%22%20fill%3D%22%23f0b90b%22%2F%3E%3Ctext%20x%3D%2232%22%20y%3D%2249%22%20text-anchor%3D%22middle%22%20font-family%3D%22Arial%2C%20sans-serif%22%20font-size%3D%2242%22%20font-weight%3D%22800%22%20fill%3D%22%23111827%22%3EJ%3C%2Ftext%3E%3C%2Fsvg%3E
 // @icon64       data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2064%2064%22%3E%3Crect%20width%3D%2264%22%20height%3D%2264%22%20rx%3D%2214%22%20fill%3D%22%23f0b90b%22%2F%3E%3Ctext%20x%3D%2232%22%20y%3D%2249%22%20text-anchor%3D%22middle%22%20font-family%3D%22Arial%2C%20sans-serif%22%20font-size%3D%2242%22%20font-weight%3D%22800%22%20fill%3D%22%23111827%22%3EJ%3C%2Ftext%3E%3C%2Fsvg%3E
-// @version      2.7.282
+// @version      2.7.283
 // @author       jackhai9
 // @description  单击订单簿价格，按当前开仓/平仓 tab 自动填数量并执行下单，内置数量倍率面板
 // @match        https://www.binance.com/*/futures/*
@@ -4669,6 +4669,38 @@
     if (element.textContent !== text) element.textContent = text;
   }
 
+  // src/shared/binance-theme.js
+  var BINANCE_THEME = Object.freeze({
+    surface: "var(--color-BasicBg)",
+    raised: "var(--color-Vessel)",
+    text: "var(--color-PrimaryText)",
+    textMuted: "var(--color-SecondaryText)",
+    textSubtle: "var(--color-TertiaryText)",
+    line: "var(--color-Line)",
+    controlLine: "var(--color-InputLine)",
+    control: "var(--color-SecondaryBtn)",
+    rowHighlight: "var(--color-WidgetSecondaryBg)",
+    disabledSurface: "var(--color-Input)",
+    disabledText: "var(--color-DisableText)",
+    buy: "var(--color-Buy)",
+    sell: "var(--color-Sell)",
+    yellow: "var(--color-PrimaryYellow)",
+    link: "var(--color-TextLink)",
+    /** Primary yellow is too light for text on white; mixing toward the theme text keeps it readable in both themes. */
+    warningText: "color-mix(in srgb, var(--color-PrimaryYellow) 70%, var(--color-PrimaryText))",
+    warningSurface: "color-mix(in srgb, var(--color-PrimaryYellow) 15%, var(--color-BasicBg))",
+    /** Binance's modal mask, also the base for panel shadows. */
+    mask: "var(--color-Mask)",
+    shadow: "color-mix(in srgb, var(--color-Mask) 25%, transparent)",
+    /** Panels floating over the chart keep a slight translucency against either theme's chart. */
+    overlaySurface: "color-mix(in srgb, var(--color-BasicBg) 95%, transparent)"
+  });
+  function readBinanceThemeColor(element, token) {
+    const value = element.ownerDocument.defaultView.getComputedStyle(element).getPropertyValue(token).trim();
+    if (value === "") throw new Error(`Binance theme token ${token} is not defined`);
+    return value;
+  }
+
   // src/shared/chart-mutation-owners.js
   var OWNER_SLOT = Symbol.for("jh-userscripts.chart-mutation-owners");
   var VERSION = 1;
@@ -5416,8 +5448,8 @@
     style.id = STYLE_ID;
     style.textContent = `
     #${DEPTH_PROFILE_ID} {
-      --jh-depth-label-background: var(--color-BasicBg, #fff);
-      --jh-depth-label-color: var(--color-SecondaryText, #474d57);
+      --jh-depth-label-background: var(--color-BasicBg);
+      --jh-depth-label-color: var(--color-SecondaryText);
       position: absolute;
       z-index: 3;
       top: 0;
@@ -5448,10 +5480,10 @@
       width: 24px;
       height: 24px;
       padding: 0;
-      border: 1px solid var(--color-InputLine, #d8dce1);
+      border: 1px solid var(--color-InputLine);
       border-radius: 6px;
-      background: color-mix(in srgb, var(--color-BasicBg, #fff) 88%, transparent);
-      color: var(--color-SecondaryText, #474d57);
+      background: color-mix(in srgb, var(--color-BasicBg) 88%, transparent);
+      color: var(--color-SecondaryText);
       font-size: 12px;
       line-height: 22px;
       text-align: center;
@@ -5469,8 +5501,8 @@
       padding: 3px 6px;
       overflow: hidden;
       border-radius: 4px;
-      background: color-mix(in srgb, var(--color-BasicBg, #fff) 90%, transparent);
-      color: var(--color-TertiaryText, #707a8a);
+      background: color-mix(in srgb, var(--color-BasicBg) 90%, transparent);
+      color: var(--color-TertiaryText);
       font-size: 10px;
       line-height: 14px;
       text-overflow: ellipsis;
@@ -5665,13 +5697,14 @@
     const bids = bucketVisibleLevels(profile.bids, geometry);
     const maxVisibleCumulative = getMaxVisibleCumulative(asks, bids);
     if (maxVisibleCumulative > 0) {
-      drawSide(context, asks, maxVisibleCumulative, rect.width, "#f6465d");
-      drawSide(context, bids, maxVisibleCumulative, rect.width, "#0ecb81");
+      drawSide(context, asks, maxVisibleCumulative, rect.width, readBinanceThemeColor(root, "--color-Sell"));
+      drawSide(context, bids, maxVisibleCumulative, rect.width, readBinanceThemeColor(root, "--color-Buy"));
     }
     const currentPriceY = geometry.priceToCoordinate(currentPrice);
     if (Number.isFinite(currentPriceY)) {
       context.save();
-      context.strokeStyle = "rgba(240, 185, 11, .85)";
+      context.strokeStyle = readBinanceThemeColor(root, "--color-PrimaryYellow");
+      context.globalAlpha = 0.85;
       context.lineWidth = 1;
       context.setLineDash([3, 3]);
       context.beginPath();
@@ -6364,17 +6397,17 @@
       margin: auto;
       padding: 0;
       overflow: hidden;
-      border: 1px solid var(--color-InputLine, #eaecef);
+      border: 1px solid var(--color-InputLine);
       border-radius: 12px;
-      background: var(--color-BasicBg, #fff);
-      color: var(--color-PrimaryText, #1e2329);
-      box-shadow: 0 8px 32px rgba(0, 0, 0, .18);
+      background: var(--color-BasicBg);
+      color: var(--color-PrimaryText);
+      box-shadow: 0 8px 32px ${BINANCE_THEME.shadow};
       font-family: BinancePlex, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, sans-serif;
       font-size: 14px;
       line-height: 20px;
     }
     #${USDT_REBALANCE_DIALOG_ID}::backdrop {
-      background: rgba(0, 0, 0, .48);
+      background: ${BINANCE_THEME.mask};
     }
     #${USDT_REBALANCE_DIALOG_ID} .jh-rebalance-dialog-header {
       padding: 20px 24px 12px;
@@ -6389,21 +6422,21 @@
     }
     #${USDT_REBALANCE_DIALOG_ID} .jh-rebalance-dialog-summary {
       margin-bottom: 16px;
-      color: var(--color-SecondaryText, #474d57);
+      color: var(--color-SecondaryText);
     }
     #${USDT_REBALANCE_DIALOG_ID} .jh-rebalance-dialog-table {
       display: grid;
       grid-template-columns: minmax(0, 1fr) minmax(92px, auto) minmax(92px, auto);
       gap: 0;
       overflow: hidden;
-      border: 1px solid var(--color-InputLine, #eaecef);
+      border: 1px solid var(--color-InputLine);
       border-radius: 8px;
     }
     #${USDT_REBALANCE_DIALOG_ID} .jh-rebalance-dialog-cell {
       min-width: 0;
       padding: 9px 10px;
       overflow: hidden;
-      border-bottom: 1px solid var(--color-InputLine, #eaecef);
+      border-bottom: 1px solid var(--color-InputLine);
       white-space: nowrap;
       text-overflow: ellipsis;
     }
@@ -6411,8 +6444,8 @@
       border-bottom: 0;
     }
     #${USDT_REBALANCE_DIALOG_ID} .jh-rebalance-dialog-cell--heading {
-      background: var(--color-InputBg, #f5f5f5);
-      color: var(--color-TertiaryText, #707a8a);
+      background: var(--color-Input);
+      color: var(--color-TertiaryText);
       font-size: 12px;
       font-weight: 500;
     }
@@ -6430,7 +6463,7 @@
       justify-content: space-between;
       gap: 16px;
       padding: 8px 0;
-      border-bottom: 1px solid var(--color-InputLine, #eaecef);
+      border-bottom: 1px solid var(--color-InputLine);
     }
     #${USDT_REBALANCE_DIALOG_ID} .jh-rebalance-dialog-transfer:last-child {
       border-bottom: 0;
@@ -6442,7 +6475,7 @@
     }
     #${USDT_REBALANCE_DIALOG_ID} .jh-rebalance-dialog-question {
       margin-top: 14px;
-      color: var(--color-SecondaryText, #474d57);
+      color: var(--color-SecondaryText);
     }
     #${USDT_REBALANCE_DIALOG_ID} .jh-rebalance-dialog-footer {
       display: grid;
@@ -6458,14 +6491,14 @@
       cursor: pointer;
     }
     #${USDT_REBALANCE_DIALOG_ID} .jh-rebalance-dialog-button--cancel {
-      border: 1px solid var(--color-InputLine, #d8dce1);
-      background: var(--color-BasicBg, #fff);
-      color: var(--color-PrimaryText, #1e2329);
+      border: 1px solid var(--color-InputLine);
+      background: var(--color-BasicBg);
+      color: var(--color-PrimaryText);
     }
     #${USDT_REBALANCE_DIALOG_ID} .jh-rebalance-dialog-button--confirm {
-      border: 1px solid var(--color-PrimaryYellow, #f0b90b);
-      background: var(--color-PrimaryYellow, #f0b90b);
-      color: var(--color-TextOnYellow, #202630);
+      border: 1px solid var(--color-PrimaryYellow);
+      background: var(--color-PrimaryYellow);
+      color: var(--color-TextOnYellow);
     }
   `;
     (document2.head || document2.documentElement).appendChild(style);
@@ -7277,18 +7310,18 @@
     const INPUT_ERROR_COLOR = "var(--color-Error)";
     const INPUT_FOCUS_COLOR = "var(--color-PrimaryYellow)";
     const INPUT_DEFAULT_BG = "transparent";
-    const PRIMARY_EMPHASIS_COLOR = "#000000";
+    const PRIMARY_EMPHASIS_COLOR = BINANCE_THEME.text;
     const PRIMARY_EMPHASIS_FONT_WEIGHT = "500";
-    const CONTROL_BORDER_COLOR = "#d5d9e2";
-    const PANEL_DIVIDER_COLOR = "#ededed";
-    const CONTROL_BACKGROUND_COLOR = "#ffffff";
-    const CONTROL_TEXT_COLOR = "#5e6673";
+    const CONTROL_BORDER_COLOR = BINANCE_THEME.controlLine;
+    const PANEL_DIVIDER_COLOR = BINANCE_THEME.line;
+    const CONTROL_BACKGROUND_COLOR = BINANCE_THEME.surface;
+    const CONTROL_TEXT_COLOR = BINANCE_THEME.textMuted;
     const CONTROL_FONT_WEIGHT = "500";
-    const MUTED_TEXT_COLOR = "#76808f";
+    const MUTED_TEXT_COLOR = BINANCE_THEME.textMuted;
     const NEUTRAL_CONTROL_STYLE = `border-color:${CONTROL_BORDER_COLOR};background:${CONTROL_BACKGROUND_COLOR};color:${CONTROL_TEXT_COLOR};font-weight:${CONTROL_FONT_WEIGHT};cursor:pointer;opacity:1;`;
     const DISABLED_CONTROL_BORDER = CONTROL_BORDER_COLOR;
-    const DISABLED_CONTROL_BG = "#f5f5f5";
-    const DISABLED_CONTROL_TEXT = "#b7bdc6";
+    const DISABLED_CONTROL_BG = BINANCE_THEME.disabledSurface;
+    const DISABLED_CONTROL_TEXT = BINANCE_THEME.disabledText;
     const DISABLED_CONTROL_OPACITY = "0.65";
     const LADDER_CONTROL_BUTTON_HEIGHT = 32;
     const LADDER_CONTROL_BUTTON_FONT_SIZE = 14;
@@ -7451,7 +7484,7 @@
         width: 35%;
         height: 3px;
         border-radius: 999px;
-        background: #c99400;
+        background: ${BINANCE_THEME.yellow};
         pointer-events: none;
         animation: jh-action-running 1.25s ease-in-out infinite;
       }
@@ -8781,7 +8814,7 @@
       const disabledAttrs = disabled ? ' disabled aria-disabled="true"' : "";
       const title = disabled ? ui(localizedText("价格精度暂不可调整", "Precision is temporarily unavailable")) : selected && recommended ? ui(localizedText(`当前且推荐的价格精度 ${value}`, `Current and recommended precision: ${value}`)) : selected ? ui(localizedText(`当前价格精度 ${value}`, `Current precision: ${value}`)) : recommended ? ui(localizedText(`推荐价格精度 ${value}`, `Recommended precision: ${value}`)) : ui(localizedText(`切换到价格精度 ${value}`, `Switch to precision ${value}`));
       const activeStyle = selected ? `border-color:var(--color-PrimaryYellow);background:var(--color-BadgeBg);color:${PRIMARY_EMPHASIS_COLOR};font-weight:${PRIMARY_EMPHASIS_FONT_WEIGHT};` : NEUTRAL_CONTROL_STYLE;
-      const recommendationMarker = recommended ? '<span aria-hidden="true" style="position:absolute;top:3px;right:3px;width:6px;height:6px;border-radius:50%;background:var(--color-PrimaryYellow);box-shadow:0 0 0 1px #fff;"></span>' : "";
+      const recommendationMarker = recommended ? `<span aria-hidden="true" style="position:absolute;top:3px;right:3px;width:6px;height:6px;border-radius:50%;background:var(--color-PrimaryYellow);box-shadow:0 0 0 1px ${BINANCE_THEME.surface};"></span>` : "";
       const ariaLabel = ui(localizedText(
         `切换价格精度到 ${value}${recommended ? "，推荐档位" : ""}`,
         `Switch precision to ${value}${recommended ? ", recommended" : ""}`
@@ -14235,7 +14268,7 @@
         return ladderActionButton(actionType, label, tone, disabled);
       }
       const stopLabel = PANEL_COPY.action.stopLadderByAction[actionType];
-      return `<button type="button" data-ladder-stop="true" data-ladder-action-origin="${actionType}" data-jh-action-running="true" aria-busy="true" style="box-sizing:border-box;min-width:0;height:${LADDER_CONTROL_BUTTON_HEIGHT}px;border:1px solid var(--color-PrimaryYellow);border-radius:6px;background:var(--color-BadgeBg);color:#9a6700;font-size:${LADDER_CONTROL_BUTTON_FONT_SIZE}px;font-weight:${CONTROL_FONT_WEIGHT};line-height:${LADDER_CONTROL_BUTTON_HEIGHT - 2}px;white-space:nowrap;overflow:hidden;cursor:pointer;">${ui(stopLabel)}</button>`;
+      return `<button type="button" data-ladder-stop="true" data-ladder-action-origin="${actionType}" data-jh-action-running="true" aria-busy="true" style="box-sizing:border-box;min-width:0;height:${LADDER_CONTROL_BUTTON_HEIGHT}px;border:1px solid var(--color-PrimaryYellow);border-radius:6px;background:var(--color-BadgeBg);color:${BINANCE_THEME.warningText};font-size:${LADDER_CONTROL_BUTTON_FONT_SIZE}px;font-weight:${CONTROL_FONT_WEIGHT};line-height:${LADDER_CONTROL_BUTTON_HEIGHT - 2}px;white-space:nowrap;overflow:hidden;cursor:pointer;">${ui(stopLabel)}</button>`;
     }
     function getLadderControlSections(tradeMode, closeContext, symbol, precision) {
       const ladderRunning = !!ladderTask || !!continuousLadderTask;
@@ -14659,9 +14692,9 @@
       panel.style.width = "320px";
       panel.style.padding = "8px 10px";
       panel.style.borderRadius = "10px";
-      panel.style.background = "#ffffff";
-      panel.style.border = "1px solid #eaecef";
-      panel.style.color = "#1e2329";
+      panel.style.background = BINANCE_THEME.surface;
+      panel.style.border = `1px solid ${BINANCE_THEME.line}`;
+      panel.style.color = BINANCE_THEME.text;
       panel.style.fontSize = "13px";
       panel.style.lineHeight = "18px";
       panel.style.fontFamily = "BinancePlex, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, sans-serif";

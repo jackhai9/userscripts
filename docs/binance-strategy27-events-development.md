@@ -109,7 +109,8 @@ Manual clear remains available and does not dismiss a terminal error.
   language and event updates do not change it. Only a user toggle writes the
   preference, and other already open panels keep their current state.
 - The small status notice is a separate draggable view. It uses an opaque
-  `#181A20` background and light text for both normal and inactive messages.
+  Binance-theme surface and text (`--color-BasicBg`, `--color-PrimaryText`) for
+  both normal and inactive messages, following the page theme.
   Its initial position is near the chart's upper-right corner; dragging stores
   `{left, top}` under `strategy27StatusPosition` in this script's private GM
   storage. Strategy31 owns a different view and preference. Text updates do not

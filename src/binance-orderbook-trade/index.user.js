@@ -3,7 +3,7 @@
 // @namespace    binance.orderbook.trade
 // @icon         data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2064%2064%22%3E%3Crect%20width%3D%2264%22%20height%3D%2264%22%20rx%3D%2214%22%20fill%3D%22%23f0b90b%22%2F%3E%3Ctext%20x%3D%2232%22%20y%3D%2249%22%20text-anchor%3D%22middle%22%20font-family%3D%22Arial%2C%20sans-serif%22%20font-size%3D%2242%22%20font-weight%3D%22800%22%20fill%3D%22%23111827%22%3EJ%3C%2Ftext%3E%3C%2Fsvg%3E
 // @icon64       data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2064%2064%22%3E%3Crect%20width%3D%2264%22%20height%3D%2264%22%20rx%3D%2214%22%20fill%3D%22%23f0b90b%22%2F%3E%3Ctext%20x%3D%2232%22%20y%3D%2249%22%20text-anchor%3D%22middle%22%20font-family%3D%22Arial%2C%20sans-serif%22%20font-size%3D%2242%22%20font-weight%3D%22800%22%20fill%3D%22%23111827%22%3EJ%3C%2Ftext%3E%3C%2Fsvg%3E
-// @version      2.7.282
+// @version      2.7.283
 // @author       jackhai9
 // @description  单击订单簿价格，按当前开仓/平仓 tab 自动填数量并执行下单，内置数量倍率面板
 // @match        https://www.binance.com/*/futures/*
@@ -244,6 +244,7 @@ import {
 } from './core/chart-save-coalescer.js';
 import { findBinanceTradingViewTarget } from '../shared/tradingview-target.js';
 import { setElementText } from '../shared/dom-text.js';
+import { BINANCE_THEME } from '../shared/binance-theme.js';
 import { registerChartMutationOwner } from '../shared/chart-mutation-owners.js';
 import {
   afterTradingViewMarkerSaves,
@@ -540,18 +541,18 @@ const hasCancellationAccountStream = installOrderSoundScope(
   const INPUT_ERROR_COLOR = 'var(--color-Error)';
   const INPUT_FOCUS_COLOR = 'var(--color-PrimaryYellow)';
   const INPUT_DEFAULT_BG = 'transparent';
-  const PRIMARY_EMPHASIS_COLOR = '#000000';
+  const PRIMARY_EMPHASIS_COLOR = BINANCE_THEME.text;
   const PRIMARY_EMPHASIS_FONT_WEIGHT = '500';
-  const CONTROL_BORDER_COLOR = '#d5d9e2';
-  const PANEL_DIVIDER_COLOR = '#ededed';
-  const CONTROL_BACKGROUND_COLOR = '#ffffff';
-  const CONTROL_TEXT_COLOR = '#5e6673';
+  const CONTROL_BORDER_COLOR = BINANCE_THEME.controlLine;
+  const PANEL_DIVIDER_COLOR = BINANCE_THEME.line;
+  const CONTROL_BACKGROUND_COLOR = BINANCE_THEME.surface;
+  const CONTROL_TEXT_COLOR = BINANCE_THEME.textMuted;
   const CONTROL_FONT_WEIGHT = '500';
-  const MUTED_TEXT_COLOR = '#76808f';
+  const MUTED_TEXT_COLOR = BINANCE_THEME.textMuted;
   const NEUTRAL_CONTROL_STYLE = `border-color:${CONTROL_BORDER_COLOR};background:${CONTROL_BACKGROUND_COLOR};color:${CONTROL_TEXT_COLOR};font-weight:${CONTROL_FONT_WEIGHT};cursor:pointer;opacity:1;`;
   const DISABLED_CONTROL_BORDER = CONTROL_BORDER_COLOR;
-  const DISABLED_CONTROL_BG = '#f5f5f5';
-  const DISABLED_CONTROL_TEXT = '#b7bdc6';
+  const DISABLED_CONTROL_BG = BINANCE_THEME.disabledSurface;
+  const DISABLED_CONTROL_TEXT = BINANCE_THEME.disabledText;
   const DISABLED_CONTROL_OPACITY = '0.65';
   const LADDER_CONTROL_BUTTON_HEIGHT = 32;
   const LADDER_CONTROL_BUTTON_FONT_SIZE = 14;
@@ -722,7 +723,7 @@ const hasCancellationAccountStream = installOrderSoundScope(
         width: 35%;
         height: 3px;
         border-radius: 999px;
-        background: #c99400;
+        background: ${BINANCE_THEME.yellow};
         pointer-events: none;
         animation: jh-action-running 1.25s ease-in-out infinite;
       }
@@ -2361,7 +2362,7 @@ const hasCancellationAccountStream = installOrderSoundScope(
       ? `border-color:var(--color-PrimaryYellow);background:var(--color-BadgeBg);color:${PRIMARY_EMPHASIS_COLOR};font-weight:${PRIMARY_EMPHASIS_FONT_WEIGHT};`
       : NEUTRAL_CONTROL_STYLE;
     const recommendationMarker = recommended
-      ? '<span aria-hidden="true" style="position:absolute;top:3px;right:3px;width:6px;height:6px;border-radius:50%;background:var(--color-PrimaryYellow);box-shadow:0 0 0 1px #fff;"></span>'
+      ? `<span aria-hidden="true" style="position:absolute;top:3px;right:3px;width:6px;height:6px;border-radius:50%;background:var(--color-PrimaryYellow);box-shadow:0 0 0 1px ${BINANCE_THEME.surface};"></span>`
       : '';
     const ariaLabel = ui(localizedText(
       `切换价格精度到 ${value}${recommended ? '，推荐档位' : ''}`,
@@ -8744,7 +8745,7 @@ const hasCancellationAccountStream = installOrderSoundScope(
       return ladderActionButton(actionType, label, tone, disabled);
     }
     const stopLabel = PANEL_COPY.action.stopLadderByAction[actionType];
-    return `<button type="button" data-ladder-stop="true" data-ladder-action-origin="${actionType}" data-jh-action-running="true" aria-busy="true" style="box-sizing:border-box;min-width:0;height:${LADDER_CONTROL_BUTTON_HEIGHT}px;border:1px solid var(--color-PrimaryYellow);border-radius:6px;background:var(--color-BadgeBg);color:#9a6700;font-size:${LADDER_CONTROL_BUTTON_FONT_SIZE}px;font-weight:${CONTROL_FONT_WEIGHT};line-height:${LADDER_CONTROL_BUTTON_HEIGHT - 2}px;white-space:nowrap;overflow:hidden;cursor:pointer;">${ui(stopLabel)}</button>`;
+    return `<button type="button" data-ladder-stop="true" data-ladder-action-origin="${actionType}" data-jh-action-running="true" aria-busy="true" style="box-sizing:border-box;min-width:0;height:${LADDER_CONTROL_BUTTON_HEIGHT}px;border:1px solid var(--color-PrimaryYellow);border-radius:6px;background:var(--color-BadgeBg);color:${BINANCE_THEME.warningText};font-size:${LADDER_CONTROL_BUTTON_FONT_SIZE}px;font-weight:${CONTROL_FONT_WEIGHT};line-height:${LADDER_CONTROL_BUTTON_HEIGHT - 2}px;white-space:nowrap;overflow:hidden;cursor:pointer;">${ui(stopLabel)}</button>`;
   }
 
   function getLadderControlSections(tradeMode, closeContext, symbol, precision) {
@@ -9232,9 +9233,9 @@ const hasCancellationAccountStream = installOrderSoundScope(
     panel.style.width = '320px';
     panel.style.padding = '8px 10px';
     panel.style.borderRadius = '10px';
-    panel.style.background = '#ffffff';
-    panel.style.border = '1px solid #eaecef';
-    panel.style.color = '#1e2329';
+    panel.style.background = BINANCE_THEME.surface;
+    panel.style.border = `1px solid ${BINANCE_THEME.line}`;
+    panel.style.color = BINANCE_THEME.text;
     panel.style.fontSize = '13px';
     panel.style.lineHeight = '18px';
     panel.style.fontFamily = 'BinancePlex, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, sans-serif';

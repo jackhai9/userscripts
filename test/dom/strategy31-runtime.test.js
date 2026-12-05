@@ -91,8 +91,8 @@ test('user restores Strategy31 status from its private position without writing 
   assert.equal(status.style.top, '100px');
   assert.equal(status.textContent, '策略31：不支持的图表周期');
   assert.equal(status.dataset.state, 'normal');
-  assert.equal(f.view.getComputedStyle(status).backgroundColor, 'rgb(24, 26, 32)');
-  assert.equal(f.view.getComputedStyle(status).color, 'rgb(221, 221, 221)');
+  assert.equal(status.style.background, 'var(--color-BasicBg)');
+  assert.equal(status.style.color, 'var(--color-PrimaryText)');
   assert.deepEqual(f.preferenceWrites, []);
   assert.deepEqual(preferences.get('strategy27StatusPosition'), { left: 600, top: 400 });
   assert.equal(f.requests.length, 1);

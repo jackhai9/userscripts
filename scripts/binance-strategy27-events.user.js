@@ -3,7 +3,7 @@
 // @namespace    binance.strategy27.events
 // @icon         data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2064%2064%22%3E%3Crect%20width%3D%2264%22%20height%3D%2264%22%20rx%3D%2214%22%20fill%3D%22%23f0b90b%22%2F%3E%3Ctext%20x%3D%2232%22%20y%3D%2249%22%20text-anchor%3D%22middle%22%20font-family%3D%22Arial%2C%20sans-serif%22%20font-size%3D%2242%22%20font-weight%3D%22800%22%20fill%3D%22%23111827%22%3EJ%3C%2Ftext%3E%3C%2Fsvg%3E
 // @icon64       data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2064%2064%22%3E%3Crect%20width%3D%2264%22%20height%3D%2264%22%20rx%3D%2214%22%20fill%3D%22%23f0b90b%22%2F%3E%3Ctext%20x%3D%2232%22%20y%3D%2249%22%20text-anchor%3D%22middle%22%20font-family%3D%22Arial%2C%20sans-serif%22%20font-size%3D%2242%22%20font-weight%3D%22800%22%20fill%3D%22%23111827%22%3EJ%3C%2Ftext%3E%3C%2Fsvg%3E
-// @version      0.6.17
+// @version      0.6.18
 // @author       jackhai9
 // @description  Display Strategy 27 events and provide the shared private CorsairQuant gateway connection
 // @match        https://www.binance.com/*/futures/*
@@ -1627,6 +1627,33 @@
     });
   }
 
+  // src/shared/binance-theme.js
+  var BINANCE_THEME = Object.freeze({
+    surface: "var(--color-BasicBg)",
+    raised: "var(--color-Vessel)",
+    text: "var(--color-PrimaryText)",
+    textMuted: "var(--color-SecondaryText)",
+    textSubtle: "var(--color-TertiaryText)",
+    line: "var(--color-Line)",
+    controlLine: "var(--color-InputLine)",
+    control: "var(--color-SecondaryBtn)",
+    rowHighlight: "var(--color-WidgetSecondaryBg)",
+    disabledSurface: "var(--color-Input)",
+    disabledText: "var(--color-DisableText)",
+    buy: "var(--color-Buy)",
+    sell: "var(--color-Sell)",
+    yellow: "var(--color-PrimaryYellow)",
+    link: "var(--color-TextLink)",
+    /** Primary yellow is too light for text on white; mixing toward the theme text keeps it readable in both themes. */
+    warningText: "color-mix(in srgb, var(--color-PrimaryYellow) 70%, var(--color-PrimaryText))",
+    warningSurface: "color-mix(in srgb, var(--color-PrimaryYellow) 15%, var(--color-BasicBg))",
+    /** Binance's modal mask, also the base for panel shadows. */
+    mask: "var(--color-Mask)",
+    shadow: "color-mix(in srgb, var(--color-Mask) 25%, transparent)",
+    /** Panels floating over the chart keep a slight translucency against either theme's chart. */
+    overlaySurface: "color-mix(in srgb, var(--color-BasicBg) 95%, transparent)"
+  });
+
   // src/binance-strategy27-events/dom/strategy27-event-panel.js
   var PANEL_ID = "jh-strategy27-event-panel";
   var PANEL_WIDTH = 320;
@@ -1648,13 +1675,19 @@
     const part = (value) => String(value).padStart(2, "0");
     return `${part(date.getHours())}:${part(date.getMinutes())}:${part(date.getSeconds())}`;
   }
+  function annotationTone(annotation) {
+    if (annotation.markerShape === "arrow_up") return BINANCE_THEME.buy;
+    if (annotation.markerShape === "arrow_down") return BINANCE_THEME.sell;
+    if (annotation.markerShape === null) return BINANCE_THEME.text;
+    throw new Error(`Unknown Strategy 27 marker shape: ${annotation.markerShape}`);
+  }
   function buttonStyles() {
     return {
       border: "0",
       borderRadius: "5px",
       padding: "2px 7px",
-      background: "rgba(132, 142, 156, .18)",
-      color: "#EAECEF",
+      background: BINANCE_THEME.control,
+      color: BINANCE_THEME.text,
       font: "11px/18px BinancePlex, ui-sans-serif, system-ui, sans-serif",
       cursor: "pointer"
     };
@@ -1738,7 +1771,7 @@
       document.removeEventListener("mouseup", onMouseUp);
     };
   }
-  function appendDetailLine(document, parent, label, value, color = "#EAECEF") {
+  function appendDetailLine(document, parent, label, value, color = BINANCE_THEME.text) {
     const line = createElement(document, "div", {
       styles: {
         display: "grid",
@@ -1749,7 +1782,7 @@
     });
     line.appendChild(createElement(document, "span", {
       text: label,
-      styles: { color: "#848E9C", overflowWrap: "anywhere" }
+      styles: { color: BINANCE_THEME.textMuted, overflowWrap: "anywhere" }
     }));
     line.appendChild(createElement(document, "span", {
       text: value,
@@ -1791,11 +1824,11 @@
         width: `${PANEL_WIDTH}px`,
         maxWidth: "calc(100% - 112px)",
         maxHeight: "calc(100% - 92px)",
-        border: "1px solid rgba(132, 142, 156, .28)",
+        border: `1px solid ${BINANCE_THEME.line}`,
         borderRadius: "8px",
-        background: "rgba(24, 26, 32, .94)",
-        boxShadow: "0 4px 16px rgba(0, 0, 0, .28)",
-        color: "#EAECEF",
+        background: BINANCE_THEME.overlaySurface,
+        boxShadow: `0 4px 16px ${BINANCE_THEME.shadow}`,
+        color: BINANCE_THEME.text,
         font: "12px/17px BinancePlex, ui-sans-serif, system-ui, sans-serif",
         pointerEvents: "auto",
         userSelect: "none",
@@ -1810,14 +1843,14 @@
         alignItems: "center",
         gap: "6px",
         padding: "8px 9px",
-        borderBottom: "1px solid rgba(132, 142, 156, .18)",
+        borderBottom: `1px solid ${BINANCE_THEME.line}`,
         cursor: "move"
       }
     });
     header.title = t("拖动面板", "Drag panel");
     const dragHandle = createElement(document, "span", {
       text: "☰",
-      styles: { color: "#848E9C", fontSize: "13px", cursor: "move" }
+      styles: { color: BINANCE_THEME.textMuted, fontSize: "13px", cursor: "move" }
     });
     const heading = createElement(document, "strong", {
       text: t("Strategy 27 事件", "Strategy 27 events"),
@@ -1844,14 +1877,14 @@
     const monitoring = createElement(document, "div", {
       role: "ordinary-monitoring-status",
       text: t("监控状态未知，等待事件数据确认。", "Monitoring status unknown. Waiting for event evidence."),
-      styles: { padding: "9px", fontWeight: "600", color: "#F0B90B", borderBottom: "1px solid rgba(132, 142, 156, .18)" }
+      styles: { padding: "9px", fontWeight: "600", color: BINANCE_THEME.warningText, borderBottom: `1px solid ${BINANCE_THEME.line}` }
     });
     monitoring.dataset.state = "unknown";
     monitoring.setAttribute("aria-live", "polite");
     const ordinaryConnection = createElement(document, "div", {
       role: "ordinary-connection-status",
       text: t("事件数据：正在连接", "Event data: Connecting"),
-      styles: { padding: "5px 9px 0", color: "#848E9C", fontSize: "11px" }
+      styles: { padding: "5px 9px 0", color: BINANCE_THEME.textMuted, fontSize: "11px" }
     });
     ordinaryConnection.dataset.state = "connecting";
     let monitoringObservation = null;
@@ -1863,8 +1896,8 @@
       text: t("最近事件", "Recent events"),
       styles: {
         padding: "7px 9px 4px",
-        borderTop: "1px solid rgba(132, 142, 156, .18)",
-        color: "#848E9C",
+        borderTop: `1px solid ${BINANCE_THEME.line}`,
+        color: BINANCE_THEME.textMuted,
         fontWeight: "600"
       }
     });
@@ -1874,12 +1907,12 @@
     });
     const compoundTitle = createElement(document, "strong", {
       text: t("复合候选", "Compound candidates"),
-      styles: { display: "block", padding: "7px 9px 4px", borderTop: "1px solid rgba(132, 142, 156, .18)" }
+      styles: { display: "block", padding: "7px 9px 4px", borderTop: `1px solid ${BINANCE_THEME.line}` }
     });
     const compoundStatus = createElement(document, "div", {
       text: t("复合候选等待连接", "Waiting for compound data connection"),
       role: "compound-status",
-      styles: { padding: "0 9px 5px", color: "#848E9C", fontSize: "11px", overflowWrap: "anywhere" }
+      styles: { padding: "0 9px 5px", color: BINANCE_THEME.textMuted, fontSize: "11px", overflowWrap: "anywhere" }
     });
     const compoundRecent = createElement(document, "div", {
       role: "compound-list",
@@ -1926,7 +1959,7 @@
       if (!record) {
         detail.appendChild(createElement(document, "span", {
           text: t("等待新事件", "Waiting for new events"),
-          styles: { color: "#848E9C" }
+          styles: { color: BINANCE_THEME.textMuted }
         }));
         return;
       }
@@ -1936,18 +1969,18 @@
       });
       title.appendChild(createElement(document, "span", {
         text: annotation.title,
-        styles: { color: selectedKind === "compound" ? annotation.titleColor : annotation.markerColor ?? "#EAECEF", fontWeight: "700", flex: "1" }
+        styles: { color: annotationTone(annotation), fontWeight: "700", flex: "1" }
       }));
       title.appendChild(createElement(document, "span", {
         text: selectedKind === "compound" ? t("探索版", "Exploratory") : record.historical ? t("历史记录", "Historical") : statusLabels()[annotation.status],
-        styles: { color: "#848E9C", fontSize: "11px" }
+        styles: { color: BINANCE_THEME.textMuted, fontSize: "11px" }
       }));
       detail.appendChild(title);
       appendDetailLine(document, detail, t("时间", "Time"), formatClock(annotation.eventTimeMs));
-      if (record.historical) appendDetailLine(document, detail, t("历史说明", "History"), t("数据流已重启，当前显示最后收到的观察记录。", "Stream restarted; showing the last received observation."), "#F0B90B");
+      if (record.historical) appendDetailLine(document, detail, t("历史说明", "History"), t("数据流已重启，当前显示最后收到的观察记录。", "Stream restarted; showing the last received observation."), BINANCE_THEME.warningText);
       if (selectedKind === "compound") {
         for (const row of annotation.detailRows) appendDetailLine(document, detail, row.label, row.value);
-        const identity = createElement(document, "details", { role: "compound-identity", styles: { color: "#848E9C" } });
+        const identity = createElement(document, "details", { role: "compound-identity", styles: { color: BINANCE_THEME.textMuted } });
         identity.appendChild(createElement(document, "summary", { text: t("规则与候选 ID", "Rule and candidate ID"), styles: { cursor: "pointer" } }));
         identity.appendChild(createElement(document, "div", {
           text: `${t("规则", "Rule")} ${annotation.ruleIdentity}
@@ -1955,21 +1988,21 @@ ${t("候选", "Candidate")} ${annotation.candidateId}`,
           styles: { whiteSpace: "pre-wrap", overflowWrap: "anywhere", userSelect: "text", fontSize: "10px" }
         }));
         detail.appendChild(identity);
-        for (const notice of annotation.notices) appendDetailLine(document, detail, t("说明", "Note"), notice, "#848E9C");
+        for (const notice of annotation.notices) appendDetailLine(document, detail, t("说明", "Note"), notice, BINANCE_THEME.textMuted);
         return;
       }
       appendDetailLine(document, detail, t("统计", "Window"), annotation.windowText);
       if (annotation.candidateText) {
-        appendDetailLine(document, detail, t("候选观察", "Candidate observation"), annotation.candidateText, annotation.markerColor);
+        appendDetailLine(document, detail, t("候选观察", "Candidate observation"), annotation.candidateText, annotationTone(annotation));
       }
-      appendDetailLine(document, detail, t("即时响应", "Immediate response"), annotation.summary, annotation.markerColor ?? "#EAECEF");
+      appendDetailLine(document, detail, t("即时响应", "Immediate response"), annotation.summary, annotationTone(annotation));
       for (const row of annotation.forceRows) {
         appendDetailLine(document, detail, row.label, row.detail ? `${row.value}｜${row.detail}` : row.value);
       }
       appendDetailLine(document, detail, t("点差", "Spread"), annotation.priceDetail);
       appendDetailLine(document, detail, t("触发", "Trigger"), annotation.triggerText);
       if (annotation.closeText) appendDetailLine(document, detail, t("结束", "End reason"), annotation.closeText);
-      for (const notice of annotation.notices) appendDetailLine(document, detail, t("说明", "Note"), notice, "#F0B90B");
+      for (const notice of annotation.notices) appendDetailLine(document, detail, t("说明", "Note"), notice, BINANCE_THEME.warningText);
     }
     function renderRecent(container, collection, kind) {
       container.replaceChildren();
@@ -1986,8 +2019,8 @@ ${t("候选", "Candidate")} ${annotation.candidateId}`,
             border: "0",
             borderRadius: "5px",
             padding: "5px 6px",
-            background: kind === selectedKind && eventId === selectedEventId ? "rgba(132, 142, 156, .18)" : "transparent",
-            color: "#EAECEF",
+            background: kind === selectedKind && eventId === selectedEventId ? BINANCE_THEME.control : "transparent",
+            color: BINANCE_THEME.text,
             font: "11px/16px BinancePlex, ui-sans-serif, system-ui, sans-serif",
             textAlign: "left",
             cursor: "pointer"
@@ -2002,13 +2035,13 @@ ${t("候选", "Candidate")} ${annotation.candidateId}`,
             width: "7px",
             height: "7px",
             borderRadius: "50%",
-            background: annotation.markerColor ?? "transparent",
-            outline: kind === "compound" ? "1px solid #EAECEF" : "none"
+            background: annotation.markerShape ? annotationTone(annotation) : "transparent",
+            outline: kind === "compound" ? `1px solid ${BINANCE_THEME.text}` : "none"
           }
         }));
         row.appendChild(createElement(document, "span", {
           text: formatClock(annotation.eventTimeMs),
-          styles: { color: "#848E9C" }
+          styles: { color: BINANCE_THEME.textMuted }
         }));
         row.appendChild(createElement(document, "span", {
           text: annotation.summary,
@@ -2031,21 +2064,21 @@ ${t("候选", "Candidate")} ${annotation.candidateId}`,
       if (monitoringObservation.historical) {
         monitoring.dataset.state = "historical";
         monitoring.textContent = t("数据流已重启，监控状态等待新事件确认；保留记录仅供历史查看。", "Stream restarted. Monitoring status awaits new event evidence; retained records are historical.");
-        monitoring.style.color = "#F0B90B";
+        monitoring.style.color = BINANCE_THEME.warningText;
         return;
       }
       const state = monitoringObservation.closeReason === "universe_removed" ? "removed" : monitoringObservation.closeReason === "monitor_stopped" ? "stopped" : "observed";
       const text = state === "removed" ? t("该币种已移出监控范围，保留记录仅供历史查看。", "Symbol removed from monitoring. Retained records are historical.") : state === "stopped" ? t("监控已停止，保留记录仅供历史查看。", "Monitoring stopped. Retained records are historical.") : t("已收到观察记录，等待后续事件。", "Observation received. Waiting for further events.");
       monitoring.dataset.state = state;
       monitoring.textContent = t("最近报告的监控状态（", "Last reported monitoring status (") + formatClock(monitoringObservation.observedAtMs) + t("）：", "): ") + text;
-      monitoring.style.color = state === "observed" ? "#848E9C" : "#F0B90B";
+      monitoring.style.color = state === "observed" ? BINANCE_THEME.textMuted : BINANCE_THEME.warningText;
     }
     function renderConnection() {
       const labels = { connecting: t("正在连接", "Connecting"), connected: t("已连接", "Connected"), reconnecting: t("正在重连", "Reconnecting"), stopped: t("已停止", "Stopped") };
       ordinaryConnection.textContent = t("事件数据：", "Event data: ") + labels[ordinaryConnection.dataset.state];
     }
     function render() {
-      latestButton.style.color = followLatest ? "#F0B90B" : "#EAECEF";
+      latestButton.style.color = followLatest ? BINANCE_THEME.warningText : BINANCE_THEME.text;
       renderDetail();
       renderRecent(recent, records, "ordinary");
       renderRecent(compoundRecent, compoundRecords, "compound");
@@ -2114,7 +2147,7 @@ ${t("候选", "Candidate")} ${annotation.candidateId}`,
         if (!["connected", "reconnecting", "stopped"].includes(state)) throw new Error("Invalid ordinary connection state");
         ordinaryConnection.dataset.state = state;
         renderConnection();
-        ordinaryConnection.style.color = state === "stopped" ? "#F6465D" : "#848E9C";
+        ordinaryConnection.style.color = state === "stopped" ? BINANCE_THEME.sell : BINANCE_THEME.textMuted;
       },
       upsert(eventId, annotation, observedAtMs) {
         upsertRecord(records, maxEvents, eventId, annotation, observedAtMs);
@@ -2151,7 +2184,7 @@ ${t("候选", "Candidate")} ${annotation.candidateId}`,
         if (typeof text !== "string" || !["normal", "inactive", "error"].includes(state)) throw new Error("Strategy 27 compound panel status is invalid");
         compoundStatus.textContent = text;
         compoundStatus.dataset.state = state;
-        compoundStatus.style.color = state === "error" ? "#F6465D" : "#848E9C";
+        compoundStatus.style.color = state === "error" ? BINANCE_THEME.sell : BINANCE_THEME.textMuted;
       },
       destroy() {
         records.clear();
@@ -2218,7 +2251,6 @@ ${t("候选", "Candidate")} ${annotation.candidateId}`,
     return Object.freeze({
       kind: "compound",
       title: direction.title,
-      titleColor: candidate.direction === "high" ? "#FF718A" : "#53DDB1",
       eventTimeMs: candidate.decision.end_ms - 1,
       markerTime: Math.floor((candidate.decision.end_ms - 1) / 1e3),
       markerPrice: Number(candidate.decision.closing_mid),
@@ -3296,10 +3328,10 @@ ${t("候选", "Candidate")} ${annotation.candidateId}`,
             width: "max-content",
             maxWidth: "min(520px, calc(100vw - 16px))",
             padding: "6px 8px",
-            border: "1px solid #474D57",
+            border: `1px solid ${BINANCE_THEME.controlLine}`,
             borderRadius: "6px",
-            background: "#181A20",
-            color: "#DDD",
+            background: BINANCE_THEME.surface,
+            color: BINANCE_THEME.text,
             font: "12px/18px BinancePlex, ui-sans-serif, system-ui, sans-serif",
             pointerEvents: "auto",
             userSelect: "none",
@@ -3322,7 +3354,7 @@ ${t("候选", "Candidate")} ${annotation.candidateId}`,
         if (node.title !== text) node.title = text;
         if (node.dataset.state !== state) {
           node.dataset.state = state;
-          node.style.borderColor = state === "error" ? "#F6465D" : "#474D57";
+          node.style.borderColor = state === "error" ? BINANCE_THEME.sell : BINANCE_THEME.controlLine;
         }
       },
       hide,

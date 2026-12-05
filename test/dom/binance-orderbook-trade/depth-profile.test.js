@@ -2,6 +2,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 
 import { loadFixtureDom } from '../../helpers/dom.js';
+import { installBinanceTheme } from '../../helpers/binance-theme-dom.js';
+import { BINANCE_THEME_TOKENS } from '../../../e2e/binance-orderbook/fixtures/binance-theme.js';
 import {
   clearDepthProfile,
   DEPTH_PROFILE_ID,
@@ -14,8 +16,15 @@ import {
   setDepthProfileViewState,
 } from '../../../src/binance-orderbook-trade/dom/depth-profile.js';
 
+/** The native Binance page provides its theme tokens on body; depth drawing reads them at draw time. */
+function loadThemedDom(html) {
+  const dom = loadFixtureDom(html);
+  installBinanceTheme(dom.window.document);
+  return dom;
+}
+
 function createChartDom({ hiddenFrame = false } = {}) {
-  return loadFixtureDom(`
+  return loadThemedDom(`
     <div class="chart-widget-root">
       <div class="h-full relative">
         <div id="chart_futures-tradingview" class="h-full">
@@ -88,7 +97,7 @@ test("user returns null while Binance mounts the native depth chart instead of a
 
 test("user does not mount on Binance Basic because it has no verified price-coordinate contract", () => {
   // Given the chart geometry and visible depth levels are available
-  const dom = loadFixtureDom(`
+  const dom = loadThemedDom(`
     <div class="chart-widget-root">
       <div class="draggableCancel h-full relative">
         <div class="kline-container"><canvas></canvas></div>
@@ -440,8 +449,8 @@ test("user draws bid and ask bars plus the latest-trade divider", () => {
   const bars = calls.filter((call) => Array.isArray(call) && call[0] === 'fillRect' && call[4] === 1);
   assert.equal(bars.length, 2);
   assert.deepEqual(fillStyles.slice(0, 2), [
-    '#f6465d',
-    '#0ecb81',
+    BINANCE_THEME_TOKENS.light.Sell,
+    BINANCE_THEME_TOKENS.light.Buy,
   ]);
   assert.deepEqual(
     bars.map((call) => call[2]),
@@ -573,8 +582,8 @@ test("user labels the complete visible pixel-row quantity, not its last level or
   // Then labels the complete visible pixel-row quantity, not its last level or offscreen cumulative depth
   assert.deepEqual(view.labels.map(({ text }) => text), ['101–102 · 8', '99 · 4']);
   assert.deepEqual(view.rectangles.filter(({ height }) => height === 1), [
-    { x: 0, y: 80, width: 132, height: 1, color: '#f6465d' },
-    { x: 66, y: 180, width: 66, height: 1, color: '#0ecb81' },
+    { x: 0, y: 80, width: 132, height: 1, color: BINANCE_THEME_TOKENS.light.Sell },
+    { x: 66, y: 180, width: 66, height: 1, color: BINANCE_THEME_TOKENS.light.Buy },
   ]);
 });
 

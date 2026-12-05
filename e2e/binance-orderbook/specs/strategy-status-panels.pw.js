@@ -3,6 +3,7 @@ import { createHash } from 'node:crypto';
 import { test, expect, reloadPageWithCoverage } from '../test.js';
 import { installScenarioClock, pauseScenarioClock } from '../helpers/scenario-clock.js';
 import { installSimulatedVisibility, setSimulatedVisibility } from '../helpers/simulated-visibility.js';
+import { binanceThemeRgb, renderBinanceThemeStyle, switchBinanceTheme } from '../fixtures/binance-theme.js';
 
 const fixtureOrigin = 'https://strategy-status.example.test';
 const scripts = await Promise.all([
@@ -16,13 +17,13 @@ const text = {
   'zh-CN': { 27: 'Strategy 27 仅在 1 秒图表启用', 31: '策略31：不支持的图表周期' },
   en: { 27: 'Strategy 27 requires a one-second chart', 31: 'Strategy31: unsupported interval' },
 };
-const html = `<!doctype html><html><head><meta charset="utf-8"><style>
-  html,body { margin:0; width:100%; height:100%; background:#f5f7fa; color:#343b46; font:14px system-ui; }
+const html = `<!doctype html><html><head><meta charset="utf-8">${renderBinanceThemeStyle('light')}<style>
+  html,body { margin:0; width:100%; height:100%; font:14px system-ui; }
   h1 { margin:22px 28px 8px; font-size:20px; }
   p { margin:0 28px; color:#667085; }
   .chart-widget-root { position:fixed; top:94px; right:20px; bottom:20px; left:20px; border:1px solid #d9e0e8; }
   iframe { display:block; width:100%; height:100%; border:0; background:white; }
-</style></head><body><h1>Independent strategy status panels</h1>
+</style></head><body class="theme-root light"><h1>Independent strategy status panels</h1>
 <p>Monthly chart fixture · light background · separate script preferences</p>
 <div class="chart-widget-root"><iframe title="Interactive chart" srcdoc="<!doctype html><html><head><style>
   html,body { margin:0; height:100%; font:14px system-ui; color:#657081; }
@@ -204,7 +205,7 @@ async function statusPixels(page, screenshot) {
     const canvas = new OffscreenCanvas(bitmap.width, bitmap.height);
     const context = canvas.getContext('2d');
     context.drawImage(bitmap, 0, 0);
-    const samples = [['27', 84, 166], ['31', 84, 236]].map(([id, x, y]) => ({
+    const samples = [['27', 80, 166], ['31', 80, 236]].map(([id, x, y]) => ({
       id, x, y, rgba: [...context.getImageData(x, y, 1, 1).data],
     }));
     bitmap.close();
@@ -248,6 +249,28 @@ test('user chart boundary preserves subscription ownership and script-private GM
   expect(h.unexpectedRequests).toEqual([]);
 });
 
+test('user sees both strategy statuses follow the Binance theme switch', async ({ page }) => {
+  // Given both generated strategy statuses are shown on a Binance page in the light theme
+  const h = await openHost(page, 'en');
+  await installScripts(page);
+  for (const id of ['27', '31']) {
+    await expect(page.locator(selectors[id])).toHaveCSS('background-color', binanceThemeRgb('light', 'BasicBg'));
+    await expect(page.locator(selectors[id])).toHaveCSS('border-top-color', binanceThemeRgb('light', 'InputLine'));
+  }
+
+  // When Binance switches to its dark theme
+  await switchBinanceTheme(page, 'dark');
+
+  // Then each status uses the dark Binance surface, text and border colors
+  for (const id of ['27', '31']) {
+    await expect(page.locator(selectors[id])).toHaveCSS('background-color', binanceThemeRgb('dark', 'BasicBg'));
+    await expect(page.locator(selectors[id])).toHaveCSS('color', binanceThemeRgb('dark', 'PrimaryText'));
+    await expect(page.locator(selectors[id])).toHaveCSS('border-top-color', binanceThemeRgb('dark', 'InputLine'));
+  }
+  expect(h.errors).toEqual([]);
+  expect(h.unexpectedRequests).toEqual([]);
+});
+
 for (const locale of ['zh-CN', 'en']) {
   test(`user drags and restores independent readable strategy statuses in ${locale}`, async ({ page }, testInfo) => {
     // Given both complete generated scripts show independent statuses over a light chart iframe
@@ -255,8 +278,8 @@ for (const locale of ['zh-CN', 'en']) {
     await installScripts(page);
     for (const id of ['27', '31']) {
       await expect(page.locator(selectors[id])).toHaveText(text[locale][id]);
-      await expect(page.locator(selectors[id])).toHaveCSS('background-color', 'rgb(24, 26, 32)');
-      await expect(page.locator(selectors[id])).toHaveCSS('color', 'rgb(221, 221, 221)');
+      await expect(page.locator(selectors[id])).toHaveCSS('background-color', binanceThemeRgb('light', 'BasicBg'));
+      await expect(page.locator(selectors[id])).toHaveCSS('color', binanceThemeRgb('light', 'PrimaryText'));
     }
     await expect(page.locator(selectors[27])).toHaveAttribute('data-state', 'inactive');
     await expect(page.locator(selectors[31])).toHaveAttribute('data-state', 'normal');
@@ -299,8 +322,8 @@ for (const locale of ['zh-CN', 'en']) {
     const pixels = await statusPixels(page, screenshotBytes);
     await writeEvidence(testInfo, 'status-pixels', pixels);
     expect(pixels).toEqual([
-      { id: '27', x: 84, y: 166, rgba: [24, 26, 32, 255] },
-      { id: '31', x: 84, y: 236, rgba: [24, 26, 32, 255] },
+      { id: '27', x: 80, y: 166, rgba: [221, 221, 221, 255] },
+      { id: '31', x: 80, y: 236, rgba: [221, 221, 221, 255] },
     ]);
     await testInfo.attach(`strategy-status-${locale}`, { path: screenshot, contentType: 'image/png' });
     await testInfo.attach('generated-sources', { body: Buffer.from(JSON.stringify(scripts.map(({ id, name, sha256 }) => ({ id, name, sha256 })))), contentType: 'application/json' });

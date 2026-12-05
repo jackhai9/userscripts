@@ -10,6 +10,7 @@ import {
   readFixtureState,
 } from '../helpers/userscript-page.js';
 import { installScenarioClock, pauseScenarioClock } from '../helpers/scenario-clock.js';
+import { binanceThemeRgb } from '../fixtures/binance-theme.js';
 import {
   assertResponsiveInteraction,
   finishInteractionProbe,
@@ -25,9 +26,9 @@ async function readRect(locator) {
 }
 
 async function expectStandardDisabledStyle(locator) {
-  await expect(locator).toHaveCSS('background-color', 'rgb(245, 245, 245)');
-  await expect(locator).toHaveCSS('border-color', 'rgb(213, 217, 226)');
-  await expect(locator).toHaveCSS('color', 'rgb(183, 189, 198)');
+  await expect(locator).toHaveCSS('background-color', binanceThemeRgb('light', 'Input'));
+  await expect(locator).toHaveCSS('border-color', binanceThemeRgb('light', 'InputLine'));
+  await expect(locator).toHaveCSS('color', binanceThemeRgb('light', 'DisableText'));
   await expect(locator).toHaveCSS('opacity', '0.65');
   await expect(locator).toHaveCSS('cursor', 'not-allowed');
 }
@@ -75,7 +76,7 @@ test('user increases the quantity multiplier with local feedback and unchanged o
     }).toEqual([
       {
         feedback: 'true',
-        backgroundColor: 'rgb(245, 245, 245)',
+        backgroundColor: binanceThemeRgb('light', 'Input'),
         sameButton: true,
         connected: true,
         multiplier: '2',
@@ -83,7 +84,7 @@ test('user increases the quantity multiplier with local feedback and unchanged o
       },
       {
         feedback: null,
-        backgroundColor: 'rgb(255, 255, 255)',
+        backgroundColor: binanceThemeRgb('light', 'BasicBg'),
         sameButton: true,
         connected: true,
         multiplier: '2',

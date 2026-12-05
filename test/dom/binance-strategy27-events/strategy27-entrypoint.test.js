@@ -169,8 +169,8 @@ for (const generated of [false, true]) {
     // Then only its position is saved once and inactive text remains readable
     assert.equal(status.style.left, '180px');
     assert.equal(status.style.top, '200px');
-    assert.equal(status.style.background, 'rgb(24, 26, 32)');
-    assert.equal(status.style.color, 'rgb(221, 221, 221)');
+    assert.equal(status.style.background, 'var(--color-BasicBg)');
+    assert.equal(status.style.color, 'var(--color-PrimaryText)');
     assert.equal(status.style.pointerEvents, 'auto');
     assert.equal(status.dataset.state, 'inactive');
     assert.equal(status.textContent, 'Strategy 27 requires a one-second chart');

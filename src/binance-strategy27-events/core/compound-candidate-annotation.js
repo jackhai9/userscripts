@@ -54,7 +54,6 @@ function formatCompoundCandidateAnnotation(candidate, locale) {
   return Object.freeze({
     kind: 'compound',
     title: direction.title,
-    titleColor: candidate.direction === 'high' ? '#FF718A' : '#53DDB1',
     eventTimeMs: candidate.decision.end_ms - 1,
     markerTime: Math.floor((candidate.decision.end_ms - 1) / 1000),
     markerPrice: Number(candidate.decision.closing_mid),
