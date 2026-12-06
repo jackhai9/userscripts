@@ -3,7 +3,7 @@
 // @namespace    binance.orderbook.trade
 // @icon         data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2064%2064%22%3E%3Crect%20width%3D%2264%22%20height%3D%2264%22%20rx%3D%2214%22%20fill%3D%22%23f0b90b%22%2F%3E%3Ctext%20x%3D%2232%22%20y%3D%2249%22%20text-anchor%3D%22middle%22%20font-family%3D%22Arial%2C%20sans-serif%22%20font-size%3D%2242%22%20font-weight%3D%22800%22%20fill%3D%22%23111827%22%3EJ%3C%2Ftext%3E%3C%2Fsvg%3E
 // @icon64       data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2064%2064%22%3E%3Crect%20width%3D%2264%22%20height%3D%2264%22%20rx%3D%2214%22%20fill%3D%22%23f0b90b%22%2F%3E%3Ctext%20x%3D%2232%22%20y%3D%2249%22%20text-anchor%3D%22middle%22%20font-family%3D%22Arial%2C%20sans-serif%22%20font-size%3D%2242%22%20font-weight%3D%22800%22%20fill%3D%22%23111827%22%3EJ%3C%2Ftext%3E%3C%2Fsvg%3E
-// @version      2.7.295
+// @version      2.7.296
 // @author       jackhai9
 // @description  单击订单簿价格，按当前开仓/平仓 tab 自动填数量并执行下单，内置数量倍率面板
 // @match        https://www.binance.com/*/futures/*
@@ -135,7 +135,12 @@ import {
   waitForPromiseOrAbort,
 } from '../shared/abort.js';
 import { formatStatusBaseAsset } from './core/status-symbol.js';
-import { createNativeCancelReceipts, sameNativeOrder } from './core/capacity-cancel-receipts.js';
+import {
+  createNativeCancelReceipts,
+  isOrderEndEvidence,
+  isTerminalOrderFrame,
+  sameNativeOrder,
+} from './core/capacity-cancel-receipts.js';
 import {
   LADDER_TAKER_PERCENTS,
   DEFAULT_LADDER_TAKER_PERCENT,
@@ -299,13 +304,16 @@ import { installBinanceI18nUsageBlock } from './i18n-usage/install.js';
 let activeCancelReceipts = null;
 /** Set by the trading runtime: market-order evidence and taker statistics read the same trusted frames. */
 let observeTakerOrderUpdate = null;
-/** Whole-order fills are terminal, so a fill seen before a cancellation batch still proves its outcome. */
-const recentOrderFills = [];
-const RECENT_ORDER_FILL_LIMIT = 200;
+/**
+ * Fills, expiries and cancellations are terminal, so such a frame seen before a cancellation batch
+ * still proves that the order left the book.
+ */
+const recentTerminalOrders = [];
+const RECENT_TERMINAL_ORDER_LIMIT = 200;
 function observeAccountOrderUpdate(order) {
-  if (order?.x === 'TRADE' && order.X === 'FILLED') {
-    recentOrderFills.push(order);
-    if (recentOrderFills.length > RECENT_ORDER_FILL_LIMIT) recentOrderFills.shift();
+  if (isTerminalOrderFrame(order)) {
+    recentTerminalOrders.push(order);
+    if (recentTerminalOrders.length > RECENT_TERMINAL_ORDER_LIMIT) recentTerminalOrders.shift();
   }
   activeCancelReceipts?.observeOrderUpdate(order);
   observeTakerOrderUpdate?.(order);
@@ -463,6 +471,7 @@ const hasCancellationAccountStream = installOrderSoundScope(
    * rejection still stops the task promptly.
    */
   const CANCEL_FILL_EVIDENCE_TIMEOUT_MS = 3000;
+  const CLOSE_ORDERS_PREFLIGHT_MAX_PASSES = 3;
   const LADDER_ACTION_FEEDBACK_MIN_MS = 240;
   const CONTINUOUS_CLOSE_POSITION_CHECK_MS = 1000;
   const MULTIPLIER_PRESS_FEEDBACK_MS = 140;
@@ -1308,6 +1317,7 @@ const hasCancellationAccountStream = installOrderSoundScope(
     ['连续交易仅支持阶梯平仓', 'Continuous trading supports ladder close only'],
     ['重挂前交易对已变化，已停止', 'Symbol changed before replacement; stopped'],
     ['当前委托列表与原生数据不一致，已停止撤单', 'The open-order list does not match the native data; cancellation stopped'],
+    ['已有同向平仓挂单持续变化，已停止', 'Existing close orders kept changing; stopped'],
     ['开始前交易对已变化，已停止', 'Symbol changed before start; stopped'],
     ['重挂前开仓/平仓模式已变化，已停止', 'Trade mode changed before replacement; stopped'],
     ['钱包余额接口数据格式异常', 'Wallet balance API returned an unexpected format'],
@@ -5875,9 +5885,11 @@ const hasCancellationAccountStream = installOrderSoundScope(
    */
   async function cancelOpenOrderRowsForPlan(targets, plan, progress, setExecutionStatus, abortSignal, options) {
     if (activeCancelReceipts) throw new Error('已有撤单任务正在执行');
-    const receipts = createNativeCancelReceipts(LADDER_SUBMIT_RESPONSE_TIMEOUT_MS, recentOrderFills);
+    const receipts = createNativeCancelReceipts(LADDER_SUBMIT_RESPONSE_TIMEOUT_MS, recentTerminalOrders);
     const cancelledIds = new Set();
     const reduceOnlyRecovery = options?.strategy === 'confirmed_reduce_only_conflict';
+    // Both runners reread the position and rows when a target left the book; ordinary replacements cannot.
+    const rereadsVanishedTargets = reduceOnlyRecovery || options?.strategy === 'close_orders_over_position';
     // A replacement frees the new plan's total; clearing occupying close orders frees all selected rows.
     const targetQty = options?.cancelTargetQty ?? plan.totalQty;
     let targetLeftList = false;
@@ -5898,7 +5910,7 @@ const hasCancellationAccountStream = installOrderSoundScope(
         const matches = rows.filter(row => sameNativeOrder(target, readNativeOrderIdentity(row.row, plan.symbol)));
         // Only an order absent from Binance's complete committed list has left it; a merely
         // unrendered row stays an unconfirmable target.
-        const committed = !matches.length && reduceOnlyRecovery
+        const committed = !matches.length && rereadsVanishedTargets
           ? readNativeOpenOrderWindow(getActiveOpenOrdersScope(), plan.symbol)
           : null;
         if (committed && !committed.data.some(order => sameNativeOrder(target, order))) {
@@ -5935,19 +5947,24 @@ const hasCancellationAccountStream = installOrderSoundScope(
             ticket.noteFailure('request not dispatched');
             ticket.finish(false);
           }
-          if (await confirmed && options?.strategy === 'confirmed_reduce_only_conflict') {
+          const identity = { symbol: target.symbol, orderId: target.orderId, clientOrderId: target.clientOrderId };
+          if (await confirmed && options?.confirmedCancelledOrders) {
             // Record the confirmed identity before any later scope check can end the batch.
-            options.confirmedCancelledOrders.set(String(target.orderId), {
-              symbol: target.symbol, orderId: target.orderId, clientOrderId: target.clientOrderId,
-            });
+            options.confirmedCancelledOrders.set(String(target.orderId), identity);
           }
           if (!await confirmed) {
-            const filled = reduceOnlyRecovery && await waitForCancelledTargetFill(receipts, target, current, abortSignal);
+            // A cancel answered `90802011` (not in the book) is explained by the order's own terminal frame:
+            // a whole fill, or an expiry such as Binance's reduce-only competition, or a cancel elsewhere.
+            const endFrame = rereadsVanishedTargets
+              ? await waitForCancelledTargetEnd(receipts, target, current, abortSignal)
+              : null;
             console.error('[订单簿下单] Cancellation not confirmed', {
-              orderId: target.orderId, reason: ticket.failure, filled,
+              orderId: target.orderId, reason: ticket.failure, ended: summarizeOrderEndFrame(endFrame),
             });
-            if (!filled) throw new Error('未收到匹配的成功撤单回执，已停止重新挂单');
-            // The runner reports this like a vanished target as soon as the batch returns.
+            if (!endFrame) throw new Error('未收到匹配的成功撤单回执，已停止重新挂单');
+            // A lingering row of the ended order is excluded like a confirmed cancellation, without
+            // releasing quantity; the runner reports this like a vanished target as soon as the batch returns.
+            options?.confirmedCancelledOrders?.set(String(target.orderId), identity);
             targetLeftList = true;
             break;
           }
@@ -6002,16 +6019,24 @@ const hasCancellationAccountStream = installOrderSoundScope(
    * Only one click can be awaiting native dispatch (or manual confirmation).
    * Responses may overlap after Binance starts the exact expected request.
    */
-  async function waitForCancelledTargetFill(receipts, target, quantity, abortSignal) {
+  async function waitForCancelledTargetEnd(receipts, target, quantity, abortSignal) {
     let timer;
     try {
       return await waitForPromiseOrAbort(Promise.race([
-        receipts.filled(target, quantity),
-        new Promise(resolve => { timer = setTimeout(() => resolve(false), CANCEL_FILL_EVIDENCE_TIMEOUT_MS); }),
+        receipts.ended(target, quantity),
+        new Promise(resolve => { timer = setTimeout(() => resolve(null), CANCEL_FILL_EVIDENCE_TIMEOUT_MS); }),
       ]), abortSignal);
     } finally {
       clearTimeout(timer);
     }
+  }
+
+  /** The live shape of an EXPIRED frame is unobserved; log every field the decision could depend on. */
+  function summarizeOrderEndFrame(frame) {
+    if (!frame) return null;
+    return Object.fromEntries(['x', 'X', 'er', 'q', 'z', 'T']
+      .filter((key) => frame[key] !== undefined)
+      .map((key) => [key, frame[key]]));
   }
 
   async function waitForNativeCancelDispatch(ticket, showDialogStatus, abortSignal) {
@@ -6991,7 +7016,9 @@ const hasCancellationAccountStream = installOrderSoundScope(
    * the rows farthest from the last trade price, as the exchange's own competition and capacity recovery
    * would choose; the nearest orders, the likeliest to fill, stay. Otherwise nothing is cancelled.
    */
-  async function clearCloseOrdersOverPosition(plan, rows, progress, setExecutionStatus, abortSignal, onDispatch) {
+  async function clearCloseOrdersOverPosition(
+    plan, rows, progress, setExecutionStatus, abortSignal, onDispatch, confirmedCancelledOrders,
+  ) {
     // The sum must cover every same-direction order: a row the rendered-row filter dropped (no readable
     // price, quantity or cancel control) would understate the reserved quantity, so the rendered rows of
     // this symbol must match the complete native list exactly.
@@ -7011,6 +7038,8 @@ const hasCancellationAccountStream = installOrderSoundScope(
       if (seenIds.has(id)) throw new Error('待撤挂单包含重复订单编号，已停止撤单');
       seenIds.add(id);
       if (!isPositiveDecimalString(target.remainingQty)) continue;
+      // An order whose terminal frame already arrived reserves nothing, even while its row lingers.
+      if (recentTerminalOrders.some((frame) => isOrderEndEvidence(frame, target, target))) continue;
       candidates.set(id, { key: id, price: row.price, target });
       occupiedQty = addDecimalStrings(occupiedQty, target.remainingQty);
     }
@@ -7041,12 +7070,13 @@ const hasCancellationAccountStream = installOrderSoundScope(
     onDispatch();
     // A fill reduces the position and the reserved quantity alike, so the excess, not the selected rows'
     // total, is what the batch must confirm; a selected row that partly fills meanwhile still suffices.
-    await cancelOpenOrderRowsForPlan(targets, plan, progress, setExecutionStatus, abortSignal, {
+    const cancellation = await cancelOpenOrderRowsForPlan(targets, plan, progress, setExecutionStatus, abortSignal, {
       strategy: 'close_orders_over_position',
       cancelTargetQty: compareDecimalStrings(selectedQty, requiredQty) >= 0 ? requiredQty : selectedQty,
+      confirmedCancelledOrders,
     });
     throwIfAborted(abortSignal);
-    return { ok: true, status: 'rows_cleared' };
+    return { ok: true, status: cancellation?.targetLeftList ? 'target_left_list' : 'rows_cleared' };
   }
 
   async function cancelCurrentSymbolOpenOrdersForPlan(
@@ -7189,7 +7219,7 @@ const hasCancellationAccountStream = installOrderSoundScope(
       if (occupyingCloseOrders) {
         return await clearCloseOrdersOverPosition(plan, rows, progress, setExecutionStatus, abortSignal, () => {
           replacementDispatchEntered = true;
-        });
+        }, options.confirmedCancelledOrders);
       }
       if (!rows.length) {
         const directionLabel = getPlanDirectionLabel(plan);
@@ -7564,16 +7594,28 @@ const hasCancellationAccountStream = installOrderSoundScope(
    */
   async function clearCloseOrdersBeforeLadder(actionType, plan, startContext, progress, setExecutionStatus, abortSignal) {
     if (plan.spec.mode !== 'CLOSE' || getOpenOrdersTabCount() === 0) return plan;
-    const result = await cancelCurrentSymbolOpenOrdersForPlan(
-      plan,
-      progress,
-      setExecutionStatus,
-      abortSignal,
-      { strategy: 'close_orders_over_position' },
-    );
-    throwIfAborted(abortSignal);
-    if (!result?.ok) await throwOpenOrdersReplacementFailure(plan, result, abortSignal);
-    if (result.status === 'fits') return plan;
+    // Rows this check cancelled, or whose orders ended under it, can linger in the native list; they are
+    // excluded from every later pass instead of being counted or clicked again.
+    const confirmedCancelledOrders = new Map();
+    let changed = false;
+    for (let pass = 0; ; pass += 1) {
+      if (pass === CLOSE_ORDERS_PREFLIGHT_MAX_PASSES) throw new Error('已有同向平仓挂单持续变化，已停止');
+      const result = await cancelCurrentSymbolOpenOrdersForPlan(
+        plan,
+        progress,
+        setExecutionStatus,
+        abortSignal,
+        { strategy: 'close_orders_over_position', confirmedCancelledOrders },
+      );
+      throwIfAborted(abortSignal);
+      if (!result?.ok) await throwOpenOrdersReplacementFailure(plan, result, abortSignal);
+      if (result.status === 'target_left_list') {
+        changed = true;
+        continue;
+      }
+      if (result.status === 'fits' && !changed) return plan;
+      break;
+    }
     const { positionQty } = await throwIfClosePositionCompleted(plan, abortSignal);
     throwIfAborted(abortSignal);
     return buildLadderPlan(actionType, {

@@ -450,6 +450,10 @@ test('user stops reduce-only close recovery when a selected order is committed b
 });
 
 const UNKNOWN_ORDER = { status: 200, body: { success: false, code: '-2011', message: 'Unknown order sent.', data: null } };
+/** Observed on BTCUSDT on 2026-12-06 after Binance's reduce-only competition expired the order first. */
+const LIVE_UNKNOWN_ORDER_BODY = {
+  code: '90802011', message: '撤单失败，该委托单已经被撤销或者成交，请刷新您的委托列表', data: null, success: false,
+};
 
 function fillFor(order, executedQty = order.quantity) {
   return { s: order.symbol, i: order.orderId, c: order.clientOrderId, x: 'TRADE',
@@ -502,7 +506,8 @@ for (const [when, fillsEarly] of [['while its cancellation is in flight', false]
     // Then the fill explains the rejection, and the runner rereads the decreased position and submits the rebuilt plan.
     const status = page.locator('#jh-binance-ladder-status');
     await expect.poll(() => diagnostics, { timeout: 10_000 }).toEqual([
-      { orderId: first.orderId, reason: 'response code -2011 status undefined', filled: true },
+      { orderId: first.orderId, reason: 'response code -2011 status undefined',
+        ended: { x: 'TRADE', X: 'FILLED', q: first.quantity, z: first.quantity } },
     ]);
     await expect.poll(async () => (await readFixtureState(page)).events
       .filter(({ type }) => type === 'order-submit-api-success').length, { timeout: 15_000 }).toBeGreaterThanOrEqual(5);
@@ -541,7 +546,7 @@ for (const [name, update] of [
     const status = page.locator('#jh-binance-ladder-status');
     await expect(status).toContainText('未收到匹配的成功撤单回执', { timeout: 15_000 });
     // Console arguments are serialized asynchronously, after the status may already show the stop.
-    await expect.poll(() => diagnostics).toEqual([{ orderId: first.orderId, reason: 'response code -2011 status undefined', filled: false }]);
+    await expect.poll(() => diagnostics).toEqual([{ orderId: first.orderId, reason: 'response code -2011 status undefined', ended: null }]);
     const state = await readFixtureState(page);
     expect(state.events.filter(({ type }) => type === 'row-cancel-requested').map(({ orderId }) => orderId))
       .toEqual([first.id]);
@@ -742,7 +747,7 @@ test('user places no close ladder order when the preflight cancellation reports 
   await page.locator('[data-ladder-action="CLOSE_SHORT"]').click();
   await expect.poll(() => host.pendingCancelOrderIds(), { timeout: 12000 }).toEqual([farthest.orderId]);
   host.releaseCancelResponse(farthest.orderId, {
-    status: 200, body: { success: false, code: '90802011', message: 'Unknown order sent.', data: null },
+    status: 200, body: LIVE_UNKNOWN_ORDER_BODY,
   });
 
   // Then the unconfirmed cancellation stops the ladder before any maker is submitted.
@@ -752,5 +757,73 @@ test('user places no close ladder order when the preflight cancellation reports 
   expect(state.events.filter(({ type }) => type === 'order-submitted')).toEqual([]);
   expect(state.events.filter(({ type }) => type === 'row-cancel-requested').map(({ orderId }) => orderId))
     .toEqual([farthest.id]);
+  expect(host.errors).toEqual([]);
+});
+
+test('user places the close ladder after a preflight cancellation finds the order already expired by Binance', async ({ page }) => {
+  // Given the farthest same-direction close order must be freed and its native cancellation response is held.
+  const direction = ACTIONS.find(({ action }) => action === 'CLOSE_SHORT');
+  const scenario = scenarioFor(direction, {
+    orders: replacementOrders(direction, '33.3'),
+    host: { submitApiResponses: Array.from({ length: 5 }, () => ({ outcome: 'success', delivery: 'immediate' })) },
+  });
+  const host = await openUserscriptScenario(page, scenario, { replacementStream: true, holdRowCancelResponses: true });
+  const farthest = scenario.orders.find(({ id }) => id === 'same-direction-extra');
+  await page.locator('[data-ladder-action="CLOSE_SHORT"]').click();
+  await expect.poll(() => host.pendingCancelOrderIds(), { timeout: 12000 }).toEqual([farthest.orderId]);
+
+  // When the account stream reports that order expired, its row still lingers, and the cancellation is rejected as unknown.
+  host.publishTerminalUpdate({ s: farthest.symbol, i: farthest.orderId, c: farthest.clientOrderId,
+    x: 'EXPIRED', X: 'EXPIRED', q: farthest.quantity, z: '0', er: '4' });
+  host.releaseCancelResponse(farthest.orderId, {
+    status: 200, body: LIVE_UNKNOWN_ORDER_BODY,
+  });
+
+  // Then the re-check no longer counts the expired order, cancels nothing else, and places the full ladder.
+  const status = page.locator('#jh-binance-ladder-status');
+  await expect(status).toContainText('已完成', { timeout: 15_000 });
+  await expect(status).toContainText('已挂 5/5');
+  const state = await readFixtureState(page);
+  expect(state.events.filter(({ type }) => type === 'row-cancel-requested').map(({ orderId }) => orderId))
+    .toEqual([farthest.id]);
+  expect(state.events.filter(({ type }) => type === 'order-submitted').map(({ price }) => price))
+    .toEqual(['80.9', '80.4', '79.9', '79.4', '78.9']);
+  expect(host.errors).toEqual([]);
+});
+
+test('user neither recounts nor re-clicks close orders a preflight pass already cancelled or saw expire', async ({ page }) => {
+  // Given the 0.2 excess needs the two farthest close orders, and a cancelled row lingers in the native list.
+  const direction = ACTIONS.find(({ action }) => action === 'CLOSE_SHORT');
+  const quantities = ['33.3', '66.5', '0.1'];
+  const orders = replacementOrders(direction).map((order, index) => (index < 3 ? { ...order, quantity: quantities[index] } : order));
+  const lingering = orders.find(({ id }) => id === 'same-direction-extra');
+  const expiring = orders.find(({ id }) => id === 'target-2');
+  const scenario = scenarioFor(direction, {
+    orders,
+    host: { submitApiResponses: Array.from({ length: 5 }, () => ({ outcome: 'success', delivery: 'immediate' })) },
+  });
+  const host = await openUserscriptScenario(page, scenario, { replacementStream: true, holdRowCancelResponses: true });
+  await page.locator('[data-ladder-action="CLOSE_SHORT"]').click();
+
+  // When the farthest order's cancellation is confirmed while its row stays listed, and the next one has expired.
+  await expect.poll(() => host.pendingCancelOrderIds(), { timeout: 12000 }).toEqual([lingering.orderId]);
+  host.releaseCancelResponse(lingering.orderId);
+  await expect.poll(() => host.pendingCancelOrderIds(), { timeout: 12000 }).toEqual([expiring.orderId]);
+  const listed = (await readFixtureState(page)).orders;
+  await page.evaluate(rows => window.__BINANCE_FIXTURE__.setOrders(rows), [lingering, ...listed]);
+  host.publishTerminalUpdate({ s: expiring.symbol, i: expiring.orderId, c: expiring.clientOrderId,
+    x: 'EXPIRED', X: 'EXPIRED', q: expiring.quantity, z: '0', er: '4' });
+  host.releaseCancelResponse(expiring.orderId, {
+    status: 200, body: LIVE_UNKNOWN_ORDER_BODY,
+  });
+
+  // Then the next pass counts neither lingering row, clicks nothing again, and places the full ladder.
+  const status = page.locator('#jh-binance-ladder-status');
+  await expect(status).toContainText('已完成', { timeout: 15_000 });
+  await expect(status).toContainText('已挂 5/5');
+  const state = await readFixtureState(page);
+  expect(state.events.filter(({ type }) => type === 'row-cancel-requested').map(({ orderId }) => orderId))
+    .toEqual([lingering.id, expiring.id]);
+  expect(state.events.filter(({ type }) => type === 'order-submitted')).toHaveLength(5);
   expect(host.errors).toEqual([]);
 });

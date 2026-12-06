@@ -3,7 +3,7 @@
 // @namespace    binance.orderbook.trade
 // @icon         data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2064%2064%22%3E%3Crect%20width%3D%2264%22%20height%3D%2264%22%20rx%3D%2214%22%20fill%3D%22%23f0b90b%22%2F%3E%3Ctext%20x%3D%2232%22%20y%3D%2249%22%20text-anchor%3D%22middle%22%20font-family%3D%22Arial%2C%20sans-serif%22%20font-size%3D%2242%22%20font-weight%3D%22800%22%20fill%3D%22%23111827%22%3EJ%3C%2Ftext%3E%3C%2Fsvg%3E
 // @icon64       data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2064%2064%22%3E%3Crect%20width%3D%2264%22%20height%3D%2264%22%20rx%3D%2214%22%20fill%3D%22%23f0b90b%22%2F%3E%3Ctext%20x%3D%2232%22%20y%3D%2249%22%20text-anchor%3D%22middle%22%20font-family%3D%22Arial%2C%20sans-serif%22%20font-size%3D%2242%22%20font-weight%3D%22800%22%20fill%3D%22%23111827%22%3EJ%3C%2Ftext%3E%3C%2Fsvg%3E
-// @version      2.7.295
+// @version      2.7.296
 // @author       jackhai9
 // @description  单击订单簿价格，按当前开仓/平仓 tab 自动填数量并执行下单，内置数量倍率面板
 // @match        https://www.binance.com/*/futures/*
@@ -2027,10 +2027,19 @@
   function isDecimalString(value) {
     return typeof value === "string" && /^\d+(?:\.\d+)?$/.test(value);
   }
-  function createNativeCancelReceipts(timeoutMs, priorFills = []) {
+  var ENDED_UNFILLED_STATUSES = /* @__PURE__ */ new Set(["EXPIRED", "EXPIRED_IN_MATCH", "CANCELED"]);
+  function isTerminalOrderFrame(order) {
+    return order?.x === "TRADE" && order.X === "FILLED" || ENDED_UNFILLED_STATUSES.has(order?.X);
+  }
+  function isOrderEndEvidence(order, target, quantity) {
+    if (!sameNativeOrder(target, { symbol: order?.s, orderId: order?.i, clientOrderId: order?.c })) return false;
+    if (ENDED_UNFILLED_STATUSES.has(order.X)) return true;
+    return order.x === "TRADE" && order.X === "FILLED" && isDecimalString(order.q) && isDecimalString(order.z) && compareDecimalStrings(order.q, quantity.origQty) === 0 && compareDecimalStrings(order.z, order.q) === 0;
+  }
+  function createNativeCancelReceipts(timeoutMs, priorTerminalFrames = []) {
     const tickets = /* @__PURE__ */ new Map();
-    const fills = [...priorFills];
-    const fillWaiters = /* @__PURE__ */ new Set();
+    const terminalFrames = [...priorTerminalFrames];
+    const endWaiters = /* @__PURE__ */ new Set();
     let admissionClosed = false;
     function expect(target, quantity = null) {
       const key = exactOrderId(target.orderId);
@@ -2137,23 +2146,24 @@
     function observeOrderUpdate(order) {
       const ticket = tickets.get(exactOrderId(order?.i));
       ticket?.recordTerminal(order);
-      if (order?.x !== "TRADE" || order.X !== "FILLED") return;
-      fills.push(order);
-      for (const waiter of fillWaiters) waiter(order);
+      if (!isTerminalOrderFrame(order)) return;
+      terminalFrames.push(order);
+      for (const waiter of endWaiters) waiter(order);
     }
-    function filled(target, quantity) {
-      const matches = (order) => sameNativeOrder(target, { symbol: order.s, orderId: order.i, clientOrderId: order.c }) && isDecimalString(order.q) && isDecimalString(order.z) && compareDecimalStrings(order.q, quantity.origQty) === 0 && compareDecimalStrings(order.z, order.q) === 0;
-      if (fills.some(matches)) return Promise.resolve(true);
+    function ended(target, quantity) {
+      const matches = (order) => isOrderEndEvidence(order, target, quantity);
+      const prior = terminalFrames.find(matches);
+      if (prior) return Promise.resolve(prior);
       return new Promise((resolve) => {
         const waiter = (order) => {
           if (!matches(order)) return;
-          fillWaiters.delete(waiter);
-          resolve(true);
+          endWaiters.delete(waiter);
+          resolve(order);
         };
-        fillWaiters.add(waiter);
+        endWaiters.add(waiter);
       });
     }
-    return { expect, observe, observeOrderUpdate, filled, get admissionClosed() {
+    return { expect, observe, observeOrderUpdate, ended, get admissionClosed() {
       return admissionClosed;
     } };
   }
@@ -7128,12 +7138,12 @@
   // src/binance-orderbook-trade/index.user.js
   var activeCancelReceipts = null;
   var observeTakerOrderUpdate = null;
-  var recentOrderFills = [];
-  var RECENT_ORDER_FILL_LIMIT = 200;
+  var recentTerminalOrders = [];
+  var RECENT_TERMINAL_ORDER_LIMIT = 200;
   function observeAccountOrderUpdate(order) {
-    if (order?.x === "TRADE" && order.X === "FILLED") {
-      recentOrderFills.push(order);
-      if (recentOrderFills.length > RECENT_ORDER_FILL_LIMIT) recentOrderFills.shift();
+    if (isTerminalOrderFrame(order)) {
+      recentTerminalOrders.push(order);
+      if (recentTerminalOrders.length > RECENT_TERMINAL_ORDER_LIMIT) recentTerminalOrders.shift();
     }
     activeCancelReceipts?.observeOrderUpdate(order);
     observeTakerOrderUpdate?.(order);
@@ -7273,6 +7283,7 @@
     const LADDER_SUBMIT_START_TIMEOUT_MS = 3500;
     const LADDER_SUBMIT_RESPONSE_TIMEOUT_MS = 12e3;
     const CANCEL_FILL_EVIDENCE_TIMEOUT_MS = 3e3;
+    const CLOSE_ORDERS_PREFLIGHT_MAX_PASSES = 3;
     const LADDER_ACTION_FEEDBACK_MIN_MS = 240;
     const CONTINUOUS_CLOSE_POSITION_CHECK_MS = 1e3;
     const MULTIPLIER_PRESS_FEEDBACK_MS = 140;
@@ -8003,6 +8014,7 @@
       ["连续交易仅支持阶梯平仓", "Continuous trading supports ladder close only"],
       ["重挂前交易对已变化，已停止", "Symbol changed before replacement; stopped"],
       ["当前委托列表与原生数据不一致，已停止撤单", "The open-order list does not match the native data; cancellation stopped"],
+      ["已有同向平仓挂单持续变化，已停止", "Existing close orders kept changing; stopped"],
       ["开始前交易对已变化，已停止", "Symbol changed before start; stopped"],
       ["重挂前开仓/平仓模式已变化，已停止", "Trade mode changed before replacement; stopped"],
       ["钱包余额接口数据格式异常", "Wallet balance API returned an unexpected format"],
@@ -11858,9 +11870,10 @@
     }
     async function cancelOpenOrderRowsForPlan(targets, plan, progress, setExecutionStatus, abortSignal, options) {
       if (activeCancelReceipts) throw new Error("已有撤单任务正在执行");
-      const receipts = createNativeCancelReceipts(LADDER_SUBMIT_RESPONSE_TIMEOUT_MS, recentOrderFills);
+      const receipts = createNativeCancelReceipts(LADDER_SUBMIT_RESPONSE_TIMEOUT_MS, recentTerminalOrders);
       const cancelledIds = /* @__PURE__ */ new Set();
       const reduceOnlyRecovery = options?.strategy === "confirmed_reduce_only_conflict";
+      const rereadsVanishedTargets = reduceOnlyRecovery || options?.strategy === "close_orders_over_position";
       const targetQty = options?.cancelTargetQty ?? plan.totalQty;
       let targetLeftList = false;
       let cancelQty = "0";
@@ -11878,7 +11891,7 @@
           checkScope();
           const rows = readCurrentSymbolOpenOrderRows(getActiveOpenOrdersScope2(), plan.symbol, plan);
           const matches = rows.filter((row2) => sameNativeOrder(target, readNativeOrderIdentity(row2.row, plan.symbol)));
-          const committed = !matches.length && reduceOnlyRecovery ? readNativeOpenOrderWindow(getActiveOpenOrdersScope2(), plan.symbol) : null;
+          const committed = !matches.length && rereadsVanishedTargets ? readNativeOpenOrderWindow(getActiveOpenOrdersScope2(), plan.symbol) : null;
           if (committed && !committed.data.some((order) => sameNativeOrder(target, order))) {
             targetLeftList = true;
             const detail = localizedText(
@@ -11911,21 +11924,19 @@
               ticket.noteFailure("request not dispatched");
               ticket.finish(false);
             }
-            if (await confirmed && options?.strategy === "confirmed_reduce_only_conflict") {
-              options.confirmedCancelledOrders.set(String(target.orderId), {
-                symbol: target.symbol,
-                orderId: target.orderId,
-                clientOrderId: target.clientOrderId
-              });
+            const identity = { symbol: target.symbol, orderId: target.orderId, clientOrderId: target.clientOrderId };
+            if (await confirmed && options?.confirmedCancelledOrders) {
+              options.confirmedCancelledOrders.set(String(target.orderId), identity);
             }
             if (!await confirmed) {
-              const filled = reduceOnlyRecovery && await waitForCancelledTargetFill(receipts, target, current, abortSignal);
+              const endFrame = rereadsVanishedTargets ? await waitForCancelledTargetEnd(receipts, target, current, abortSignal) : null;
               console.error("[订单簿下单] Cancellation not confirmed", {
                 orderId: target.orderId,
                 reason: ticket.failure,
-                filled
+                ended: summarizeOrderEndFrame(endFrame)
               });
-              if (!filled) throw new Error("未收到匹配的成功撤单回执，已停止重新挂单");
+              if (!endFrame) throw new Error("未收到匹配的成功撤单回执，已停止重新挂单");
+              options?.confirmedCancelledOrders?.set(String(target.orderId), identity);
               targetLeftList = true;
               break;
             }
@@ -11968,18 +11979,22 @@
       const basic = root && findOpenOrdersBasicSubTab2(root);
       return Boolean(basic && basic === findSelectedOpenOrdersSubTab2(root) && getCheckboxCheckedState(findHideOtherSymbolCheckbox(root)) === true);
     }
-    async function waitForCancelledTargetFill(receipts, target, quantity, abortSignal) {
+    async function waitForCancelledTargetEnd(receipts, target, quantity, abortSignal) {
       let timer;
       try {
         return await waitForPromiseOrAbort(Promise.race([
-          receipts.filled(target, quantity),
+          receipts.ended(target, quantity),
           new Promise((resolve) => {
-            timer = setTimeout(() => resolve(false), CANCEL_FILL_EVIDENCE_TIMEOUT_MS);
+            timer = setTimeout(() => resolve(null), CANCEL_FILL_EVIDENCE_TIMEOUT_MS);
           })
         ]), abortSignal);
       } finally {
         clearTimeout(timer);
       }
+    }
+    function summarizeOrderEndFrame(frame) {
+      if (!frame) return null;
+      return Object.fromEntries(["x", "X", "er", "q", "z", "T"].filter((key) => frame[key] !== void 0).map((key) => [key, frame[key]]));
     }
     async function waitForNativeCancelDispatch(ticket, showDialogStatus, abortSignal) {
       if (ticket.hasStarted) return;
@@ -12852,7 +12867,7 @@
       }, CANCEL_NO_ORDERS_FEEDBACK_MS);
       scheduleRenderPanel();
     }
-    async function clearCloseOrdersOverPosition(plan, rows, progress, setExecutionStatus, abortSignal, onDispatch) {
+    async function clearCloseOrdersOverPosition(plan, rows, progress, setExecutionStatus, abortSignal, onDispatch, confirmedCancelledOrders) {
       const root = getActiveOpenOrdersScope2();
       const view = readNativeOpenOrderWindow(root, plan.symbol);
       if (!view?.complete || view.data.filter((item) => item?.symbol === plan.symbol).length !== readCurrentSymbolOpenOrderRows(root, plan.symbol).length) {
@@ -12867,6 +12882,7 @@
         if (seenIds.has(id)) throw new Error("待撤挂单包含重复订单编号，已停止撤单");
         seenIds.add(id);
         if (!isPositiveDecimalString(target.remainingQty)) continue;
+        if (recentTerminalOrders.some((frame) => isOrderEndEvidence(frame, target, target))) continue;
         candidates.set(id, { key: id, price: row.price, target });
         occupiedQty = addDecimalStrings(occupiedQty, target.remainingQty);
       }
@@ -12895,12 +12911,13 @@
       );
       setExecutionStatus(combineLocalizedText([plan.spec.statusLabel, detail], "："), detail);
       onDispatch();
-      await cancelOpenOrderRowsForPlan(targets, plan, progress, setExecutionStatus, abortSignal, {
+      const cancellation = await cancelOpenOrderRowsForPlan(targets, plan, progress, setExecutionStatus, abortSignal, {
         strategy: "close_orders_over_position",
-        cancelTargetQty: compareDecimalStrings(selectedQty, requiredQty) >= 0 ? requiredQty : selectedQty
+        cancelTargetQty: compareDecimalStrings(selectedQty, requiredQty) >= 0 ? requiredQty : selectedQty,
+        confirmedCancelledOrders
       });
       throwIfAborted(abortSignal);
-      return { ok: true, status: "rows_cleared" };
+      return { ok: true, status: cancellation?.targetLeftList ? "target_left_list" : "rows_cleared" };
     }
     async function cancelCurrentSymbolOpenOrdersForPlan(plan, progress, setExecutionStatus, abortSignal = null, options = null) {
       throwIfAborted(abortSignal);
@@ -13022,7 +13039,7 @@
         if (occupyingCloseOrders) {
           return await clearCloseOrdersOverPosition(plan, rows, progress, setExecutionStatus, abortSignal, () => {
             replacementDispatchEntered = true;
-          });
+          }, options.confirmedCancelledOrders);
         }
         if (!rows.length) {
           const directionLabel = getPlanDirectionLabel(plan);
@@ -13337,16 +13354,26 @@
     }
     async function clearCloseOrdersBeforeLadder(actionType, plan, startContext, progress, setExecutionStatus, abortSignal) {
       if (plan.spec.mode !== "CLOSE" || getOpenOrdersTabCount() === 0) return plan;
-      const result = await cancelCurrentSymbolOpenOrdersForPlan(
-        plan,
-        progress,
-        setExecutionStatus,
-        abortSignal,
-        { strategy: "close_orders_over_position" }
-      );
-      throwIfAborted(abortSignal);
-      if (!result?.ok) await throwOpenOrdersReplacementFailure(plan, result, abortSignal);
-      if (result.status === "fits") return plan;
+      const confirmedCancelledOrders = /* @__PURE__ */ new Map();
+      let changed = false;
+      for (let pass = 0; ; pass += 1) {
+        if (pass === CLOSE_ORDERS_PREFLIGHT_MAX_PASSES) throw new Error("已有同向平仓挂单持续变化，已停止");
+        const result = await cancelCurrentSymbolOpenOrdersForPlan(
+          plan,
+          progress,
+          setExecutionStatus,
+          abortSignal,
+          { strategy: "close_orders_over_position", confirmedCancelledOrders }
+        );
+        throwIfAborted(abortSignal);
+        if (!result?.ok) await throwOpenOrdersReplacementFailure(plan, result, abortSignal);
+        if (result.status === "target_left_list") {
+          changed = true;
+          continue;
+        }
+        if (result.status === "fits" && !changed) return plan;
+        break;
+      }
       const { positionQty } = await throwIfClosePositionCompleted(plan, abortSignal);
       throwIfAborted(abortSignal);
       return buildLadderPlan(actionType, {

@@ -17,16 +17,38 @@ function isDecimalString(value) {
   return typeof value === 'string' && /^\d+(?:\.\d+)?$/.test(value);
 }
 
+/** Order statuses after which an order is no longer in the book without having filled. */
+const ENDED_UNFILLED_STATUSES = new Set(['EXPIRED', 'EXPIRED_IN_MATCH', 'CANCELED']);
+
+/** A trusted account frame worth keeping as later evidence that an order left the book. */
+export function isTerminalOrderFrame(order) {
+  return (order?.x === 'TRADE' && order.X === 'FILLED') || ENDED_UNFILLED_STATUSES.has(order?.X);
+}
+
+/**
+ * Whether the frame proves this exact order left the book: a whole-order fill of its preflight quantity,
+ * or an expiry or cancellation by anyone else. Only the identity and the status count for the latter: an
+ * expired order released nothing to the caller, which never counts it as freed quantity, and the
+ * execution type of `EXPIRED_IN_MATCH` and a quantity amended before expiry are not relied on.
+ */
+export function isOrderEndEvidence(order, target, quantity) {
+  if (!sameNativeOrder(target, { symbol: order?.s, orderId: order?.i, clientOrderId: order?.c })) return false;
+  if (ENDED_UNFILLED_STATUSES.has(order.X)) return true;
+  return order.x === 'TRADE' && order.X === 'FILLED'
+    && isDecimalString(order.q) && isDecimalString(order.z)
+    && compareDecimalStrings(order.q, quantity.origQty) === 0 && compareDecimalStrings(order.z, order.q) === 0;
+}
+
 /**
  * Only requests for armed native row clicks participate. Each response belongs to its own fetch promise.
  * Full-fill account events are evidence for the batch: a cancellation that loses the race to a fill
  * cannot be confirmed, yet the exact FILLED frame proves the order left without being cancelled.
  * FILLED is terminal, so frames observed before the batch (priorFills) remain valid evidence.
  */
-export function createNativeCancelReceipts(timeoutMs, priorFills = []) {
+export function createNativeCancelReceipts(timeoutMs, priorTerminalFrames = []) {
   const tickets = new Map();
-  const fills = [...priorFills];
-  const fillWaiters = new Set();
+  const terminalFrames = [...priorTerminalFrames];
+  const endWaiters = new Set();
   let admissionClosed = false;
 
   function expect(target, quantity = null) {
@@ -136,27 +158,26 @@ export function createNativeCancelReceipts(timeoutMs, priorFills = []) {
   function observeOrderUpdate(order) {
     const ticket = tickets.get(exactOrderId(order?.i));
     ticket?.recordTerminal(order);
-    if (order?.x !== 'TRADE' || order.X !== 'FILLED') return;
-    fills.push(order);
-    for (const waiter of fillWaiters) waiter(order);
+    if (!isTerminalOrderFrame(order)) return;
+    terminalFrames.push(order);
+    for (const waiter of endWaiters) waiter(order);
   }
   /**
-   * Resolves once this batch observed the exact order filling its whole preflight quantity.
-   * A partial fill, an amended quantity, or a foreign identity never resolves it.
+   * Resolves with the frame once this batch observed the exact order leave the book (see
+   * isOrderEndEvidence). A partial fill, an open status, or a foreign identity never resolves it.
    */
-  function filled(target, quantity) {
-    const matches = order => sameNativeOrder(target, { symbol: order.s, orderId: order.i, clientOrderId: order.c })
-      && isDecimalString(order.q) && isDecimalString(order.z)
-      && compareDecimalStrings(order.q, quantity.origQty) === 0 && compareDecimalStrings(order.z, order.q) === 0;
-    if (fills.some(matches)) return Promise.resolve(true);
+  function ended(target, quantity) {
+    const matches = order => isOrderEndEvidence(order, target, quantity);
+    const prior = terminalFrames.find(matches);
+    if (prior) return Promise.resolve(prior);
     return new Promise(resolve => {
       const waiter = order => {
         if (!matches(order)) return;
-        fillWaiters.delete(waiter);
-        resolve(true);
+        endWaiters.delete(waiter);
+        resolve(order);
       };
-      fillWaiters.add(waiter);
+      endWaiters.add(waiter);
     });
   }
-  return { expect, observe, observeOrderUpdate, filled, get admissionClosed() { return admissionClosed; } };
+  return { expect, observe, observeOrderUpdate, ended, get admissionClosed() { return admissionClosed; } };
 }
