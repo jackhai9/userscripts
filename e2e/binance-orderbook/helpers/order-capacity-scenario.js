@@ -1,6 +1,6 @@
 import { CURRENT_SYMBOL, OTHER_SYMBOL, createCancelScenario } from '../scenarios/cancel-current-symbol.js';
 import { openUserscriptScenario } from '../helpers/userscript-page.js';
-import { installScenarioClock, pauseScenarioClock } from '../helpers/scenario-clock.js';
+import { advanceClockUntil, installScenarioClock, pauseScenarioClock } from '../helpers/scenario-clock.js';
 
 export const STATUS = '#jh-binance-ladder-status';
 export const capacityRejection = { outcome: 'rejected', delivery: 'immediate', code: '90802025', message: 'Maximum open orders' };
@@ -52,8 +52,8 @@ export async function startContinuous(page) {
 export async function finishFirstRound(page, context) {
   // Native HTTP responses run outside the virtual clock. A shorter step lets the page
   // consume each response before delayed row mounts and the next pending submission.
-  await advanceTo(page, 'the final pending response in the first round', () => context.pendingSubmitSequences().includes(6),
-    { step: 100, limit: 35000 });
+  await advanceClockUntil(page, () => context.pendingSubmitSequences().includes(6),
+    'The native scenario did not reach the final pending response in the first round', { step: 100 });
   await context.releaseSubmitResponse(6);
   await advanceTo(page, 'five acknowledged orders', async () => (await page.locator(STATUS).textContent()).includes('累计 5 笔'),
     { step: 50, limit: 1000 });

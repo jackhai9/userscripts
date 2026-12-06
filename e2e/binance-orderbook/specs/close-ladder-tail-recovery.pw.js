@@ -1,7 +1,7 @@
 import { test, expect } from '../test.js';
 import { CURRENT_SYMBOL, OTHER_SYMBOL, createCancelScenario } from '../scenarios/cancel-current-symbol.js';
 import { openUserscriptScenario, readFixtureState } from '../helpers/userscript-page.js';
-import { installScenarioClock, pauseScenarioClock } from '../helpers/scenario-clock.js';
+import { advanceClockUntil, installScenarioClock, pauseScenarioClock } from '../helpers/scenario-clock.js';
 
 const STATUS = '#jh-binance-ladder-status';
 const REDUCE_ONLY_REJECTION = {
@@ -20,15 +20,6 @@ function tailOrders(levels, positionSide) {
     order('other-symbol', { symbol: OTHER_SYMBOL }),
     order('conditional-current', { kind: 'conditional' }),
   ].map((item, index) => ({ ...item, orderId: 1001 + index, clientOrderId: item.id + '-client' }));
-}
-
-/** Browser locks and fetch delivery stay asynchronous while business timers use the page clock. */
-async function advanceUntil(page, ready, message, timeoutMs = 24_000) {
-  for (let elapsed = 0; elapsed < timeoutMs; elapsed += 250) {
-    if (await ready()) return;
-    await page.clock.runFor(250);
-  }
-  expect(await ready(), message).toBe(true);
 }
 
 async function hasTerminalStatus(page) {
@@ -152,12 +143,12 @@ for (const firstReceipt of ['HTTP', 'terminal stream']) {
 
     // When continuous close reaches its first scoped cancellation and receives only one required receipt.
     await page.locator('[data-ladder-action="CLOSE_LONG"]').click({ modifiers: ['Alt'] });
-    await advanceUntil(page, async () => host.pendingCancelOrderIds().includes(orders[0].orderId)
+    await advanceClockUntil(page, async () => host.pendingCancelOrderIds().includes(orders[0].orderId)
       || await hasTerminalStatus(page), 'The mixed-type quantity preflight must admit the first row');
     expect(host.pendingCancelOrderIds()).toEqual([orders[0].orderId]);
     if (firstReceipt === 'HTTP') {
       host.releaseCancelResponse(orders[0].orderId);
-      await advanceUntil(page, async () => (await readFixtureState(page)).events
+      await advanceClockUntil(page, async () => (await readFixtureState(page)).events
         .some(({ type, orderId }) => type === 'row-cancel-response' && orderId === orders[0].id),
       'The first cancellation HTTP receipt must reach the host');
     } else {
@@ -185,12 +176,12 @@ for (const firstReceipt of ['HTTP', 'terminal stream']) {
     if (firstReceipt === 'HTTP') host.publishTerminalUpdate(terminalFor(orders[0]));
     else host.releaseCancelResponse(orders[0].orderId);
     for (const order of orders.slice(1, 4)) {
-      await advanceUntil(page, () => host.pendingCancelOrderIds().includes(order.orderId),
+      await advanceClockUntil(page, () => host.pendingCancelOrderIds().includes(order.orderId),
         'The next selected native row must await its own receipts');
       host.publishTerminalUpdate(terminalFor(order));
       host.releaseCancelResponse(order.orderId);
     }
-    await advanceUntil(page, () => hasTerminalStatus(page), 'The three-unit replacement must finish continuous close');
+    await advanceClockUntil(page, () => hasTerminalStatus(page), 'The three-unit replacement must finish continuous close');
 
     // Then exact remaining quantities select all four targets, preserve unrelated rows, and submit only the fresh three-unit tail.
     const state = await readFixtureState(page);
@@ -224,7 +215,7 @@ test('user preserves every order when a later selected native row has an invalid
 
   // When continuous close preflights all required targets after four accepted submissions and a native rejection.
   await page.locator('[data-ladder-action="CLOSE_LONG"]').click({ modifiers: ['Alt'] });
-  await advanceUntil(page, () => hasTerminalStatus(page), 'Invalid executed quantity must stop before any cancellation');
+  await advanceClockUntil(page, () => hasTerminalStatus(page), 'Invalid executed quantity must stop before any cancellation');
 
   // Then the exact quantity failure retains partial progress and prevents cancellation of even the earlier valid row.
   await expect(page.locator(STATUS)).toContainText('无法确认原生订单数量，已停止撤单');
@@ -257,7 +248,7 @@ for (const tail of [
 
     // When the user starts continuous close-short and the unchanged authoritative tail enters scoped replacement.
     await page.locator('[data-ladder-action="CLOSE_SHORT"]').click({ modifiers: ['Alt'] });
-    await advanceUntil(page, async () => {
+    await advanceClockUntil(page, async () => {
       const state = await readFixtureState(page);
       return (host.flatRequests() > 0
         && state.events.filter(({ type }) => type === 'order-submit-api-success').length === 2 + tail.levels)
@@ -289,7 +280,7 @@ for (const tail of [
 
     // When the exchange confirms that the final accepted replacement filled the remaining position.
     host.releaseFlatResponse();
-    await advanceUntil(page, () => hasTerminalStatus(page), 'The flat response must finish continuous close');
+    await advanceClockUntil(page, () => hasTerminalStatus(page), 'The flat response must finish continuous close');
 
     // Then the session finishes with cumulative accepted submissions and no additional cancellation or retry.
     await expect(page.locator(STATUS)).toContainText('连续阶梯平空');
@@ -315,7 +306,7 @@ test('user retains two confirmed close submissions when the tail cannot meet the
 
   // When continuous close tries to prepare replacement for the unchanged authoritative tail.
   await page.locator('[data-ladder-action="CLOSE_SHORT"]').click({ modifiers: ['Alt'] });
-  await advanceUntil(page, () => hasTerminalStatus(page), 'Invalid tail planning must stop before native cancellation');
+  await advanceClockUntil(page, () => hasTerminalStatus(page), 'Invalid tail planning must stop before native cancellation');
 
   // Then the minimum refusal and original native error preserve partial progress and every existing order.
   await expect(page.locator(STATUS)).toContainText('数量低于最小下单量 0.01');
@@ -337,7 +328,7 @@ test('user retains two confirmed close submissions when native tail cancellation
 
   // When continuous close attempts exactly one scoped cancellation for the freshly planned tail.
   await page.locator('[data-ladder-action="CLOSE_SHORT"]').click({ modifiers: ['Alt'] });
-  await advanceUntil(page, () => hasTerminalStatus(page), 'Unconfirmed native cancellation must stop replacement');
+  await advanceClockUntil(page, () => hasTerminalStatus(page), 'Unconfirmed native cancellation must stop replacement');
 
   // Then the failure retains the accepted two-of-three progress and never submits or cancels again.
   await expect(page.locator(STATUS)).toContainText('未收到匹配的成功撤单回执，已停止重新挂单');
@@ -364,7 +355,7 @@ test('user keeps partial close progress when the position becomes flat during na
   // When continuous close reaches the tail's native row dialog after two accepted submissions.
   await page.locator('[data-ladder-action="CLOSE_SHORT"]').click({ modifiers: ['Alt'] });
   const confirm = page.locator('[data-row-dialog-action="confirm"]');
-  await advanceUntil(page, async () => await confirm.isVisible() || await hasTerminalStatus(page),
+  await advanceClockUntil(page, async () => await confirm.isVisible() || await hasTerminalStatus(page),
     'The remaining tail must reach its native cancellation decision');
 
   // Then the script preserves partial progress and leaves the original order for the user to confirm.
@@ -379,7 +370,7 @@ test('user keeps partial close progress when the position becomes flat during na
   // When a position publication becomes flat and the user confirms the outstanding native cancellation.
   await page.evaluate(() => window.__BINANCE_FIXTURE__.setPositions([]));
   await confirm.click();
-  await advanceUntil(page, async () => {
+  await advanceClockUntil(page, async () => {
     const state = await readFixtureState(page);
     return (host.flatRequests() > 0
       && state.events.filter(({ type }) => type === 'row-cancel-cleared').length === 1)
@@ -400,7 +391,7 @@ test('user keeps partial close progress when the position becomes flat during na
 
   // When the position API confirms the flat position after cancellation.
   host.releaseFlatResponse();
-  await advanceUntil(page, () => hasTerminalStatus(page), 'Confirmed flat must end the active recovery round');
+  await advanceClockUntil(page, () => hasTerminalStatus(page), 'Confirmed flat must end the active recovery round');
 
   // Then the completed summary retains both accepted submissions and exactly one cancellation without another submit.
   await expect(page.locator(STATUS)).toHaveText(
@@ -424,7 +415,7 @@ async function openStaleCloseLongTail(page) {
 
 async function startCloseLongAndWaitForCancellations(page, host) {
   await page.locator('[data-ladder-action="CLOSE_LONG"]').click({ modifiers: ['Alt'] });
-  await advanceUntil(page, async () => (await readFixtureState(page)).events
+  await advanceClockUntil(page, async () => (await readFixtureState(page)).events
     .filter(({ type }) => type === 'row-cancel-response').length === 2,
   'The native host must receive both scoped cancellation responses while the old rows remain');
   const state = await readFixtureState(page);
@@ -466,7 +457,7 @@ test('user replaces the fresh remaining position after terminal receipts while c
   // When an additional fill leaves one minimum unit after both matching cancellation receipts have arrived.
   await page.evaluate(position => window.__BINANCE_FIXTURE__.setPositions([position]),
     { symbol: CURRENT_SYMBOL, side: 'LONG', quantity: '0.01' });
-  await advanceUntil(page, () => hasTerminalStatus(page), 'Terminal receipts must allow the fresh remaining unit to be replaced');
+  await advanceClockUntil(page, () => hasTerminalStatus(page), 'Terminal receipts must allow the fresh remaining unit to be replaced');
 
   // Then the accepted replacement finishes the position while the stale source is never published or cancelled again.
   await expect(page.locator(STATUS)).toContainText('当前方向已无持仓');
@@ -501,7 +492,7 @@ test('user waits for the recovery cooldown and caps replacement by the smaller c
   expect(submittedOrders(await readFixtureState(page))).toHaveLength(5);
 
   // When the cooldown completes and the authoritative API still reports two remaining units.
-  await advanceUntil(page, () => hasTerminalStatus(page), 'Fresh API and DOM quantities must bound the replacement');
+  await advanceClockUntil(page, () => hasTerminalStatus(page), 'Fresh API and DOM quantities must bound the replacement');
 
   // Then the smaller current DOM amount limits the accepted replacement to one unit and the stale rows remain untouched.
   const recoveryQuantities = host.positionResponses
@@ -546,7 +537,7 @@ for (const condition of [
     if (condition === 'contains a cancelled ID') expectedIds.push(1002);
     expect(source.source).toEqual(expectedIds);
     expect(source.window).toEqual([1001, 1002, 1003]);
-    await advanceUntil(page, () => hasTerminalStatus(page), 'The remaining unit must be submitted and confirmed flat');
+    await advanceClockUntil(page, () => hasTerminalStatus(page), 'The remaining unit must be submitted and confirmed flat');
 
     // Then the script rereads the smaller position, submits one unit, and leaves every stale or unrelated row alone.
     await expect(page.locator(STATUS)).toContainText('当前方向已无持仓');
@@ -654,7 +645,7 @@ for (const mode of ['same round', 'next round capacity']) {
 
     // When another rejection needs a fresh cancellation batch in the same continuous-close session.
     await page.locator('[data-ladder-action="CLOSE_LONG"]').click({ modifiers: ['Alt'] });
-    await advanceUntil(page, () => hasTerminalStatus(page), 'The fresh batch must exclude already-confirmed cancellations', 35_000);
+    await advanceClockUntil(page, () => hasTerminalStatus(page), 'The fresh batch must exclude already-confirmed cancellations');
 
     // Then only the new identity releases quantity or capacity, each cancellation counts once, and the remaining position finishes.
     await expect(page.locator(STATUS)).toContainText('当前方向已无持仓');
@@ -679,7 +670,7 @@ test('user stops later capacity recovery when a cancelled order ID returns with 
 
   // When a later continuous round receives a capacity rejection with the conflicting native identity still present.
   await page.locator('[data-ladder-action="CLOSE_LONG"]').click({ modifiers: ['Alt'] });
-  await advanceUntil(page, () => hasTerminalStatus(page), 'Conflicting terminal identities must stop the session');
+  await advanceClockUntil(page, () => hasTerminalStatus(page), 'Conflicting terminal identities must stop the session');
 
   // Then the identity conflict is terminal and cannot cancel another row or restart after the normal recovery delay.
   await expect(page.locator(STATUS)).toContainText('失败');
@@ -704,10 +695,10 @@ test('user never retries later capacity recovery when current and alternate nati
 
   // When a later capacity rejection reads the conflicting native row before checking the confirmed-cancellation map.
   await page.locator('[data-ladder-action="CLOSE_LONG"]').click({ modifiers: ['Alt'] });
-  await advanceUntil(page, () => page.evaluate(() => window.__TAIL_NATIVE_IDENTITY_PROBE__?.snapshot().length > 0),
+  await advanceClockUntil(page, () => page.evaluate(() => window.__TAIL_NATIVE_IDENTITY_PROBE__?.snapshot().length > 0),
     'The native Basic row must expose the current/alternate identity conflict');
   await page.clock.runFor(10_000);
-  await advanceUntil(page, async () => await hasTerminalStatus(page)
+  await advanceClockUntil(page, async () => await hasTerminalStatus(page)
     || submittedOrders(await readFixtureState(page)).length > 8,
   'The conflict must terminate instead of entering another continuous round');
 
@@ -736,7 +727,7 @@ test('user can stop close replacement during its recovery cooldown while cancell
 
   // When the user stops during the post-cancellation cooldown before the old rows disappear.
   await page.locator('[data-ladder-stop]').evaluate(button => button.click());
-  await advanceUntil(page, async () => (await page.locator(STATUS).allTextContents()).some(text => text.includes('已停止')),
+  await advanceClockUntil(page, async () => (await page.locator(STATUS).allTextContents()).some(text => text.includes('已停止')),
     'Stop must prevent the late snapshot from starting a replacement');
 
   // Then the stopped task keeps its four accepted submissions and two cancellations.
