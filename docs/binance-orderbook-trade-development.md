@@ -783,6 +783,14 @@ continuous rounds execute inside their session lock. Ladder and continuous-task
 controllers are published synchronously before requesting the lock. Each acquired
 lock checks Stop before beginning chart coalescing or trade-form work, so a Stop
 in the click turn cannot be lost while the browser schedules its lock callback.
+The page can also switch contract or precision in that interval. A single ladder
+captures the clicked symbol and precision (and does not start without a recognized
+precision); its first plan refuses either change with `开始前…已变化，已停止`
+before any form write. A continuous session re-checks its clicked symbol
+immediately before each round, with no await in between, and stops with
+`交易对已切换`, because without a visible chart nothing else re-checks the symbol
+before the first round. Single orders already re-check symbol, mode, and precision
+inside the lock.
 Native Binance actions,
 other browsers, and devices are outside this script lock's scope.
 
