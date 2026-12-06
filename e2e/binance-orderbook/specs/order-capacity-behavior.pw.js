@@ -78,7 +78,9 @@ test('user frees the fifty farthest slots only after all two hundred current ord
   const state = await readFixtureState(page);
   const farthest = Array.from({ length: 50 }, (_, index) => 'same-' + (198 - index));
   expect(state.events.filter(({ type }) => type === 'row-cancel-requested').map(({ orderId }) => orderId)).toEqual(farthest);
-  expect(state.events.filter(({ type }) => type === 'row-cancel-cleared').map(({ orderId }) => orderId)).toEqual(farthest);
+  // Two cancellations can be in flight, so the native page clears rows in receipt order.
+  expect(state.events.filter(({ type }) => type === 'row-cancel-cleared').map(({ orderId }) => orderId).sort())
+    .toEqual([...farthest].sort());
   expect(state.orders).toEqual([...orders.slice(0, 149), ...orders.slice(199)]);
   const completeIndex = state.events.findIndex(event => event.type === 'order-rows-page-loaded' && event.ids.length === 200);
   const firstCancelIndex = state.events.findIndex(event => event.type === 'row-cancel-requested');

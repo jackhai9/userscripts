@@ -115,8 +115,10 @@ for (const rule of [
 ]) {
   test(`user cannot submit a ladder while the contract's table row contains ${rule.label}`, async ({ page }) => {
     // Given the earlier rules have expired and the refreshed table has an incomplete row for this contract only.
+    // A position on an unrelated contract keeps the account from qualifying for automatic rebalance, whose
+    // account lock would otherwise refuse the ladder click while it is queued outside the page clock.
     await installScenarioClock(page);
-    const scenario = createCancelScenario();
+    const scenario = createCancelScenario({ positions: [{ symbol: 'ETHUSDT', side: 'LONG', quantity: '1' }] });
     const host = await openUserscriptScenario(page, scenario);
     await expect(page.locator(FINAL_QUANTITY)).toHaveText('0.07');
     await pauseScenarioClock(page);
@@ -444,9 +446,14 @@ test('user cannot click-trade on exchange rules older than one hour while every 
   await expect(page.locator(FINAL_QUANTITY)).toHaveText('0.07');
 
   // When the rules pass one hour of age and the user clicks the orderbook.
+  // The first failure reaches the page outside its clock and can start its retry cooldown after this
+  // advance, so keep rendering across that cooldown until the next refresh is requested.
   await page.clock.fastForward(50 * 60 * 1000);
-  await renderPanel(page);
-  await expect.poll(() => requests).toBe(2);
+  await expect.poll(async () => {
+    await renderPanel(page);
+    await page.clock.runFor(1_000);
+    return requests;
+  }, { intervals: [16] }).toBe(2);
   await renderPanel(page);
   await page.locator('#futuresOrderbook .bid-light').first().click();
 
