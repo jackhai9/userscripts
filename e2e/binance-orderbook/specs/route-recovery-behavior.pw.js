@@ -276,12 +276,18 @@ for (const changed of ['symbol', 'precision']) {
       await page.getByRole('option', { name: '0.01', exact: true }).click();
     }
     await rules.release();
+    // The rule response reaches the page outside its clock, and the refusal then waits for the minimum
+    // ladder feedback on that clock; advance frame by frame until the ended task reports it, so the
+    // advance below delivers the panel render that removes Stop.
+    const refusal = changed === 'symbol' ? '交易对已切换' : '读取交易规则时价格精度已变化，已停止';
+    await expect.poll(async () => {
+      await page.clock.runFor(50);
+      return page.locator(STATUS).textContent();
+    }, { intervals: [16] }).toContain(refusal);
     await page.clock.runFor(1_000);
 
     // Then no order is submitted from the stale context and the completed task exposes its specific refusal.
-    await expect(page.locator(STATUS)).toContainText(changed === 'symbol'
-      ? '交易对已切换'
-      : '读取交易规则时价格精度已变化，已停止');
+    await expect(page.locator(STATUS)).toContainText(refusal);
     await expect(page.locator('[data-ladder-stop]')).toHaveCount(0);
     expect(rules.requestCount()).toBe(1);
     expect(await eventsOfType(page, 'order-submitted')).toEqual([]);
