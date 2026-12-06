@@ -3,7 +3,7 @@
 // @namespace    binance.orderbook.trade
 // @icon         data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2064%2064%22%3E%3Crect%20width%3D%2264%22%20height%3D%2264%22%20rx%3D%2214%22%20fill%3D%22%23f0b90b%22%2F%3E%3Ctext%20x%3D%2232%22%20y%3D%2249%22%20text-anchor%3D%22middle%22%20font-family%3D%22Arial%2C%20sans-serif%22%20font-size%3D%2242%22%20font-weight%3D%22800%22%20fill%3D%22%23111827%22%3EJ%3C%2Ftext%3E%3C%2Fsvg%3E
 // @icon64       data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2064%2064%22%3E%3Crect%20width%3D%2264%22%20height%3D%2264%22%20rx%3D%2214%22%20fill%3D%22%23f0b90b%22%2F%3E%3Ctext%20x%3D%2232%22%20y%3D%2249%22%20text-anchor%3D%22middle%22%20font-family%3D%22Arial%2C%20sans-serif%22%20font-size%3D%2242%22%20font-weight%3D%22800%22%20fill%3D%22%23111827%22%3EJ%3C%2Ftext%3E%3C%2Fsvg%3E
-// @version      2.7.293
+// @version      2.7.294
 // @author       jackhai9
 // @description  单击订单簿价格，按当前开仓/平仓 tab 自动填数量并执行下单，内置数量倍率面板
 // @match        https://www.binance.com/*/futures/*
@@ -1534,6 +1534,10 @@
       throw new Error("阶梯进度状态无效");
     }
   }
+  function assertLadderMakers(progress) {
+    assertLadderProgress(progress);
+    if (!Array.isArray(progress.makers)) throw new Error("阶梯进度状态无效");
+  }
   function assertLadderLabel(label) {
     if (!(isLocalizedText(label) || typeof label === "string" && label.trim() !== "")) {
       throw new Error("阶梯动作名称无效");
@@ -1567,7 +1571,7 @@
   }
   function createLadderProgress() {
     return {
-      lastMakerPrice: null,
+      makers: [],
       submittedOrders: 0,
       cancelledOrders: 0,
       plannedOrders: null,
@@ -1599,9 +1603,32 @@
     progress.submittedOrders += 1;
     if (progress.plannedOrders !== null) progress.currentPlanSubmittedOrders += 1;
   }
-  function recordLadderCancelledOrder(progress) {
-    assertLadderProgress(progress);
+  function recordLadderAcknowledgedMaker(progress, { price, clientOrderId }) {
+    assertLadderMakers(progress);
+    if (!isPositiveDecimalString(price)) throw new Error("阶梯挂单价格无效");
+    if (typeof clientOrderId !== "string" || clientOrderId === "") throw new Error("阶梯挂单缺少客户端订单编号");
+    if (progress.makers.some((maker) => maker.clientOrderId === clientOrderId)) {
+      throw new Error("阶梯挂单客户端订单编号重复");
+    }
+    progress.makers.push({ price, clientOrderId });
+  }
+  function recordLadderCancelledOrder(progress, clientOrderId) {
+    assertLadderMakers(progress);
+    if (clientOrderId !== null && (typeof clientOrderId !== "string" || clientOrderId === "")) {
+      throw new Error("已撤订单客户端编号无效");
+    }
     progress.cancelledOrders += 1;
+    progress.makers = progress.makers.filter((maker) => maker.clientOrderId !== clientOrderId);
+  }
+  function getLadderReferenceMakerPrice(progress, side) {
+    assertLadderMakers(progress);
+    if (side !== "BID" && side !== "ASK") throw new Error(`Unknown ladder price side: ${side}`);
+    const outward = side === "ASK" ? 1 : -1;
+    let reference = null;
+    for (const { price } of progress.makers) {
+      if (reference === null || compareDecimalStrings(price, reference) === outward) reference = price;
+    }
+    return reference;
   }
   function formatStoppedLadderProgress(label, progress) {
     assertLadderLabel(label);
@@ -2209,7 +2236,8 @@
     if (!body || typeof body !== "object" || Array.isArray(body)) return { ok: false, reason: "body" };
     if (expected.kind === "maker") {
       if (body.type === "MARKET") return { ok: false, reason: "type" };
-      return { ok: true, clientOrderId: typeof body.newClientOrderId === "string" ? body.newClientOrderId : null };
+      if (typeof body.newClientOrderId !== "string" || body.newClientOrderId.length === 0) return { ok: false, reason: "clientOrderId" };
+      return { ok: true, clientOrderId: body.newClientOrderId };
     }
     if (expected.kind !== "taker") throw new Error(`Unknown place-order expectation: ${expected.kind}`);
     if (body.type !== "MARKET") return { ok: false, reason: "type" };
@@ -8615,6 +8643,8 @@
           if (capture.expectation.kind === "taker") {
             capture.clientOrderId = check.clientOrderId;
             registerTakerOrderEvidence(check.clientOrderId);
+          } else if (capture.clientOrderId === null) {
+            capture.clientOrderId = check.clientOrderId;
           }
         }
         const request = originalFetch.apply(this, args);
@@ -10538,7 +10568,7 @@
         });
         takerBudget.allocated = true;
       }
-      let refreshBeforeMaker = progress.lastMakerPrice !== null;
+      let refreshBeforeMaker = getLadderReferenceMakerPrice(progress, plan.spec.priceSide) !== null;
       const recoverMaxOpenOrdersCapacity = async (error) => {
         if (!isRecoverableMaxOpenOrdersFailure(plan, error, options?.allowMaxOpenOrdersRecovery)) return false;
         if (maxOpenOrdersRecoveryAttempts > 0) {
@@ -10613,9 +10643,10 @@
         }
         if (refreshBeforeMaker) {
           refreshBeforeMaker = false;
-          refreshRemainingLadderOrders(plan, done, progress.lastMakerPrice);
+          refreshRemainingLadderOrders(plan, done, getLadderReferenceMakerPrice(progress, plan.spec.priceSide));
         }
         const order = plan.orders[done];
+        let acknowledgedClientOrderId = null;
         try {
           assertLadderExecutionContext(plan);
           if (!await ensurePostOnlyOrderType()) throw new Error("执行中只做 Maker 已失效，请刷新页面后重试");
@@ -10694,6 +10725,7 @@
                 throw error;
               }
               throwIfOrderRequestBlocked(submitCapture, null);
+              acknowledgedClientOrderId = submitCapture.clientOrderId;
             } finally {
               endLadderSubmitResponseCapture(submitCaptureId);
               if (chartSubmitCapture) {
@@ -10741,11 +10773,13 @@
           );
           throwIfAborted(abortSignal);
           if (ladderStopRequested) break;
-          refreshRemainingLadderOrders(plan, done, progress.lastMakerPrice);
+          refreshRemainingLadderOrders(plan, done, getLadderReferenceMakerPrice(progress, plan.spec.priceSide));
           if (shouldPause) consecutiveRepriceAttempts = 0;
           continue;
         }
-        progress.lastMakerPrice = order.price;
+        if (!CFG.SAFE_MODE) {
+          recordLadderAcknowledgedMaker(progress, { price: order.price, clientOrderId: acknowledgedClientOrderId });
+        }
         done++;
         consecutiveRepriceAttempts = 0;
         recordLadderSubmittedOrder(progress);
@@ -11862,7 +11896,7 @@
           if (!hasCancellationAccountStream?.()) throw new Error("未连接到账户订单更新，已停止撤单");
           const ticket = receipts.expect(target, current);
           const confirmed = ticket.result.then((ok) => {
-            if (ok) recordLadderCancelledOrder(progress);
+            if (ok) recordLadderCancelledOrder(progress, target.clientOrderId);
             return ok;
           });
           try {
@@ -12053,7 +12087,7 @@
             if (confirmed) {
               cancelledCount += 1;
               releasedCount += 1;
-              recordLadderCancelledOrder(progress);
+              recordLadderCancelledOrder(progress, target.identity.clientOrderId);
               reportReleased();
             } else {
               unresolvedOrders.add(String(target.identity.orderId));

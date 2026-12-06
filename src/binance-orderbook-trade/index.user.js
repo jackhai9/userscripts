@@ -3,7 +3,7 @@
 // @namespace    binance.orderbook.trade
 // @icon         data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2064%2064%22%3E%3Crect%20width%3D%2264%22%20height%3D%2264%22%20rx%3D%2214%22%20fill%3D%22%23f0b90b%22%2F%3E%3Ctext%20x%3D%2232%22%20y%3D%2249%22%20text-anchor%3D%22middle%22%20font-family%3D%22Arial%2C%20sans-serif%22%20font-size%3D%2242%22%20font-weight%3D%22800%22%20fill%3D%22%23111827%22%3EJ%3C%2Ftext%3E%3C%2Fsvg%3E
 // @icon64       data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2064%2064%22%3E%3Crect%20width%3D%2264%22%20height%3D%2264%22%20rx%3D%2214%22%20fill%3D%22%23f0b90b%22%2F%3E%3Ctext%20x%3D%2232%22%20y%3D%2249%22%20text-anchor%3D%22middle%22%20font-family%3D%22Arial%2C%20sans-serif%22%20font-size%3D%2242%22%20font-weight%3D%22800%22%20fill%3D%22%23111827%22%3EJ%3C%2Ftext%3E%3C%2Fsvg%3E
-// @version      2.7.293
+// @version      2.7.294
 // @author       jackhai9
 // @description  单击订单簿价格，按当前开仓/平仓 tab 自动填数量并执行下单，内置数量倍率面板
 // @match        https://www.binance.com/*/futures/*
@@ -123,6 +123,8 @@ import {
   formatInterruptedLadderProgress,
   formatPositionClosedLadderProgress,
   formatStoppedLadderProgress,
+  getLadderReferenceMakerPrice,
+  recordLadderAcknowledgedMaker,
   recordLadderCancelledOrder,
   recordLadderSubmittedOrder,
   setLadderPlannedOrders,
@@ -2065,6 +2067,8 @@ const hasCancellationAccountStream = installOrderSoundScope(
         if (capture.expectation.kind === 'taker') {
           capture.clientOrderId = check.clientOrderId;
           registerTakerOrderEvidence(check.clientOrderId);
+        } else if (capture.clientOrderId === null) {
+          capture.clientOrderId = check.clientOrderId;
         }
       }
       const request = originalFetch.apply(this, args);
@@ -4369,8 +4373,8 @@ const hasCancellationAccountStream = installOrderSoundScope(
       });
       takerBudget.allocated = true;
     }
-    // A rebuilt plan still belongs to this round and may follow confirmed makers.
-    let refreshBeforeMaker = progress.lastMakerPrice !== null;
+    // A rebuilt plan still belongs to this round and follows the makers it still has open.
+    let refreshBeforeMaker = getLadderReferenceMakerPrice(progress, plan.spec.priceSide) !== null;
     /**
      * A confirmed max-open-orders rejection, of a maker or a market order, releases capacity once per
      * round; true means the same slot is retried. Any other error returns false for the caller to handle.
@@ -4454,9 +4458,10 @@ const hasCancellationAccountStream = installOrderSoundScope(
       if (refreshBeforeMaker) {
         // Remaining makers are priced from the book as it stands after the market orders.
         refreshBeforeMaker = false;
-        refreshRemainingLadderOrders(plan, done, progress.lastMakerPrice);
+        refreshRemainingLadderOrders(plan, done, getLadderReferenceMakerPrice(progress, plan.spec.priceSide));
       }
       const order = plan.orders[done];
+      let acknowledgedClientOrderId = null;
       try {
         assertLadderExecutionContext(plan);
         if (!(await ensurePostOnlyOrderType())) throw new Error('执行中只做 Maker 已失效，请刷新页面后重试');
@@ -4541,6 +4546,7 @@ const hasCancellationAccountStream = installOrderSoundScope(
               throw error;
             }
             throwIfOrderRequestBlocked(submitCapture, null);
+            acknowledgedClientOrderId = submitCapture.clientOrderId;
           } finally {
             endLadderSubmitResponseCapture(submitCaptureId);
             if (chartSubmitCapture) {
@@ -4590,11 +4596,13 @@ const hasCancellationAccountStream = installOrderSoundScope(
         );
         throwIfAborted(abortSignal);
         if (ladderStopRequested) break;
-        refreshRemainingLadderOrders(plan, done, progress.lastMakerPrice);
+        refreshRemainingLadderOrders(plan, done, getLadderReferenceMakerPrice(progress, plan.spec.priceSide));
         if (shouldPause) consecutiveRepriceAttempts = 0;
         continue;
       }
-      progress.lastMakerPrice = order.price;
+      if (!CFG.SAFE_MODE) {
+        recordLadderAcknowledgedMaker(progress, { price: order.price, clientOrderId: acknowledgedClientOrderId });
+      }
       done++;
       consecutiveRepriceAttempts = 0;
       recordLadderSubmittedOrder(progress);
@@ -5911,7 +5919,7 @@ const hasCancellationAccountStream = installOrderSoundScope(
         if (!hasCancellationAccountStream?.()) throw new Error('未连接到账户订单更新，已停止撤单');
         const ticket = receipts.expect(target, current);
         const confirmed = ticket.result.then(ok => {
-          if (ok) recordLadderCancelledOrder(progress);
+          if (ok) recordLadderCancelledOrder(progress, target.clientOrderId);
           return ok;
         });
         try {
@@ -6107,7 +6115,7 @@ const hasCancellationAccountStream = installOrderSoundScope(
           if (confirmed) {
             cancelledCount += 1;
             releasedCount += 1;
-            recordLadderCancelledOrder(progress);
+            recordLadderCancelledOrder(progress, target.identity.clientOrderId);
             reportReleased();
           } else {
             unresolvedOrders.add(String(target.identity.orderId));

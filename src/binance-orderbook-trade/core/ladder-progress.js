@@ -6,6 +6,7 @@ import {
   UI_LOCALE_EN,
   UI_LOCALE_ZH_CN,
 } from '../../shared/ui-locale.js';
+import { compareDecimalStrings, isPositiveDecimalString } from './decimal.js';
 
 function assertLadderProgress(progress) {
   if (
@@ -28,6 +29,12 @@ function assertLadderProgress(progress) {
   ) {
     throw new Error('阶梯进度状态无效');
   }
+}
+
+/** Only a live round progress carries the maker ledger; status snapshots keep the counters alone. */
+function assertLadderMakers(progress) {
+  assertLadderProgress(progress);
+  if (!Array.isArray(progress.makers)) throw new Error('阶梯进度状态无效');
 }
 
 function assertLadderLabel(label) {
@@ -72,7 +79,7 @@ function appendLadderProgressCounts(status, progress) {
  */
 export function createLadderProgress() {
   return {
-    lastMakerPrice: null,
+    makers: [],
     submittedOrders: 0,
     cancelledOrders: 0,
     plannedOrders: null,
@@ -111,9 +118,44 @@ export function recordLadderSubmittedOrder(progress) {
   if (progress.plannedOrders !== null) progress.currentPlanSubmittedOrders += 1;
 }
 
-export function recordLadderCancelledOrder(progress) {
-  assertLadderProgress(progress);
+/**
+ * Makers acknowledged in this round that it has not cancelled. A fill keeps its maker: the price was
+ * used, and repricing beyond it never duplicates an order that is still open.
+ */
+export function recordLadderAcknowledgedMaker(progress, { price, clientOrderId }) {
+  assertLadderMakers(progress);
+  if (!isPositiveDecimalString(price)) throw new Error('阶梯挂单价格无效');
+  if (typeof clientOrderId !== 'string' || clientOrderId === '') throw new Error('阶梯挂单缺少客户端订单编号');
+  if (progress.makers.some((maker) => maker.clientOrderId === clientOrderId)) {
+    throw new Error('阶梯挂单客户端订单编号重复');
+  }
+  progress.makers.push({ price, clientOrderId });
+}
+
+/** A confirmed cancellation of one of this round's makers frees its price for the rebuilt plan. */
+export function recordLadderCancelledOrder(progress, clientOrderId) {
+  assertLadderMakers(progress);
+  if (clientOrderId !== null && (typeof clientOrderId !== 'string' || clientOrderId === '')) {
+    throw new Error('已撤订单客户端编号无效');
+  }
   progress.cancelledOrders += 1;
+  progress.makers = progress.makers.filter((maker) => maker.clientOrderId !== clientOrderId);
+}
+
+/**
+ * New makers in a round are priced beyond the outermost maker it still has open, so a refresh or a
+ * replacement plan never duplicates one; with none left it starts from the current book. Bids move
+ * outward to lower prices and asks to higher ones.
+ */
+export function getLadderReferenceMakerPrice(progress, side) {
+  assertLadderMakers(progress);
+  if (side !== 'BID' && side !== 'ASK') throw new Error(`Unknown ladder price side: ${side}`);
+  const outward = side === 'ASK' ? 1 : -1;
+  let reference = null;
+  for (const { price } of progress.makers) {
+    if (reference === null || compareDecimalStrings(price, reference) === outward) reference = price;
+  }
+  return reference;
 }
 
 export function formatStoppedLadderProgress(label, progress) {

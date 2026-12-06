@@ -143,6 +143,24 @@ test('user blocks a maker request that would be sent as a market order', () => {
   ]);
 });
 
+test('user blocks a maker request that carries no client order ID', () => {
+  // Given a limit body whose client order ID is missing or empty
+  const maker = { kind: 'maker' };
+  const limitBody = { ...marketBody, type: 'LIMIT' };
+
+  // When each body is matched as a ladder maker
+  const results = [
+    matchPlaceOrderRequest(JSON.stringify({ ...limitBody, newClientOrderId: undefined }), maker),
+    matchPlaceOrderRequest(JSON.stringify({ ...limitBody, newClientOrderId: '' }), maker),
+  ];
+
+  // Then neither can leave the page, because the round tracks its makers by that ID
+  assert.deepEqual(results, [
+    { ok: false, reason: 'clientOrderId' },
+    { ok: false, reason: 'clientOrderId' },
+  ]);
+});
+
 test('user accepts a decimal quantity sent as a JSON number', () => {
   // Given a market body with a small numeric quantity
   const body = JSON.stringify({ ...marketBody, quantity: 0.0000001 });

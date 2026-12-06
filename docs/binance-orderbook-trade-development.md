@@ -605,7 +605,7 @@ before any error propagates; failing to return stops the task.
 
 Before the request leaves the page, the fetch hook checks the native body. A taker
 must be `type=MARKET` with the planned symbol, `side`, `positionSide` and quantity
-and carry `newClientOrderId`; a ladder maker must not be `type=MARKET`. A mismatch
+and carry `newClientOrderId`; a ladder maker must not be `type=MARKET` and must also carry `newClientOrderId`, the identity the round uses to tell which of its makers a replacement cancelled (Binance's order form sets it for every non-conditional order). A mismatch
 or unreadable body is rejected locally and stops the task with
 `下单请求与计划不一致（<field>），已拦截并停止`.
 
@@ -1013,7 +1013,7 @@ Orderbook precision recommendations must remain non-invasive and on demand. The 
 
 The last explicitly selected orderbook precision is stored per contract and trade mode. Both the panel shortcuts and the native precision menu save a choice once the native field confirms it. Entering a contract or switching between OPEN and CLOSE restores that mode’s saved precision if Binance still offers it, including native values outside the shortcut row. A first visit with no saved choice keeps the displayed precision. Automatic restoration waits for active order tasks to finish.
 
-Maker ladders offer row gaps of 1, 2, 3, 5, and 7 (default 5). A missing row is projected from the last visible row using the smallest observed adjacent price increment. Asks increase and bids decrease. Refreshes and replacement plans within a round price new makers beyond its last acknowledged maker; a market fill or rejected request does not establish a maker price. A new round starts from the current book.
+Maker ladders offer row gaps of 1, 2, 3, 5, and 7 (default 5). A missing row is projected from the last visible row using the smallest observed adjacent price increment. Asks increase and bids decrease. Refreshes and replacement plans within a round price new makers beyond the outermost acknowledged maker the round still has open; a market fill or rejected request does not establish a maker price. A maker the round's own replacement or capacity recovery confirmed cancelled, matched by its client order ID, no longer counts, so a replacement that cancelled every maker of the round starts from the current book instead of beyond prices that are now empty (observed live on BTCUSDT: three cancelled makers pushed the rebuilt ladder 1,500 USDT away). A filled maker still counts. A new round starts from the current book.
 
 Numeric panel profiles are scoped by current symbol, Binance orderbook precision, and trade mode (`OPEN` or `CLOSE`). Quantity multiplier, ladder percentage, level count, and row span must restore independently for each profile. Direction remains symbol-and-mode scoped, while panel expansion and precision samples keep their existing scopes. An unrecognized precision is not a default profile: disable numeric editing and reject single-order or ladder execution until the live `.orderbook-tickSize` value is available. Ladder planning, repricing, and open-order replacement must retain the captured precision and stop if it changes.
 
