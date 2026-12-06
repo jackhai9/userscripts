@@ -3,7 +3,7 @@
 // @namespace    binance.orderbook.trade
 // @icon         data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2064%2064%22%3E%3Crect%20width%3D%2264%22%20height%3D%2264%22%20rx%3D%2214%22%20fill%3D%22%23f0b90b%22%2F%3E%3Ctext%20x%3D%2232%22%20y%3D%2249%22%20text-anchor%3D%22middle%22%20font-family%3D%22Arial%2C%20sans-serif%22%20font-size%3D%2242%22%20font-weight%3D%22800%22%20fill%3D%22%23111827%22%3EJ%3C%2Ftext%3E%3C%2Fsvg%3E
 // @icon64       data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2064%2064%22%3E%3Crect%20width%3D%2264%22%20height%3D%2264%22%20rx%3D%2214%22%20fill%3D%22%23f0b90b%22%2F%3E%3Ctext%20x%3D%2232%22%20y%3D%2249%22%20text-anchor%3D%22middle%22%20font-family%3D%22Arial%2C%20sans-serif%22%20font-size%3D%2242%22%20font-weight%3D%22800%22%20fill%3D%22%23111827%22%3EJ%3C%2Ftext%3E%3C%2Fsvg%3E
-// @version      2.7.291
+// @version      2.7.292
 // @author       jackhai9
 // @description  单击订单簿价格，按当前开仓/平仓 tab 自动填数量并执行下单，内置数量倍率面板
 // @match        https://www.binance.com/*/futures/*
@@ -10856,7 +10856,8 @@
         setLadderStatus(singleStatus);
       };
       let chartSaveRound = null;
-      invalidateUsdtRebalanceEligibility();
+      let accountLockAcquired = continuousSession;
+      if (continuousSession) invalidateUsdtRebalanceEligibility();
       ladderAbortController = abortController;
       activeLadderActionType = actionType;
       if (continuousSession) activeContinuousLadderRoundProgress = progress;
@@ -10922,7 +10923,11 @@
       const executionTask = (async () => {
         let result;
         try {
-          result = await (continuousSession ? executeRound() : withAccountOperationLock("shared", executeRound));
+          result = await (continuousSession ? executeRound() : withAccountOperationLock("shared", () => {
+            accountLockAcquired = true;
+            invalidateUsdtRebalanceEligibility();
+            return executeRound();
+          }));
         } catch (executionError) {
           if (chartSaveRound) {
             try {
@@ -11060,7 +11065,7 @@
         activeLadderActionType = null;
         activeLadderPanelContext = null;
         ladderStopRequested = false;
-        if (!continuousSession) restartUsdtRebalanceEligibilityFromCurrentAccountState();
+        if (!continuousSession) restartUsdtRebalanceEligibilityAfterTradingAction(accountLockAcquired);
         scheduleRenderPanel();
       });
       scheduleRenderPanel();
@@ -11173,7 +11178,9 @@
       continuousChartSaveController = chartSaveCoalescer;
       activeContinuousLadderActionType = actionType;
       activeContinuousLadderProgress = continuousProgress;
+      let sessionLockAcquired = false;
       const executionTask = withAccountOperationLock("shared", async () => {
+        sessionLockAcquired = true;
         throwIfAborted(abortController.signal);
         latestTakerStats = createTakerStats({ label: localizedContinuousAction(spec.statusLabel), positionSide: spec.side });
         chartSaveCoalescer = await startContinuousChartSaveCoalescing(abortController.signal, actionSymbol);
@@ -11302,7 +11309,7 @@
         continuousLadderTask = null;
         activeContinuousLadderActionType = null;
         activeContinuousLadderProgress = null;
-        restartUsdtRebalanceEligibilityFromCurrentAccountState();
+        restartUsdtRebalanceEligibilityAfterTradingAction(sessionLockAcquired);
         scheduleRenderPanel();
       });
       scheduleRenderPanel();
@@ -13549,11 +13556,13 @@
       if (epoch !== null && epoch !== usdtRebalanceEligibilityEpoch) {
         throw new Error("Account eligibility changed before transfer");
       }
-      if (ladderTask || continuousLadderTask || singleOrderTask || cancelCurrentSymbolOpenOrdersTask) {
-        throw new Error("A trading task is still running");
-      }
       if (readAccountPositionCount() !== 0 || getOpenOrdersTabCount() !== 0) {
         throw new Error("全账户持仓和当前委托必须为零");
+      }
+    }
+    function assertNoScriptTradingTask() {
+      if (ladderTask || continuousLadderTask || singleOrderTask || cancelCurrentSymbolOpenOrdersTask) {
+        throw new Error("A trading task is still running");
       }
     }
     async function readUsdtRebalanceAccountKey() {
@@ -13872,7 +13881,9 @@
       try {
         const previewAccountKey = await readUsdtRebalanceAccountKey();
         const previewEpisode = readUsdtRebalanceEpisode(previewAccountKey);
+        assertNoScriptTradingTask();
         await assertUsdtRebalanceTradingState();
+        assertNoScriptTradingTask();
         const initialBalances = await readCurrentUsdtRebalanceBalances();
         plan = planUsdtRebalance(initialBalances);
         if (plan.transfers.length === 0) {
@@ -14079,6 +14090,7 @@
       if (epoch !== usdtRebalanceEligibilityEpoch) return false;
       if (positionState.status !== "flat") return false;
       assertUsdtRebalanceLocalState({ epoch });
+      assertNoScriptTradingTask();
       usdtRebalanceEligible = true;
       if (ladderStatusText === PANEL_COPY.state.idle) setLadderStatus(PANEL_COPY.state.allPositionsClosed);
       scheduleRenderPanel();
@@ -14127,6 +14139,9 @@
       }
       invalidateUsdtRebalanceEligibility();
       if (positionCount > 0 || openOrdersCount > 0) queueAutomaticUsdtRebalanceActivityObservation();
+    }
+    function restartUsdtRebalanceEligibilityAfterTradingAction(accountLockAcquired) {
+      if (accountLockAcquired || !usdtRebalanceTask) restartUsdtRebalanceEligibilityFromCurrentAccountState();
     }
     function restartUsdtRebalanceEligibilityFromCurrentAccountState() {
       if (document.hidden || !isFuturesTradingPage()) return;
@@ -15618,7 +15633,7 @@
           return;
         }
         lastTs = now;
-        invalidateUsdtRebalanceEligibility();
+        let singleOrderLockAcquired = false;
         const actionLabel = {
           开多: PANEL_COPY.side.openLong,
           开空: PANEL_COPY.side.openShort,
@@ -15631,6 +15646,8 @@
         ));
         singleOrderPresentation = Object.freeze({ symbol: qtyPlan.symbol, mode: action.mode, side: action.side });
         singleOrderTask = withAccountOperationLock("shared", async () => {
+          singleOrderLockAcquired = true;
+          invalidateUsdtRebalanceEligibility();
           await syncTradeInputs(clickedPrice, qtyPlan.qty, {
             priceLabel: "点击价",
             qtyLabel: "目标量"
@@ -15727,7 +15744,7 @@
         } finally {
           singleOrderTask = null;
           singleOrderPresentation = null;
-          restartUsdtRebalanceEligibilityFromCurrentAccountState();
+          restartUsdtRebalanceEligibilityAfterTradingAction(singleOrderLockAcquired);
           scheduleRenderPanel();
         }
       } catch (e2) {

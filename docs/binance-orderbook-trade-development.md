@@ -733,7 +733,7 @@ and the evidence report contract are owned by
 
 Do not auto-confirm destructive Binance dialogs. The script may open Binance's native cancel confirmation, but final confirmation remains manual.
 
-USDT account rebalancing has automatic and manually confirmed paths that share the same full-allocation planner. The inline `账户再平衡` action becomes available only after the account-order widget has continuously reported zero positions and zero open orders for two seconds, and a fresh all-symbol futures-position response also confirms that every position is flat. Starting any script trade or cancel task invalidates that eligibility immediately. When a cancellation or continuous-close task ends, readable zero account counters restart the same guarded eligibility window even if the counts did not change during the task or the earlier check was blocked by the running task. A continuous session restarts this window only after the whole session ends, not between rounds. Hidden pages defer qualification until the existing visibility lifecycle observes the account again. The action opens a script-owned native `<dialog>` styled with Binance color variables; it shows current and target balances plus the exact transfer plan, focuses Cancel by default, and proceeds only after an explicit confirmation. Escape and Cancel close it without transferring funds.
+USDT account rebalancing has automatic and manually confirmed paths that share the same full-allocation planner. The inline `账户再平衡` action becomes available only after the account-order widget has continuously reported zero positions and zero open orders for two seconds, and a fresh all-symbol futures-position response also confirms that every position is flat. A script trade or cancel task invalidates that eligibility as soon as it holds the shared account lock; a click the lock refuses never started, so it leaves eligibility and an in-flight rebalance untouched. When a task that held the lock ends, readable zero account counters restart the same guarded eligibility window even if the counts did not change during the task or the earlier check was blocked by the running task. A refused click restarts the window only when no rebalance runs in this tab, because its task flag can still block a qualification check while its refusal is shown. A continuous session restarts this window only after the whole session ends, not between rounds. Hidden pages defer qualification until the existing visibility lifecycle observes the account again. The action opens a script-owned native `<dialog>` styled with Binance color variables; it shows current and target balances plus the exact transfer plan, focuses Cancel by default, and proceeds only after an explicit confirmation. Escape and Cancel close it without transferring funds.
 
 Automatic rebalancing runs once per verified globally flat episode after the same
 two-second zero-counter window. Both paths allocate total available USDT to
@@ -862,8 +862,11 @@ POST `/bapi/futures/v1/private/future/order/open-orders` with `{}`, and POST
 `/bapi/futures/v1/private/future/order/open-algo-order` with
 `{algoType: "CONDITIONAL"}`. Both pinned order endpoints must return successful
 complete arrays, including other symbols. Each step rereads account identity and
-balances, then checks the route, eligibility epoch, counters, and script tasks
-again synchronously immediately before persisting and submitting. Ordinary
+balances, then checks the route, eligibility epoch, and counters again
+synchronously immediately before persisting and submitting. Script tasks are checked
+before the exclusive lock (qualification and the manual preview); while a rebalance
+holds that lock no script trade can hold the shared one, so a task flag then only
+marks a refused click. Ordinary
 USD-M symbol pages with no query parameters alone qualify. Any query, including
 the native copy-trading `cl=public` / `cl=private` modes, prevents automatic
 qualification before identity is requested.
