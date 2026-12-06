@@ -104,3 +104,27 @@ test('user sees the fixed panel dimmed under a native Binance dialog like the pa
   // Then the mask covers the panel instead of leaving it above the dimmed page.
   expect(await hitTargetsAtSurfaceCenters(page, [PANEL_SELECTOR])).toEqual({ [PANEL_SELECTOR]: 'native-mask' });
 });
+
+test('user reads every English option label inside its own column', async ({ page }) => {
+  // Given the open-mode panel is rendered on an English Binance route.
+  await openUserscriptScenario(page, createCancelScenario({ ui: { tradeMode: 'OPEN' } }));
+  await expectPrecisionReady(page);
+  await page.evaluate(() => history.pushState({}, '', location.pathname.replace('/zh-CN/', '/en/')));
+  await expect(page.locator(PANEL_SELECTOR).getByText('Precision', { exact: true })).toBeVisible();
+  // When the label text of each ladder option and precision row is measured.
+  const rows = await page.locator(PANEL_SELECTOR).evaluate((panel) => [...panel.querySelectorAll('[data-panel-group="ladder"] div[style*="grid-template-columns"] > span[title]:first-child')]
+    .map((label) => {
+      const range = document.createRange();
+      range.selectNodeContents(label);
+      const text = range.getBoundingClientRect();
+      const cell = label.getBoundingClientRect();
+      const next = label.nextElementSibling.getBoundingClientRect();
+      return { label: label.textContent, overflow: Math.round((text.right - cell.right) * 10) / 10, gap: Math.round((next.left - text.right) * 10) / 10 };
+    }));
+  // Then every label fits its column and keeps the grid gap before the first button.
+  expect(rows.map((row) => row.label)).toEqual(['Ratio', 'Orders', 'Gap', 'Precision']);
+  for (const row of rows) {
+    expect(row.overflow, row.label).toBeLessThanOrEqual(0);
+    expect(row.gap, row.label).toBeGreaterThanOrEqual(4);
+  }
+});

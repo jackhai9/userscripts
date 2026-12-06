@@ -3,7 +3,7 @@
 // @namespace    binance.orderbook.trade
 // @icon         data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2064%2064%22%3E%3Crect%20width%3D%2264%22%20height%3D%2264%22%20rx%3D%2214%22%20fill%3D%22%23f0b90b%22%2F%3E%3Ctext%20x%3D%2232%22%20y%3D%2249%22%20text-anchor%3D%22middle%22%20font-family%3D%22Arial%2C%20sans-serif%22%20font-size%3D%2242%22%20font-weight%3D%22800%22%20fill%3D%22%23111827%22%3EJ%3C%2Ftext%3E%3C%2Fsvg%3E
 // @icon64       data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2064%2064%22%3E%3Crect%20width%3D%2264%22%20height%3D%2264%22%20rx%3D%2214%22%20fill%3D%22%23f0b90b%22%2F%3E%3Ctext%20x%3D%2232%22%20y%3D%2249%22%20text-anchor%3D%22middle%22%20font-family%3D%22Arial%2C%20sans-serif%22%20font-size%3D%2242%22%20font-weight%3D%22800%22%20fill%3D%22%23111827%22%3EJ%3C%2Ftext%3E%3C%2Fsvg%3E
-// @version      2.7.285
+// @version      2.7.286
 // @author       jackhai9
 // @description  单击订单簿价格，按当前开仓/平仓 tab 自动填数量并执行下单，内置数量倍率面板
 // @match        https://www.binance.com/*/futures/*
@@ -554,6 +554,11 @@ const hasCancellationAccountStream = installOrderSoundScope(
   const DISABLED_CONTROL_BG = BINANCE_THEME.disabledSurface;
   const DISABLED_CONTROL_TEXT = BINANCE_THEME.disabledText;
   const DISABLED_CONTROL_OPACITY = '0.65';
+  /**
+   * Label column shared by the ladder option rows and the precision row so their buttons align.
+   * English needs room for "Precision" (55.5px in BinancePlex at 13px; the former 52px let it touch the first button).
+   */
+  const OPTION_LABEL_COLUMN_WIDTH = Object.freeze({ 'zh-CN': 36, en: 60 });
   const LADDER_CONTROL_BUTTON_HEIGHT = 32;
   const LADDER_CONTROL_BUTTON_FONT_SIZE = 14;
   const PANEL_BOTTOM_TOOLTIP_GAP = 12;
@@ -2624,7 +2629,7 @@ const hasCancellationAccountStream = installOrderSoundScope(
         : PANEL_COPY.state.waitingPrecisionOptions);
     const recommendationHtml = [
       '<div style="margin-top:10px;">',
-      `<div style="display:grid;grid-template-columns:${activeUiLocale === 'en' ? '52px' : '36px'} repeat(4,minmax(0,1fr)) 32px;align-items:center;gap:4px;height:32px;overflow:hidden;">`,
+      `<div style="display:grid;grid-template-columns:${OPTION_LABEL_COLUMN_WIDTH[activeUiLocale]}px repeat(4,minmax(0,1fr)) 32px;align-items:center;gap:4px;height:32px;overflow:hidden;">`,
       `<span title="${ui(PANEL_COPY.tooltip.pricePrecision)}" style="color:${MUTED_TEXT_COLOR};font-size:13px;white-space:nowrap;cursor:help;">${ui(PANEL_COPY.field.pricePrecision)}</span>`,
       ...renderOrderbookPrecisionShortcutSlots(shortcutOptions, current, recommendation, controlsBusy, emptyPrecisionLabel),
       renderOrderbookPrecisionRefreshButton(symbol, !canRefresh),
@@ -8865,7 +8870,7 @@ const hasCancellationAccountStream = installOrderSoundScope(
 
   function ladderOptionRow(title, tooltip, options, selected, group, suffix = '') {
     return [
-      `<div style="display:grid;grid-template-columns:${activeUiLocale === 'en' ? '52px' : '36px'} repeat(5,minmax(0,1fr));align-items:center;gap:4px;height:34px;margin-top:6px;overflow:hidden;">`,
+      `<div style="display:grid;grid-template-columns:${OPTION_LABEL_COLUMN_WIDTH[activeUiLocale]}px repeat(5,minmax(0,1fr));align-items:center;gap:4px;height:34px;margin-top:6px;overflow:hidden;">`,
       `<span title="${ui(tooltip)}" style="color:${MUTED_TEXT_COLOR};font-size:13px;white-space:nowrap;cursor:help;">${ui(title)}</span>`,
       ...options.map((value) => ladderOptionButton(`${value}${suffix}`, value, Number(value) === Number(selected), group)),
       '</div>',
