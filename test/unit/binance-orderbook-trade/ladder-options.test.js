@@ -348,7 +348,7 @@ test("user sees a stable five-column option grid in both supported panel languag
   }
 
   // Then localized label widths preserve five fixed control columns and compact buttons
-  assert.deepEqual(rows.map((row) => row.firstElementChild.style.gridTemplateColumns), ['52px repeat(5,minmax(0,1fr))', '36px repeat(5,minmax(0,1fr))']);
+  assert.deepEqual(rows.map((row) => row.firstElementChild.style.gridTemplateColumns), ['60px repeat(5,minmax(0,1fr))', '36px repeat(5,minmax(0,1fr))']);
   for (const row of rows) {
     assert.equal(row.firstElementChild.style.display, 'grid');
     assert.equal(row.querySelectorAll('button').length, 5);
