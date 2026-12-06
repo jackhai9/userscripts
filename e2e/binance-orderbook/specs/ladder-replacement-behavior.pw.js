@@ -665,3 +665,92 @@ test('user restarts a replaced close ladder from the book after its own makers w
   await expect(status).toContainText('已挂 5/5');
   expect(errors).toEqual([]);
 });
+
+for (const { label, quantities, cleared } of [
+  { label: 'the farthest order frees enough', quantities: ['33.3', '33.3', '33.3'], cleared: ['same-direction-extra'] },
+  { label: 'the farthest order frees too little', quantities: ['33.3', '66.5', '0.1'], cleared: ['same-direction-extra', 'target-2'] },
+]) {
+  test(`user frees only the excess from the farthest close orders before a close ladder when ${label}`, async ({ page }) => {
+    // Given same-direction close orders at 83, 84 and 85 reserve 99.9 of a 100 short position next to unrelated rows.
+    const direction = ACTIONS.find(({ action }) => action === 'CLOSE_SHORT');
+    const orders = replacementOrders(direction).map((order, index) => (index < 3 ? { ...order, quantity: quantities[index] } : order));
+    const scenario = scenarioFor(direction, {
+      orders,
+      host: { submitApiResponses: Array.from({ length: 5 }, () => ({ outcome: 'success', delivery: 'immediate' })) },
+    });
+    const { errors } = await openUserscriptScenario(page, scenario, { replacementStream: true });
+    const status = page.locator('#jh-binance-ladder-status');
+
+    // When the user starts a close-short ladder whose 0.3 total no longer fits beside those orders.
+    await page.locator('[data-ladder-action="CLOSE_SHORT"]').click();
+    await expect(status).toContainText('已完成', { timeout: 12000 });
+
+    // Then only the farthest rows covering the 0.2 excess are cancelled before the first maker, and the full ladder is placed.
+    const state = await readFixtureState(page);
+    const types = state.events.map(({ type }) => type);
+    expect(types.lastIndexOf('row-cancel-cleared')).toBeLessThan(types.indexOf('order-submitted'));
+    expect(state.events.filter(({ type }) => type === 'row-cancel-cleared').map(({ orderId }) => orderId)).toEqual(cleared);
+    expect(state.events.filter(({ type }) => type === 'order-submitted').map(({ price }) => price))
+      .toEqual(['80.9', '80.4', '79.9', '79.4', '78.9']);
+    expect(state.events.filter(({ type }) => type === 'order-submit-api-rejected')).toEqual([]);
+    expect(state.orders).toEqual(scenario.orders.filter(({ id }) => !cleared.includes(id)));
+    await expect(status).toContainText('已挂 5/5');
+    await expect(status).toContainText(`已撤 ${cleared.length}`);
+    expect(state.accountTab).toBe('history');
+    expect(state.openOrdersSubTab).toBe('conditional');
+    expect(state.hideOtherSymbols).toBe(false);
+    expect(state.events.filter(({ type }) => type === 'cancel-requested' || type === 'dialog-opened')).toEqual([]);
+    expect(errors).toEqual([]);
+  });
+}
+
+test('user cancels nothing before a close ladder when existing orders and the new ladder exactly fill the position', async ({ page }) => {
+  // Given same-direction close orders reserve 99.7 of a 100 short position, leaving exactly the ladder's 0.3.
+  const direction = ACTIONS.find(({ action }) => action === 'CLOSE_SHORT');
+  const quantities = ['33.3', '33.3', '33.1'];
+  const scenario = scenarioFor(direction, {
+    orders: replacementOrders(direction).map((order, index) => (index < 3 ? { ...order, quantity: quantities[index] } : order)),
+    host: { submitApiResponses: Array.from({ length: 5 }, () => ({ outcome: 'success', delivery: 'immediate' })) },
+  });
+  const { errors } = await openUserscriptScenario(page, scenario, { replacementStream: true });
+  const status = page.locator('#jh-binance-ladder-status');
+
+  // When the user starts the close-short ladder.
+  await page.locator('[data-ladder-action="CLOSE_SHORT"]').click();
+  await expect(status).toContainText('已完成', { timeout: 12000 });
+
+  // Then every existing order stays and the full ladder is placed beside them.
+  const state = await readFixtureState(page);
+  expect(state.events.filter(({ type }) => /cancel-requested/.test(type))).toEqual([]);
+  expect(state.orders).toEqual(scenario.orders);
+  expect(state.events.filter(({ type }) => type === 'order-submitted')).toHaveLength(5);
+  expect(state.accountTab).toBe('history');
+  expect(errors).toEqual([]);
+});
+
+test('user places no close ladder order when the preflight cancellation reports the order unknown', async ({ page }) => {
+  // Given the farthest same-direction close order must be freed and its native cancellation response is held.
+  const direction = ACTIONS.find(({ action }) => action === 'CLOSE_SHORT');
+  const scenario = scenarioFor(direction, {
+    orders: replacementOrders(direction, '33.3'),
+    host: { submitApiResponses: Array.from({ length: 5 }, () => ({ outcome: 'success', delivery: 'immediate' })) },
+  });
+  const host = await openUserscriptScenario(page, scenario, { replacementStream: true, holdRowCancelResponses: true });
+  const farthest = scenario.orders.find(({ id }) => id === 'same-direction-extra');
+
+  // When the user starts the close-short ladder and Binance answers that the order is no longer in the book.
+  await page.locator('[data-ladder-action="CLOSE_SHORT"]').click();
+  await expect.poll(() => host.pendingCancelOrderIds(), { timeout: 12000 }).toEqual([farthest.orderId]);
+  host.releaseCancelResponse(farthest.orderId, {
+    status: 200, body: { success: false, code: '90802011', message: 'Unknown order sent.', data: null },
+  });
+
+  // Then the unconfirmed cancellation stops the ladder before any maker is submitted.
+  const status = page.locator('#jh-binance-ladder-status');
+  await expect(status).toContainText('未收到匹配的成功撤单回执', { timeout: 15_000 });
+  const state = await readFixtureState(page);
+  expect(state.events.filter(({ type }) => type === 'order-submitted')).toEqual([]);
+  expect(state.events.filter(({ type }) => type === 'row-cancel-requested').map(({ orderId }) => orderId))
+    .toEqual([farthest.id]);
+  expect(host.errors).toEqual([]);
+});

@@ -3,7 +3,7 @@
 // @namespace    binance.orderbook.trade
 // @icon         data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2064%2064%22%3E%3Crect%20width%3D%2264%22%20height%3D%2264%22%20rx%3D%2214%22%20fill%3D%22%23f0b90b%22%2F%3E%3Ctext%20x%3D%2232%22%20y%3D%2249%22%20text-anchor%3D%22middle%22%20font-family%3D%22Arial%2C%20sans-serif%22%20font-size%3D%2242%22%20font-weight%3D%22800%22%20fill%3D%22%23111827%22%3EJ%3C%2Ftext%3E%3C%2Fsvg%3E
 // @icon64       data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2064%2064%22%3E%3Crect%20width%3D%2264%22%20height%3D%2264%22%20rx%3D%2214%22%20fill%3D%22%23f0b90b%22%2F%3E%3Ctext%20x%3D%2232%22%20y%3D%2249%22%20text-anchor%3D%22middle%22%20font-family%3D%22Arial%2C%20sans-serif%22%20font-size%3D%2242%22%20font-weight%3D%22800%22%20fill%3D%22%23111827%22%3EJ%3C%2Ftext%3E%3C%2Fsvg%3E
-// @version      2.7.294
+// @version      2.7.295
 // @author       jackhai9
 // @description  单击订单簿价格，按当前开仓/平仓 tab 自动填数量并执行下单，内置数量倍率面板
 // @match        https://www.binance.com/*/futures/*
@@ -1307,6 +1307,7 @@ const hasCancellationAccountStream = installOrderSoundScope(
     ['运行中的阶梯任务缺少动作类型', 'The running ladder task has no action type'],
     ['连续交易仅支持阶梯平仓', 'Continuous trading supports ladder close only'],
     ['重挂前交易对已变化，已停止', 'Symbol changed before replacement; stopped'],
+    ['当前委托列表与原生数据不一致，已停止撤单', 'The open-order list does not match the native data; cancellation stopped'],
     ['开始前交易对已变化，已停止', 'Symbol changed before start; stopped'],
     ['重挂前开仓/平仓模式已变化，已停止', 'Trade mode changed before replacement; stopped'],
     ['钱包余额接口数据格式异常', 'Wallet balance API returned an unexpected format'],
@@ -5877,6 +5878,8 @@ const hasCancellationAccountStream = installOrderSoundScope(
     const receipts = createNativeCancelReceipts(LADDER_SUBMIT_RESPONSE_TIMEOUT_MS, recentOrderFills);
     const cancelledIds = new Set();
     const reduceOnlyRecovery = options?.strategy === 'confirmed_reduce_only_conflict';
+    // A replacement frees the new plan's total; clearing occupying close orders frees all selected rows.
+    const targetQty = options?.cancelTargetQty ?? plan.totalQty;
     let targetLeftList = false;
     let cancelQty = '0';
     let unclickedQty = targets.reduce((total, target) => addDecimalStrings(total, target.remainingQty), '0');
@@ -5915,7 +5918,7 @@ const hasCancellationAccountStream = installOrderSoundScope(
           || !isPositiveDecimalString(current.remainingQty)) throw new Error('原生订单数量不一致，已停止撤单');
         unclickedQty = subtractDecimalStrings(unclickedQty, target.remainingQty);
         const availableQty = addDecimalStrings(addDecimalStrings(unclickedQty, current.remainingQty), cancelQty);
-        if (compareDecimalStrings(availableQty, plan.totalQty) < 0) throw new Error('同向可撤挂单数量不足，已停止重新挂单');
+        if (compareDecimalStrings(availableQty, targetQty) < 0) throw new Error('同向可撤挂单数量不足，已停止重新挂单');
         if (!hasCancellationAccountStream?.()) throw new Error('未连接到账户订单更新，已停止撤单');
         const ticket = receipts.expect(target, current);
         const confirmed = ticket.result.then(ok => {
@@ -5954,7 +5957,7 @@ const hasCancellationAccountStream = installOrderSoundScope(
           if (!isPositiveDecimalString(releasedQty)) throw new Error('无法确认已撤挂单数量，已停止重新挂单');
           cancelQty = addDecimalStrings(cancelQty, releasedQty);
           cancelledIds.add(String(target.orderId));
-          if (compareDecimalStrings(cancelQty, plan.totalQty) >= 0) break;
+          if (compareDecimalStrings(cancelQty, targetQty) >= 0) break;
         } finally {
           // Stop closes the quantity wait but every already observed HTTP request must drain.
           if (!ticket.hasStarted) ticket.finish(false);
@@ -5964,7 +5967,7 @@ const hasCancellationAccountStream = installOrderSoundScope(
         }
       }
       if (targetLeftList) return { targetLeftList: true };
-      if (compareDecimalStrings(cancelQty, plan.totalQty) < 0) throw new Error('同向可撤挂单数量不足，已停止重新挂单');
+      if (compareDecimalStrings(cancelQty, targetQty) < 0) throw new Error('同向可撤挂单数量不足，已停止重新挂单');
       // Matched HTTP and terminal account receipts prove cancellation; the native UI consumes
       // those events separately. Continuous recovery next rereads the authoritative position.
       if (options?.strategy === 'confirmed_reduce_only_conflict') return;
@@ -6980,6 +6983,72 @@ const hasCancellationAccountStream = installOrderSoundScope(
     scheduleRenderPanel();
   }
 
+  /**
+   * Binance's reduce-only competition lets a more aggressive new close order expire older ones, and rejects
+   * a new one that ranks below them, so a close ladder placed over orders that already reserve the position
+   * ends up partly placed while older rows vanish under the replacement. When the complete same-direction
+   * Basic list plus the new plan exceeds the authoritative position, only the excess is freed first, from
+   * the rows farthest from the last trade price, as the exchange's own competition and capacity recovery
+   * would choose; the nearest orders, the likeliest to fill, stay. Otherwise nothing is cancelled.
+   */
+  async function clearCloseOrdersOverPosition(plan, rows, progress, setExecutionStatus, abortSignal, onDispatch) {
+    // The sum must cover every same-direction order: a row the rendered-row filter dropped (no readable
+    // price, quantity or cancel control) would understate the reserved quantity, so the rendered rows of
+    // this symbol must match the complete native list exactly.
+    const root = getActiveOpenOrdersScope();
+    const view = readNativeOpenOrderWindow(root, plan.symbol);
+    if (!view?.complete || view.data.filter(item => item?.symbol === plan.symbol).length
+      !== readCurrentSymbolOpenOrderRows(root, plan.symbol).length) {
+      throw new Error('当前委托列表与原生数据不一致，已停止撤单');
+    }
+    // Rendered row keys come from cell text and can repeat for same-price orders; the order ID cannot.
+    const seenIds = new Set();
+    const candidates = new Map();
+    let occupiedQty = '0';
+    for (const row of rows) {
+      const target = readNativeReplacementOrder(row.row, plan.symbol);
+      const id = String(target.orderId);
+      if (seenIds.has(id)) throw new Error('待撤挂单包含重复订单编号，已停止撤单');
+      seenIds.add(id);
+      if (!isPositiveDecimalString(target.remainingQty)) continue;
+      candidates.set(id, { key: id, price: row.price, target });
+      occupiedQty = addDecimalStrings(occupiedQty, target.remainingQty);
+    }
+    if (!candidates.size) return { ok: true, status: 'fits' };
+    const { positionQty } = await throwIfClosePositionCompleted(plan, abortSignal);
+    throwIfAborted(abortSignal);
+    assertLadderExecutionContext(plan);
+    const reservedQty = addDecimalStrings(occupiedQty, plan.totalQty);
+    if (compareDecimalStrings(reservedQty, positionQty) <= 0) return { ok: true, status: 'fits' };
+    const requiredQty = subtractDecimalStrings(reservedQty, positionQty);
+    const ranked = selectFarthestOpenOrders(
+      [...candidates.values()],
+      readOpenOrdersDistanceReferencePrice(),
+      candidates.size,
+    );
+    const targets = [];
+    let selectedQty = '0';
+    for (const { target } of ranked) {
+      targets.push(target);
+      selectedQty = addDecimalStrings(selectedQty, target.remainingQty);
+      if (compareDecimalStrings(selectedQty, requiredQty) >= 0) break;
+    }
+    const detail = localizedText(
+      `已有同向平仓挂单占用可平数量，先撤销距当前价最远的 ${targets.length} 笔`,
+      `Existing close orders reserve the position; cancelling the ${targets.length} farthest first`,
+    );
+    setExecutionStatus(combineLocalizedText([plan.spec.statusLabel, detail], '：'), detail);
+    onDispatch();
+    // A fill reduces the position and the reserved quantity alike, so the excess, not the selected rows'
+    // total, is what the batch must confirm; a selected row that partly fills meanwhile still suffices.
+    await cancelOpenOrderRowsForPlan(targets, plan, progress, setExecutionStatus, abortSignal, {
+      strategy: 'close_orders_over_position',
+      cancelTargetQty: compareDecimalStrings(selectedQty, requiredQty) >= 0 ? requiredQty : selectedQty,
+    });
+    throwIfAborted(abortSignal);
+    return { ok: true, status: 'rows_cleared' };
+  }
+
   async function cancelCurrentSymbolOpenOrdersForPlan(
     plan,
     progress,
@@ -7003,6 +7072,7 @@ const hasCancellationAccountStream = installOrderSoundScope(
     }
 
     const capacityRecovery = options?.strategy === 'farthest_for_capacity';
+    const occupyingCloseOrders = options?.strategy === 'close_orders_over_position';
     const previousAccountOrdersTabIdentity = getAccountOrdersTabIdentity(findSelectedAccountOrdersTab());
     const previousOpenOrdersScrollTop = findOpenOrderRowsScrollContainer(
       getActiveOpenOrdersScope(),
@@ -7083,15 +7153,14 @@ const hasCancellationAccountStream = installOrderSoundScope(
         return { ok: false, status: 'scope_not_found', message };
       }
 
-      let rows = capacityRecovery
+      let rows = capacityRecovery || occupyingCloseOrders
         ? await loadAllCurrentSymbolOpenOrderRows(
           symbol,
           plan,
           abortSignal,
-          (count, total) => setPlanStepStatus(localizedText(
-            `上限恢复：委托 ${count}/${total}`,
-            `Releasing capacity: orders ${count}/${total}`,
-          )),
+          (count, total) => setPlanStepStatus(capacityRecovery
+            ? localizedText(`上限恢复：委托 ${count}/${total}`, `Releasing capacity: orders ${count}/${total}`)
+            : localizedText(`核对已有平仓挂单：委托 ${count}/${total}`, `Checking existing close orders: ${count}/${total}`)),
         )
         : await waitForCurrentSymbolOpenOrderRows(
           openOrdersScope,
@@ -7116,6 +7185,11 @@ const hasCancellationAccountStream = installOrderSoundScope(
           return false;
         });
         checkingConfirmedCancellationIdentities = false;
+      }
+      if (occupyingCloseOrders) {
+        return await clearCloseOrdersOverPosition(plan, rows, progress, setExecutionStatus, abortSignal, () => {
+          replacementDispatchEntered = true;
+        });
       }
       if (!rows.length) {
         const directionLabel = getPlanDirectionLabel(plan);
@@ -7190,7 +7264,7 @@ const hasCancellationAccountStream = installOrderSoundScope(
       setPlanStepStatus('原挂单已撤，继续阶梯挂单');
       return { ok: true, status: 'rows_cleared' };
     } catch (e) {
-      if (isLadderStoppedError(e)) throw e;
+      if (isLadderStoppedError(e) || isClosePositionCompletedError(e)) throw e;
       if (e?.name === 'DialogNotClosedError') restoreTemporaryUiState = false;
       const message = e?.message || '待替换挂单撤销失败，已停止重新挂单';
       setPlanStepStatus(message);
@@ -7423,6 +7497,11 @@ const hasCancellationAccountStream = installOrderSoundScope(
       let plan = null;
       try {
         plan = await buildLadderPlan(actionType, expectedContext, abortSignal);
+        if (attempt === 0) {
+          plan = await clearCloseOrdersBeforeLadder(
+            actionType, plan, expectedContext, progress, setExecutionStatus, abortSignal,
+          );
+        }
         setLadderPlannedOrders(progress, plan.orders.length);
         throwIfAborted(abortSignal);
         setExecutionStatus(formatLadderPlanStatus(plan), formatLadderPlanDetail(plan));
@@ -7450,30 +7529,58 @@ const hasCancellationAccountStream = installOrderSoundScope(
           abortSignal,
         );
         throwIfAborted(abortSignal);
-        if (!result?.ok) {
-          if (
-            replacementPlan.spec.mode === 'CLOSE'
-            && !['symbol_changed', 'dialog_not_closed'].includes(result.status)
-          ) {
-            try {
-              await throwIfClosePositionCompleted(replacementPlan, abortSignal);
-            } catch (positionError) {
-              if (isClosePositionCompletedError(positionError)) throw positionError;
-              err('替换挂单失败后确认当前方向持仓失败:', positionError);
-            }
-          }
-          const message = result.message || '原挂单未完成替换';
-          if (['symbol_changed', 'dialog_not_closed'].includes(result.status)) {
-            throw new Error(message);
-          }
-          throw createContinuousRoundRecoveryError(
-            'open_orders_not_ready',
-            message,
-          );
-        }
+        if (!result?.ok) await throwOpenOrdersReplacementFailure(replacementPlan, result, abortSignal);
       }
     }
     throw new Error('阶梯重挂流程异常');
+  }
+
+  async function throwOpenOrdersReplacementFailure(plan, result, abortSignal) {
+    if (
+      plan.spec.mode === 'CLOSE'
+      && !['symbol_changed', 'dialog_not_closed'].includes(result.status)
+    ) {
+      try {
+        await throwIfClosePositionCompleted(plan, abortSignal);
+      } catch (positionError) {
+        if (isClosePositionCompletedError(positionError)) throw positionError;
+        err('替换挂单失败后确认当前方向持仓失败:', positionError);
+      }
+    }
+    const message = result.message || '原挂单未完成替换';
+    if (['symbol_changed', 'dialog_not_closed'].includes(result.status)) {
+      throw new Error(message);
+    }
+    throw createContinuousRoundRecoveryError(
+      'open_orders_not_ready',
+      message,
+    );
+  }
+
+  /**
+   * A single close ladder first clears same-direction close orders that, with the new plan, would exceed
+   * the position. The rebuilt plan keeps the clicked settings and is capped by the position read after
+   * the cancellations, which a fill in between may have reduced. An unreadable order count still checks.
+   */
+  async function clearCloseOrdersBeforeLadder(actionType, plan, startContext, progress, setExecutionStatus, abortSignal) {
+    if (plan.spec.mode !== 'CLOSE' || getOpenOrdersTabCount() === 0) return plan;
+    const result = await cancelCurrentSymbolOpenOrdersForPlan(
+      plan,
+      progress,
+      setExecutionStatus,
+      abortSignal,
+      { strategy: 'close_orders_over_position' },
+    );
+    throwIfAborted(abortSignal);
+    if (!result?.ok) await throwOpenOrdersReplacementFailure(plan, result, abortSignal);
+    if (result.status === 'fits') return plan;
+    const { positionQty } = await throwIfClosePositionCompleted(plan, abortSignal);
+    throwIfAborted(abortSignal);
+    return buildLadderPlan(actionType, {
+      ...startContext,
+      optionContext: plan.optionContext,
+      closePositionQty: positionQty,
+    }, abortSignal);
   }
 
   function readQtyByDataTestId(testId) {
