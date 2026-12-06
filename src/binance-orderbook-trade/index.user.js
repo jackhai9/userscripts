@@ -3,7 +3,7 @@
 // @namespace    binance.orderbook.trade
 // @icon         data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2064%2064%22%3E%3Crect%20width%3D%2264%22%20height%3D%2264%22%20rx%3D%2214%22%20fill%3D%22%23f0b90b%22%2F%3E%3Ctext%20x%3D%2232%22%20y%3D%2249%22%20text-anchor%3D%22middle%22%20font-family%3D%22Arial%2C%20sans-serif%22%20font-size%3D%2242%22%20font-weight%3D%22800%22%20fill%3D%22%23111827%22%3EJ%3C%2Ftext%3E%3C%2Fsvg%3E
 // @icon64       data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2064%2064%22%3E%3Crect%20width%3D%2264%22%20height%3D%2264%22%20rx%3D%2214%22%20fill%3D%22%23f0b90b%22%2F%3E%3Ctext%20x%3D%2232%22%20y%3D%2249%22%20text-anchor%3D%22middle%22%20font-family%3D%22Arial%2C%20sans-serif%22%20font-size%3D%2242%22%20font-weight%3D%22800%22%20fill%3D%22%23111827%22%3EJ%3C%2Ftext%3E%3C%2Fsvg%3E
-// @version      2.7.288
+// @version      2.7.289
 // @author       jackhai9
 // @description  单击订单簿价格，按当前开仓/平仓 tab 自动填数量并执行下单，内置数量倍率面板
 // @match        https://www.binance.com/*/futures/*
@@ -628,6 +628,7 @@ const hasCancellationAccountStream = installOrderSoundScope(
   let usdtRebalanceEligible = false;
   let usdtRebalanceTask = null;
   let automaticUsdtRebalanceObservationTask = null;
+  let automaticUsdtRebalanceObservationRequested = false;
   let automaticUsdtRebalanceLockController = null;
   let automaticUsdtRebalanceStatusPending = false;
   let ladderPanelBodySignature = '';
@@ -4598,10 +4599,14 @@ const hasCancellationAccountStream = installOrderSoundScope(
     return { done, repriceAttempts, lastRepriceApiErrorCode };
   }
 
-  async function withAccountOperationLock(mode, operation, queuedSignal = null, reportUnavailable = true) {
+  /**
+   * User actions refuse a busy lock instead of queuing a stale click. Background work that must not be lost
+   * waits (`wait`), cancellable through `signal` when the request can go stale.
+   */
+  async function withAccountOperationLock(mode, operation, { wait = false, signal, reportUnavailable = true } = {}) {
     if (!navigator.locks) throw new Error('Account operations require Web Locks');
     return navigator.locks.request('userscripts:usdt-account-operation:v1', {
-      mode, ...(queuedSignal ? { signal: queuedSignal } : { ifAvailable: true }),
+      mode, ...(wait ? (signal ? { signal } : {}) : { ifAvailable: true }),
     }, async (lock) => {
       if (!lock) {
         if (reportUnavailable) setLadderStatus(PANEL_COPY.automaticRebalance.accountBusy);
@@ -7855,7 +7860,7 @@ const hasCancellationAccountStream = installOrderSoundScope(
       if (!isFuturesTradingPage()) return;
       const next = observeAutomaticRebalanceActivity(previous, flat);
       if (next.status !== previous.status) writeUsdtRebalanceEpisode(key, next.status);
-    }, null, false);
+    }, { wait: true });
   }
 
   /**
@@ -7876,8 +7881,12 @@ const hasCancellationAccountStream = installOrderSoundScope(
   }
 
   function queueAutomaticUsdtRebalanceActivityObservation() {
-    if (automaticUsdtRebalanceObservationTask || !cachedBncHeaders) return;
-    if (!hasRearmableAutomaticUsdtRebalanceEpisode()) return;
+    if (!cachedBncHeaders || !hasRearmableAutomaticUsdtRebalanceEpisode()) return;
+    if (automaticUsdtRebalanceObservationTask) {
+      // The running observation may have taken its snapshot before this activity began.
+      automaticUsdtRebalanceObservationRequested = true;
+      return;
+    }
     automaticUsdtRebalanceObservationTask = observeAutomaticUsdtRebalanceActivity()
       .catch((error) => {
         // Background rearming must not replace the outcome of the user's trading task.
@@ -7885,6 +7894,12 @@ const hasCancellationAccountStream = installOrderSoundScope(
       })
       .finally(() => {
         automaticUsdtRebalanceObservationTask = null;
+        if (automaticUsdtRebalanceObservationRequested) {
+          automaticUsdtRebalanceObservationRequested = false;
+          observeRestingUsdtRebalanceActivity();
+          // The follow-up observation's own completion performs the window check below.
+          if (automaticUsdtRebalanceObservationTask) return;
+        }
         // A pending or running qualification reads the episode under the exclusive lock, after this
         // shared observation released it; restarting would only cancel that check and re-arm the window.
         if (usdtRebalanceEligibilityTimer === 0 && !usdtRebalanceEligibilityTask
@@ -7894,6 +7909,17 @@ const hasCancellationAccountStream = installOrderSoundScope(
           restartUsdtRebalanceEligibilityFromCurrentAccountState();
         }
       });
+  }
+
+  /**
+   * Account-counter transitions are the only observation triggers, so a resting order whose trigger arrived
+   * while the episode could not be rearmed (a transfer marker, a running observation) would otherwise stay
+   * unobserved until the account flattens. Called wherever such a window closes.
+   */
+  function observeRestingUsdtRebalanceActivity() {
+    if (readAccountPositionCount() > 0 || getOpenOrdersTabCount() > 0) {
+      queueAutomaticUsdtRebalanceActivityObservation();
+    }
   }
 
   async function executeUsdtRebalancePlan(plan, accountKey, options) {
@@ -7983,7 +8009,7 @@ const hasCancellationAccountStream = installOrderSoundScope(
         return { status: 'no_transfer', plan };
       }
       return executeUsdtRebalancePlan(plan, accountKey, options);
-    }, signal);
+    }, { wait: true, signal });
   }
 
   function showBlockedRebalanceReview(accountKey) {
@@ -8027,7 +8053,7 @@ const hasCancellationAccountStream = installOrderSoundScope(
           writeUsdtRebalanceEpisode(accountKey, 'consumed', 'reviewed_skipped');
         }
         reconcileRebalanceReview(review);
-      }, null, false);
+      }, { reportUnavailable: false });
       if (result?.status === 'not_started' && pendingRebalanceReview === review) {
         setAutomaticUsdtRebalanceStatus(PANEL_COPY.automaticRebalance.reviewBusy);
       }
@@ -8039,6 +8065,7 @@ const hasCancellationAccountStream = installOrderSoundScope(
     } finally {
       rebalanceReviewBusy = false;
       renderAutomaticUsdtRebalanceStatus(document.getElementById(AUTOMATIC_USDT_REBALANCE_STATUS_ID));
+      observeRestingUsdtRebalanceActivity();
     }
   }
 
@@ -8060,6 +8087,7 @@ const hasCancellationAccountStream = installOrderSoundScope(
       .finally(() => {
         if (usdtRebalanceTask === task) usdtRebalanceTask = null;
         if (automaticUsdtRebalanceLockController === controller) automaticUsdtRebalanceLockController = null;
+        observeRestingUsdtRebalanceActivity();
         scheduleRenderPanel();
       });
     usdtRebalanceTask = task;
@@ -8187,6 +8215,7 @@ const hasCancellationAccountStream = installOrderSoundScope(
       .finally(() => {
         if (usdtRebalanceTask !== task) return;
         usdtRebalanceTask = null;
+        observeRestingUsdtRebalanceActivity();
         scheduleRenderPanel();
       });
     usdtRebalanceTask = task;

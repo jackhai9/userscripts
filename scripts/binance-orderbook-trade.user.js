@@ -3,7 +3,7 @@
 // @namespace    binance.orderbook.trade
 // @icon         data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2064%2064%22%3E%3Crect%20width%3D%2264%22%20height%3D%2264%22%20rx%3D%2214%22%20fill%3D%22%23f0b90b%22%2F%3E%3Ctext%20x%3D%2232%22%20y%3D%2249%22%20text-anchor%3D%22middle%22%20font-family%3D%22Arial%2C%20sans-serif%22%20font-size%3D%2242%22%20font-weight%3D%22800%22%20fill%3D%22%23111827%22%3EJ%3C%2Ftext%3E%3C%2Fsvg%3E
 // @icon64       data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2064%2064%22%3E%3Crect%20width%3D%2264%22%20height%3D%2264%22%20rx%3D%2214%22%20fill%3D%22%23f0b90b%22%2F%3E%3Ctext%20x%3D%2232%22%20y%3D%2249%22%20text-anchor%3D%22middle%22%20font-family%3D%22Arial%2C%20sans-serif%22%20font-size%3D%2242%22%20font-weight%3D%22800%22%20fill%3D%22%23111827%22%3EJ%3C%2Ftext%3E%3C%2Fsvg%3E
-// @version      2.7.288
+// @version      2.7.289
 // @author       jackhai9
 // @description  单击订单簿价格，按当前开仓/平仓 tab 自动填数量并执行下单，内置数量倍率面板
 // @match        https://www.binance.com/*/futures/*
@@ -7400,6 +7400,7 @@
     let usdtRebalanceEligible = false;
     let usdtRebalanceTask = null;
     let automaticUsdtRebalanceObservationTask = null;
+    let automaticUsdtRebalanceObservationRequested = false;
     let automaticUsdtRebalanceLockController = null;
     let automaticUsdtRebalanceStatusPending = false;
     let ladderPanelBodySignature = "";
@@ -10748,11 +10749,11 @@
       }
       return { done, repriceAttempts, lastRepriceApiErrorCode };
     }
-    async function withAccountOperationLock(mode, operation, queuedSignal = null, reportUnavailable = true) {
+    async function withAccountOperationLock(mode, operation, { wait = false, signal, reportUnavailable = true } = {}) {
       if (!navigator.locks) throw new Error("Account operations require Web Locks");
       return navigator.locks.request("userscripts:usdt-account-operation:v1", {
         mode,
-        ...queuedSignal ? { signal: queuedSignal } : { ifAvailable: true }
+        ...wait ? signal ? { signal } : {} : { ifAvailable: true }
       }, async (lock) => {
         if (!lock) {
           if (reportUnavailable) setLadderStatus(PANEL_COPY.automaticRebalance.accountBusy);
@@ -13577,7 +13578,7 @@
         if (!isFuturesTradingPage()) return;
         const next = observeAutomaticRebalanceActivity(previous, flat);
         if (next.status !== previous.status) writeUsdtRebalanceEpisode(key, next.status);
-      }, null, false);
+      }, { wait: true });
     }
     function hasRearmableAutomaticUsdtRebalanceEpisode() {
       for (let index = 0; index < localStorage.length; index += 1) {
@@ -13589,16 +13590,29 @@
       return false;
     }
     function queueAutomaticUsdtRebalanceActivityObservation() {
-      if (automaticUsdtRebalanceObservationTask || !cachedBncHeaders) return;
-      if (!hasRearmableAutomaticUsdtRebalanceEpisode()) return;
+      if (!cachedBncHeaders || !hasRearmableAutomaticUsdtRebalanceEpisode()) return;
+      if (automaticUsdtRebalanceObservationTask) {
+        automaticUsdtRebalanceObservationRequested = true;
+        return;
+      }
       automaticUsdtRebalanceObservationTask = observeAutomaticUsdtRebalanceActivity().catch((error) => {
         log("Automatic USDT activity observation failed", error.name, error.message.slice(0, 240));
       }).finally(() => {
         automaticUsdtRebalanceObservationTask = null;
+        if (automaticUsdtRebalanceObservationRequested) {
+          automaticUsdtRebalanceObservationRequested = false;
+          observeRestingUsdtRebalanceActivity();
+          if (automaticUsdtRebalanceObservationTask) return;
+        }
         if (usdtRebalanceEligibilityTimer === 0 && !usdtRebalanceEligibilityTask && !usdtRebalanceTask && !ladderTask && !continuousLadderTask && !singleOrderTask && !cancelCurrentSymbolOpenOrdersTask && readAccountPositionCount() === 0 && getOpenOrdersTabCount() === 0) {
           restartUsdtRebalanceEligibilityFromCurrentAccountState();
         }
       });
+    }
+    function observeRestingUsdtRebalanceActivity() {
+      if (readAccountPositionCount() > 0 || getOpenOrdersTabCount() > 0) {
+        queueAutomaticUsdtRebalanceActivityObservation();
+      }
     }
     async function executeUsdtRebalancePlan(plan, accountKey, options) {
       let expectedBalances = plan.before;
@@ -13684,7 +13698,7 @@
           return { status: "no_transfer", plan };
         }
         return executeUsdtRebalancePlan(plan, accountKey, options);
-      }, signal);
+      }, { wait: true, signal });
     }
     function showBlockedRebalanceReview(accountKey) {
       pendingRebalanceReview = { accountKey, serialized: localStorage.getItem(accountKey) };
@@ -13722,7 +13736,7 @@
             writeUsdtRebalanceEpisode(accountKey, "consumed", "reviewed_skipped");
           }
           reconcileRebalanceReview(review);
-        }, null, false);
+        }, { reportUnavailable: false });
         if (result?.status === "not_started" && pendingRebalanceReview === review) {
           setAutomaticUsdtRebalanceStatus(PANEL_COPY.automaticRebalance.reviewBusy);
         }
@@ -13734,6 +13748,7 @@
       } finally {
         rebalanceReviewBusy = false;
         renderAutomaticUsdtRebalanceStatus(document.getElementById(AUTOMATIC_USDT_REBALANCE_STATUS_ID));
+        observeRestingUsdtRebalanceActivity();
       }
     }
     function startAutomaticUsdtRebalance(epoch) {
@@ -13752,6 +13767,7 @@
       }).finally(() => {
         if (usdtRebalanceTask === task) usdtRebalanceTask = null;
         if (automaticUsdtRebalanceLockController === controller) automaticUsdtRebalanceLockController = null;
+        observeRestingUsdtRebalanceActivity();
         scheduleRenderPanel();
       });
       usdtRebalanceTask = task;
@@ -13864,6 +13880,7 @@
       }).finally(() => {
         if (usdtRebalanceTask !== task) return;
         usdtRebalanceTask = null;
+        observeRestingUsdtRebalanceActivity();
         scheduleRenderPanel();
       });
       usdtRebalanceTask = task;
