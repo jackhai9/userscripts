@@ -142,28 +142,28 @@ test('user proves a lost cancellation race only with the exact whole-order fill,
   const early = createNativeCancelReceipts(12000);
   early.observeOrderUpdate(fill);
   const late = createNativeCancelReceipts(12000);
-  const pending = late.filled(first, quantity);
+  const pending = late.ended(first, quantity);
 
   // When the fill reaches the second batch.
   late.observeOrderUpdate(fill);
 
   // Then every batch attributes the fill to that order.
-  assert.equal(await prior.filled(first, quantity), true);
-  assert.equal(await early.filled(first, quantity), true);
-  assert.equal(await pending, true);
+  assert.equal(await prior.ended(first, quantity), fill);
+  assert.equal(await early.ended(first, quantity), fill);
+  assert.equal(await pending, fill);
 });
 
 for (const [reason, change] of [
   ['a partial fill', { X: 'PARTIALLY_FILLED', z: '0.5' }], ['a fill below the original amount', { z: '0.9' }],
   ['an amended original quantity', { q: '2', z: '2' }], ['a different order', { i: 12 }],
   ['a different client ID', { c: 'foreign' }], ['a different symbol', { s: 'BTCUSDT' }],
-  ['a cancellation frame', { x: 'CANCELED', X: 'CANCELED' }], ['a malformed amount', { z: '1e0' }],
+  ['a malformed amount', { z: '1e0' }],
   ['a liquidation frame', { x: 'CALCULATED' }],
 ]) {
   test(`user does not treat ${reason} as proof that the order filled`, async () => {
     // Given a batch awaits fill evidence for one order.
     const receipts = createNativeCancelReceipts(12000);
-    const pending = receipts.filled(first, quantity);
+    const pending = receipts.ended(first, quantity);
 
     // When only a non-qualifying account frame arrives.
     receipts.observeOrderUpdate({ ...fill, ...change });
@@ -225,3 +225,52 @@ test('user can see that a confirmed cancellation stayed unreleased because its a
   assert.equal(await ticket.released, null);
   assert.equal(ticket.failure, 'account event timeout');
 });
+
+for (const status of ['EXPIRED', 'EXPIRED_IN_MATCH', 'CANCELED']) {
+  test(`user proves an unknown-order cancellation with the exact ${status} frame, in any arrival order`, async () => {
+    // Given one batch starts from the frame seen before it, and one sees the frame after it starts waiting.
+    const frame = { s: first.symbol, i: first.orderId, c: first.clientOrderId, x: status === 'CANCELED' ? 'CANCELED' : 'EXPIRED', X: status,
+      q: '1.00000001', z: '0' };
+    const prior = createNativeCancelReceipts(12000, [frame]);
+    const late = createNativeCancelReceipts(12000);
+    const pending = late.ended(first, quantity);
+
+    // When the frame reaches the waiting batch.
+    late.observeOrderUpdate(frame);
+
+    // Then both batches know the order left the book with that status.
+    assert.equal((await prior.ended(first, quantity)).X, status);
+    assert.equal((await pending).X, status);
+  });
+}
+
+test('user proves an unknown-order cancellation with the exact whole-order fill', async () => {
+  // Given a batch awaits terminal evidence for one order.
+  const receipts = createNativeCancelReceipts(12000);
+  const pending = receipts.ended(first, quantity);
+
+  // When the whole-order fill arrives.
+  receipts.observeOrderUpdate(fill);
+
+  // Then the fill is the evidence.
+  assert.equal((await pending).X, 'FILLED');
+});
+
+for (const [reason, change] of [
+  ['a partial fill', { x: 'TRADE', X: 'PARTIALLY_FILLED', z: '0.5' }], ['a still open order', { x: 'NEW', X: 'NEW' }],
+  ['a different order', { i: 12 }], ['a different client ID', { c: 'foreign' }], ['a different symbol', { s: 'BTCUSDT' }],
+]) {
+  test(`user does not treat ${reason} as proof that the order left the book`, async () => {
+    // Given a batch awaits terminal evidence for one order.
+    const receipts = createNativeCancelReceipts(12000);
+    const pending = receipts.ended(first, quantity);
+
+    // When only a non-qualifying account frame arrives.
+    receipts.observeOrderUpdate({ s: first.symbol, i: first.orderId, c: first.clientOrderId, x: 'EXPIRED', X: 'EXPIRED',
+      q: '1.00000001', z: '0', ...change });
+    await setImmediate();
+
+    // Then the evidence remains absent.
+    assert.equal(await Promise.race([pending, Promise.resolve('absent')]), 'absent');
+  });
+}

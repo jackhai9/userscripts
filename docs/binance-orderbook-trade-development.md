@@ -525,13 +525,33 @@ terminal) stopped a JCTUSDT continuous close at round 624/628 with
 `无法确认待替换订单`. The step status reads `待替换挂单已成交或消失，重新核对持仓`.
 Ordinary replacements keep stopping on a missing target.
 
-The order can also fill after its click, so its cancellation is rejected and no
-matching success receipt exists. During reduce-only recovery an unconfirmed
-cancellation then waits up to 3 seconds for the account stream to report that
-exact order (symbol, order ID and client order ID) `FILLED` for its whole
-preflight quantity. `FILLED` is terminal, so the page keeps the latest 200 trusted
-whole-order fill frames and each batch starts from them; a fill that arrives
-before the batch, or before the rejection, also counts. With that evidence the
+The order can also leave the book after its click, so its cancellation is rejected
+(live: `90802011`, `-2011` "Unknown order sent") and no matching success receipt
+exists. During reduce-only recovery, and in the single-close preflight below, an
+unconfirmed cancellation then waits up to 3 seconds for the account stream to
+report that exact order (symbol, order ID and client order ID) ended: `FILLED` for
+its whole preflight quantity, or order status `EXPIRED`, `EXPIRED_IN_MATCH` or
+`CANCELED` (Binance's [user data stream](https://developers.binance.com/en/docs/products/derivatives-trading-usds-futures/user-data-streams.md)
+lists both expiry statuses; expiry reason 4 is an order "knocked out by another
+higher priority RO" order, the reduce-only competition). Only the identity and the
+status decide an expiry or cancellation; the execution type and quantity are not
+relied on, because nothing is counted as released. These statuses are terminal, so
+the page keeps the latest 200 trusted terminal frames and each batch starts from
+them; a frame that arrives before the batch, or before the rejection, also counts.
+Every unconfirmed cancellation logs the frame's `x`, `X`, `er`, `q`, `z` and `T`.
+
+Live evidence (BTCUSDT, 2026-12-06, user-authorized far-from-market close-short
+orders on a 0.004 BTC short, no fills): four 0.001 orders at 38,000 to 38,300
+reserved the position; a new order at 39,000 was accepted and in the same
+millisecond the 38,000 order's frame read `x: "EXPIRED"`, `X: "EXPIRED"`, `er: "4"`,
+`z: "0"`, with the same `s`, `i`, `c` fields as NEW, CANCELED and FILLED frames
+(plus `R: true` for reduce-only). A new order at 37,000, below every reserving
+order, was rejected with `code: "90802022"` (a string) and `success: false`. A
+native row cancel of the 38,100 order held at the request stage while a 39,100
+order expired it was answered `{"code":"90802011","message":"撤单失败，该委托单已经被撤销或者成交，请刷新您的委托列表","data":null,"success":false}`;
+the EXPIRED frame arrived before that response. A single-row cancel opened no
+confirmation dialog, and the place-order response's `clientOrderId` equals the
+frame's `c`. With that evidence the
 batch ends like a vanished target: nothing is counted as released, a timed-out
 request still in flight is no longer awaited (the filled order has nothing left
 to cancel), and the runner rereads the position with the same status
@@ -543,7 +563,7 @@ zero. Every unconfirmed cancellation logs `Cancellation not confirmed` with the
 order ID, the first observed reason (`request not dispatched`, `HTTP <status>`,
 `response code <code> status <status>`, `response for another order`, `no
 response <error>`, `unreadable response <error>`, `multiple requests`, `response
-timeout`, `account event timeout`) and whether the fill evidence arrived.
+timeout`, `account event timeout`) and the ending frame's fields, or `null`.
 Ordinary replacements stop on an unconfirmed cancellation even with a fill frame.
 
 Recovery rebuilds use the smaller of the confirmed API position quantity and the
@@ -887,7 +907,7 @@ Automatic rebalancing requires visibility again before each transfer. Hiding the
 
 Ladder replacement must stay scoped and direction-aware. Automatic replacement may cancel only visible basic open-order rows for the current symbol and the same plan direction (`开多`, `开空`, `平多`, or `平空`). It must not use current-symbol cancel-all for ladder replacement, must not touch conditional/protection orders, and must retry the ladder plan only after the replacement path is validated by current DOM rows.
 
-Binance's reduce-only competition ([failed-orders FAQ](https://www.binance.com/en/support/faq/detail/360039707291), updated 2026-11-09) lets a new reduce-only limit order with a more aggressive price cancel lower-priority ones; history shows them as `已过期`, and a new order that ranks below the existing ones was rejected with `90802022`. On BTCUSDT (2026-12-06, a 0.004 BTC short whose four close orders already reserved it), repeated close ladders were therefore partly placed while older rows expired under the replacement, whose native row cancels then failed with `90802011` (`-2011 CANCEL_REJECTED`, order not in the book) and stopped. A single close ladder now checks first whenever the open-order count is not zero (an unreadable count also checks): it loads the complete current-symbol same-direction Basic list, reads the authoritative position, and, only if those rows plus the new plan exceed the position, frees just the excess before the first maker: rows ranked farthest from the last trade price are cancelled through the receipt-confirmed row path until their remaining quantity covers it, as the exchange's own competition (and [Bybit's documented reduce-only rule](https://www.bybit.com/en/help-center/article/Reduce-Only-Order)) would choose, so the nearest orders stay. The batch must confirm the excess, not the selected rows' total, so a selected row that partly fills meanwhile does not stop it. With 38 existing orders and a ladder that needs room for one more unit, one order is cancelled, not 38. The plan is then rebuilt from the current book with the clicked symbol, precision, ratio, order count and gap, capped by the position read after the cancellations. When everything fits, nothing is cancelled. A `90802011` cancel response stays unconfirmed and stops the ladder: an expired order's quantity was taken by the order that displaced it, and Binance's EXPIRED account frame has not been observed live yet. Continuous close does not run this check, because each round would cancel the session's own orders. The check briefly switches the account widget to Basic current orders with other symbols hidden and restores it, also when the count covers only other symbols; a single close ladder now stops with the panel's message when that widget is unavailable, and when the rendered rows of the symbol do not match the complete native list (`当前委托列表与原生数据不一致，已停止撤单`), so a row it cannot read never understates the reserved quantity. Every same-direction Basic close order counts, including one another tab's ladder placed, as the existing replacement already does. Known residual risk: the rebuilt plan is capped by the position but not re-checked against the remaining orders, so a position reduced by other means during the check can still trigger a reduce-only rejection, which falls back to the list-order replacement.
+Binance's reduce-only competition ([failed-orders FAQ](https://www.binance.com/en/support/faq/detail/360039707291), updated 2026-11-09) lets a new reduce-only limit order with a more aggressive price cancel lower-priority ones; history shows them as `已过期`, and a new order that ranks below the existing ones was rejected with `90802022`. On BTCUSDT (2026-12-06, a 0.004 BTC short whose four close orders already reserved it), repeated close ladders were therefore partly placed while older rows expired under the replacement, whose native row cancels then failed with `90802011` (`-2011 CANCEL_REJECTED`, order not in the book) and stopped. A single close ladder now checks first whenever the open-order count is not zero (an unreadable count also checks): it loads the complete current-symbol same-direction Basic list, reads the authoritative position, and, only if those rows plus the new plan exceed the position, frees just the excess before the first maker: rows ranked farthest from the last trade price are cancelled through the receipt-confirmed row path until their remaining quantity covers it, as the exchange's own competition (and [Bybit's documented reduce-only rule](https://www.bybit.com/en/help-center/article/Reduce-Only-Order)) would choose, so the nearest orders stay. The batch must confirm the excess, not the selected rows' total, so a selected row that partly fills meanwhile does not stop it. With 38 existing orders and a ladder that needs room for one more unit, one order is cancelled, not 38. The plan is then rebuilt from the current book with the clicked symbol, precision, ratio, order count and gap, capped by the position read after the cancellations. When everything fits, nothing is cancelled. A `90802011` cancel response is accepted only with the order's own terminal frame (see the evidence rules above): the batch then ends without counting that order as freed, because an expired order's quantity went to the order that displaced it, and the check runs again on a fresh list and position, at most three passes (`已有同向平仓挂单持续变化，已停止`). Rows this check cancelled, or whose orders ended, are excluded from later passes even while they linger in the native list, and an order whose terminal frame already arrived is never counted or selected. Without that frame the ladder still stops with `未收到匹配的成功撤单回执`. Continuous close does not run this check, because each round would cancel the session's own orders. The check briefly switches the account widget to Basic current orders with other symbols hidden and restores it, also when the count covers only other symbols; a single close ladder now stops with the panel's message when that widget is unavailable, and when the rendered rows of the symbol do not match the complete native list (`当前委托列表与原生数据不一致，已停止撤单`), so a row it cannot read never understates the reserved quantity. Every same-direction Basic close order counts, including one another tab's ladder placed, as the existing replacement already does. Known residual risks: the rebuilt plan is capped by the position but not re-checked against the remaining orders, so a position reduced by other means during the check, or a displacing reduce-only order that the native list does not show yet, can still trigger a reduce-only rejection, which falls back to the list-order replacement. That ordinary replacement keeps stopping on an unconfirmed cancellation, because it has no reread loop.
 
 Ladder preflight and final price/quantity checks resolve one unique active input
 pair per synchronous check. Reacquire that pair after every awaited button or
