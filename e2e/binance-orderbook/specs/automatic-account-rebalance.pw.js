@@ -858,6 +858,132 @@ test('user qualifies again when brief verified activity ends during its observat
   expect(api.snapshot().balances).toEqual(TARGET);
 });
 
+async function completeFirstAutomaticEpisode(page) {
+  const api = createAccountRebalanceApi(EXCESS);
+  await openAutomatic(page, api);
+  await becomeFlat(page);
+  await expect.poll(() => episodeRecords(page)).toEqual([
+    { version: 1, status: 'consumed', outcome: 'automatic_completed' },
+  ]);
+  expect(transfers(api)).toHaveLength(2);
+  await settleAccountObservations(page);
+  return api;
+}
+
+async function placeOtherSymbolOrder(page, api) {
+  api.setOrders({ basic: [{ symbol: 'BTCUSDT' }], conditional: [] });
+  await page.evaluate(orders => window.__BINANCE_FIXTURE__.setOrders(orders), ORDER_SETS.other);
+  await page.clock.runFor(32);
+}
+
+async function cancelOrdersAndQualify(page, api) {
+  api.setOrders({ basic: [], conditional: [] });
+  api.setBalances(EXCESS);
+  await page.evaluate(() => window.__BINANCE_FIXTURE__.setOrders([]));
+  await page.clock.runFor(32);
+  await page.clock.runFor(2000);
+}
+
+test('user qualifies again after an order placed while another tab held the account lock', async ({ page }) => {
+  // Given the first automatic episode has completed and another tab holds the account lock exclusively,
+  const api = await completeFirstAutomaticEpisode(page);
+  await page.evaluate(() => new Promise(resolve => {
+    navigator.locks.request('userscripts:usdt-account-operation:v1', () => new Promise(release => {
+      window.__RELEASE_OTHER_TAB_LOCK__ = release;
+      resolve();
+    }));
+  }));
+
+  // When an order appears during that hold, rests after the other tab releases the lock,
+  await placeOtherSymbolOrder(page, api);
+  await page.evaluate(() => window.__RELEASE_OTHER_TAB_LOCK__());
+  await settleAccountObservations(page);
+  await page.clock.runFor(5000);
+  // and is later cancelled so the account stays flat for the full qualification window.
+  await cancelOrdersAndQualify(page, api);
+
+  // Then that activity rearms the episode and the new empty episode performs its own allocation.
+  await expect.poll(() => transfers(api).length).toBe(4);
+  await expect.poll(() => episodes(page)).toEqual(['consumed']);
+  expect(api.snapshot().balances).toEqual(TARGET);
+});
+
+test('user qualifies again after an order placed while an automatic transfer was in flight', async ({ page }) => {
+  // Given an empty account whose first automatic transfer response is held,
+  const api = createAccountRebalanceApi(EXCESS);
+  await openAutomatic(page, api);
+  const firstTransfer = heldResponse();
+  let transferRequests = 0;
+  await page.route('https://www.binance.com' + ACCOUNT_PATHS.transfer, async route => {
+    transferRequests += 1;
+    if (transferRequests === 1) {
+      firstTransfer.markSeen();
+      await firstTransfer.released;
+    }
+    await route.fallback();
+  });
+  await becomeFlat(page);
+  await firstTransfer.seen;
+
+  // When an order appears before that transfer completes, the plan stops at its next account check,
+  await placeOtherSymbolOrder(page, api);
+  firstTransfer.release();
+  await settleAccountObservations(page);
+  expect(transfers(api)).toHaveLength(1);
+  // and the resting order is later cancelled so the account stays flat for the full qualification window.
+  await page.clock.runFor(5000);
+  api.setOrders({ basic: [], conditional: [] });
+  await page.evaluate(() => window.__BINANCE_FIXTURE__.setOrders([]));
+  await page.clock.runFor(32);
+  await page.clock.runFor(2000);
+
+  // Then that order rearms the episode and the new empty episode completes the allocation.
+  await expect.poll(() => transfers(api).length).toBe(2);
+  await expect.poll(() => episodes(page)).toEqual(['consumed']);
+  expect(api.snapshot().balances).toEqual(TARGET);
+});
+
+test('user qualifies again after an order placed while an earlier observation found the account flat', async ({ page }) => {
+  // Given the first automatic episode has completed,
+  const api = await completeFirstAutomaticEpisode(page);
+  const firstIdentity = heldResponse();
+  const finalIdentity = heldResponse();
+  let identityReads = 0;
+  await page.route('https://www.binance.com' + ACCOUNT_PATHS.identity, async route => {
+    identityReads += 1;
+    if (identityReads === 1) {
+      firstIdentity.markSeen();
+      await firstIdentity.released;
+    }
+    if (identityReads === 2) {
+      finalIdentity.markSeen();
+      await finalIdentity.released;
+    }
+    await route.fallback();
+  });
+  // and a brief order starts an observation but is cancelled before its authoritative snapshot.
+  await placeOtherSymbolOrder(page, api);
+  await firstIdentity.seen;
+  api.setOrders({ basic: [], conditional: [] });
+  await page.evaluate(() => window.__BINANCE_FIXTURE__.setOrders([]));
+  await page.clock.runFor(32);
+  firstIdentity.release();
+  await finalIdentity.seen;
+
+  // When a new order appears after that flat snapshot but before the observation completes,
+  await placeOtherSymbolOrder(page, api);
+  finalIdentity.release();
+  await settleAccountObservations(page);
+  await page.clock.runFor(5000);
+  // and is later cancelled so the account stays flat for the full qualification window.
+  await cancelOrdersAndQualify(page, api);
+
+  // Then the later order rearms the episode and the new empty episode performs its own allocation.
+  await expect.poll(() => transfers(api).length).toBe(4);
+  await expect.poll(() => episodes(page)).toEqual(['consumed']);
+  expect(api.snapshot().balances).toEqual(TARGET);
+});
+
 const identityRequests = api => api.snapshot().requests.filter(request => request.pathname === ACCOUNT_PATHS.identity);
 
 async function seedRawEpisode(page, account, value) {

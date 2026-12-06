@@ -774,8 +774,10 @@ response, while other tabs had already rebalanced the account.
 All transfers hold the origin-wide exclusive Web Lock
 `userscripts:usdt-account-operation:v1`. Script single orders, cancellations,
 ladders, and whole continuous sessions hold that lock in shared mode. A busy
-lock refuses a new manual or trading action immediately instead of queuing a stale click; automatic qualification alone waits for the exclusive lock with an
-epoch-bound AbortSignal, then rechecks every precondition after acquisition.
+lock refuses a new manual or trading action immediately instead of queuing a stale click. Background
+work that must not be lost waits instead: automatic qualification waits for the exclusive lock with an
+epoch-bound AbortSignal, then rechecks every precondition after acquisition, and the activity
+observation waits for the shared lock without reporting a busy account to the user.
 Invalidating eligibility cancels a pending lock request;
 continuous rounds execute inside their session lock. Ladder and continuous-task
 controllers are published synchronously before requesting the lock. Each acquired
@@ -806,7 +808,18 @@ reloaded CI scenarios on the waiting status under a paused clock). A verified
 nonflat snapshot rearms the episode even when the account flattens before the
 observation finishes; earlier releases discarded it whenever the local qualification
 window changed, so brief activity (an order cancelled or a position closed within the
-observation's requests) left the next empty episode reporting `notRepeated`. Each new
+observation's requests) left the next empty episode reporting `notRepeated`.
+
+Account-counter transitions are the only observation triggers, so a resting order must
+not lose its trigger. A trigger that arrives while an observation runs requests one
+follow-up observation after it, made only while local counts are still nonflat (an
+activity that already ended cannot produce a nonflat snapshot). A trigger that meets an
+exclusive holder, in this or another tab, waits for the shared lock instead of being
+refused. A trigger that arrives while the record cannot be rearmed (an automatic or manual
+transfer marker, or a pending review) is recovered when that task or the
+“已核实，跳过本轮” action ends: the script then observes again if local counts are still
+nonflat. Earlier releases dropped all three, so an order placed in those windows and
+cancelled later left the next empty episode reporting `notRepeated`. Each new
 `in_flight` marker carries a unique attempt ID and is persisted before the transfer
 POST. Both `in_flight` and `blocked` survive reloads and later activity. After
 checking transfer history, the user can choose “已核实，跳过本轮”. Under the
