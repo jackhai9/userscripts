@@ -151,6 +151,9 @@ test('user keeps an externally changed price and submits nothing when the supple
   });
   await page.clock.runFor(3000);
   await page.evaluate(() => window.__FRAME_OBSERVATION_HOST__.release());
+  // The safe failure re-reads positions over the network before reporting; the status proves the task
+  // ended, so the advance below delivers the panel render that removes Stop.
+  await expect(page.locator(STATUS)).toContainText('价格框未同步');
   await page.clock.runFor(1000);
 
   // Then the bounded observation refuses submission and preserves the external price.
