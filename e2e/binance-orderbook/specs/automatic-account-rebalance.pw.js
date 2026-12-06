@@ -491,6 +491,63 @@ test('user restores the complete allocation after a loss only once per empty epi
   expect(transfers(api)).toHaveLength(2);
 });
 
+/** A held response that the scenario releases explicitly; `seen` resolves once the request arrives. */
+function heldResponse() {
+  let release;
+  let markSeen;
+  const released = new Promise(resolve => { release = resolve; });
+  const seen = new Promise(resolve => { markSeen = resolve; });
+  return { released, seen, release, markSeen };
+}
+
+test('user keeps a pending qualification when the activity observation ends during it', async ({ page }) => {
+  // Given an already balanced account whose automatic episode has been consumed once.
+  const api = createAccountRebalanceApi(TARGET);
+  await openAutomatic(page, api);
+  await becomeFlat(page);
+  await expectAutomaticStatus(page, '自动再平衡：无需划转');
+
+  // When a reload with orders starts the activity observation and its final identity read is held,
+  const observationIdentity = heldResponse();
+  const qualificationPositions = heldResponse();
+  let identityReadsAfterReload = 0;
+  let holdNextPositions = false;
+  await page.route('https://www.binance.com' + ACCOUNT_PATHS.identity, async route => {
+    identityReadsAfterReload += 1;
+    if (identityReadsAfterReload === 2) {
+      observationIdentity.markSeen();
+      await observationIdentity.released;
+    }
+    await route.fallback();
+  });
+  await page.route('https://www.binance.com' + ACCOUNT_PATHS.positions, async route => {
+    if (holdNextPositions) {
+      holdNextPositions = false;
+      qualificationPositions.markSeen();
+      await qualificationPositions.released;
+    }
+    await route.fallback();
+  });
+  await reloadPageWithCoverage(page);
+  await observationIdentity.seen;
+  // the account becomes flat and its qualification waits for the position response,
+  await page.evaluate(() => window.__BINANCE_FIXTURE__.setOrders([]));
+  holdNextPositions = true;
+  await page.clock.runFor(32);
+  await page.clock.runFor(2000);
+  await qualificationPositions.seen;
+  // and the observation completes before that response arrives.
+  observationIdentity.release();
+  await page.evaluate(() => navigator.locks.request('userscripts:usdt-account-operation:v1', { mode: 'exclusive' }, () => {}));
+  qualificationPositions.release();
+
+  // Then the pending qualification still reports the consumed episode without another window or transfer.
+  await expectAutomaticStatus(page, '本轮不再自动执行账户再平衡');
+  expect(await episodeRecords(page)).toEqual([{ version: 1, status: 'consumed' }]);
+  expect(transfers(api)).toEqual([]);
+  expect(api.snapshot().balances).toEqual(TARGET);
+});
+
 test('user sees a localized no-transfer result for an already balanced automatic episode', async ({ page }) => {
   // Given all three accounts already hold the exact full allocation.
   const api = createAccountRebalanceApi(TARGET);
