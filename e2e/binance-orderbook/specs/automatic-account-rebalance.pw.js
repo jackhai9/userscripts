@@ -113,6 +113,47 @@ test('user sees a localized account lock refusal without starting an order', asy
   }
 });
 
+test('user sees this tab named when its own automatic rebalance refuses a ladder', async ({ page }) => {
+  // Given this tab's automatic rebalance holds the account lock while its first transfer response is pending.
+  const api = createAccountRebalanceApi(EXCESS);
+  const { errors } = await openAutomatic(page, api);
+  let releaseTransfer;
+  const transferResponse = new Promise(resolve => { releaseTransfer = resolve; });
+  await page.route('https://www.binance.com' + ACCOUNT_PATHS.transfer, async route => {
+    await transferResponse;
+    await route.fallback();
+  });
+  try {
+    await becomeFlat(page);
+    await expectAutomaticStatus(page, '自动再平衡中 · 1/2 笔');
+
+    // When the user requests a ladder during that transfer.
+    await page.getByRole('button', { name: '阶梯开多', exact: true }).click();
+
+    // Then the refusal names this tab's rebalance instead of another tab, and no order starts.
+    const status = page.locator('#jh-binance-ladder-status');
+    await expect(status).toHaveText('账户操作已阻止：本页正在进行账户再平衡');
+    await expect(status).toHaveAttribute('title', '账户操作已阻止：本页正在进行账户再平衡');
+    expect((await readFixtureState(page)).events.filter(e => /order-submitted|cancel-requested/.test(e.type))).toEqual([]);
+
+    // When the page switches to English while the refusal is shown.
+    await switchLocale(page, 'en');
+
+    // Then the refusal and its tooltip translate.
+    await expect(status).toHaveText('Account operation blocked: this tab is rebalancing the account');
+    await expect(status).toHaveAttribute('title', 'Account operation blocked: this tab is rebalancing the account');
+  } finally {
+    releaseTransfer();
+  }
+
+  // When the held transfer response is delivered.
+  await expect.poll(() => transfers(api).length).toBe(1);
+
+  // Then the refused ladder still has not traded.
+  expect((await readFixtureState(page)).events.filter(e => /order-submitted|cancel-requested/.test(e.type))).toEqual([]);
+  expect(errors).toEqual([]);
+});
+
 test('user sees automatic rebalance status through SPA locale changes without repeating transfers', async ({ page }) => {
   // Given a Chinese account page with an external transfer response held pending.
   const api = createAccountRebalanceApi(EXCESS);
