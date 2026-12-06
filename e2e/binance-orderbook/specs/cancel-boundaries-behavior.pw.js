@@ -74,6 +74,9 @@ test('user keeps all orders when the current-orders tab is missing', async ({ pa
 
   // When the user requests cancellation and the bounded restoration lookup expires.
   await page.locator(CANCEL).click();
+  // The account lock is granted outside the page clock; the status proves the task started its
+  // bounded restoration lookup, so the advance below covers that whole deadline.
+  await expect(page.locator(STATUS)).toHaveText('未能打开当前委托');
   await page.clock.runFor(2300);
 
   // Then the panel reports the missing tab without opening confirmation or changing account state.
