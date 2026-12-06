@@ -538,7 +538,7 @@ test('user keeps a pending qualification when the activity observation ends duri
   await qualificationPositions.seen;
   // and the observation completes before that response arrives.
   observationIdentity.release();
-  await page.evaluate(() => navigator.locks.request('userscripts:usdt-account-operation:v1', { mode: 'exclusive' }, () => {}));
+  await settleAccountObservations(page);
   qualificationPositions.release();
 
   // Then the pending qualification still reports the consumed episode without another window or transfer.
@@ -812,6 +812,47 @@ test('user qualifies again only after independently verified new account activit
   await becomeFlat(page);
 
   // Then this distinct empty episode performs its own single allocation.
+  await expect.poll(() => transfers(api).length).toBe(4);
+  await expect.poll(() => episodes(page)).toEqual(['consumed']);
+  expect(api.snapshot().balances).toEqual(TARGET);
+});
+
+test('user qualifies again when brief verified activity ends during its observation', async ({ page }) => {
+  // Given the first automatic episode has completed both transfers.
+  const api = createAccountRebalanceApi(EXCESS);
+  await openAutomatic(page, api);
+  await becomeFlat(page);
+  await expect.poll(() => episodeRecords(page)).toEqual([
+    { version: 1, status: 'consumed', outcome: 'automatic_completed' },
+  ]);
+  expect(transfers(api)).toHaveLength(2);
+
+  // When a new order is verified by the activity observation and its final identity read is held,
+  const finalIdentity = heldResponse();
+  let identityReads = 0;
+  await page.route('https://www.binance.com' + ACCOUNT_PATHS.identity, async route => {
+    identityReads += 1;
+    if (identityReads === 2) {
+      finalIdentity.markSeen();
+      await finalIdentity.released;
+    }
+    await route.fallback();
+  });
+  api.setOrders({ basic: [{ symbol: 'BTCUSDT' }], conditional: [] });
+  await page.evaluate(orders => window.__BINANCE_FIXTURE__.setOrders(orders), ORDER_SETS.other);
+  await page.clock.runFor(32);
+  await finalIdentity.seen;
+  // the order is cancelled and the account becomes flat before that observation completes,
+  api.setOrders({ basic: [], conditional: [] });
+  api.setBalances(EXCESS);
+  await page.evaluate(() => window.__BINANCE_FIXTURE__.setOrders([]));
+  finalIdentity.release();
+  await settleAccountObservations(page);
+  // and the account stays flat for the full qualification window.
+  await page.clock.runFor(32);
+  await page.clock.runFor(2000);
+
+  // Then the verified activity rearms the episode and the new empty episode performs its own allocation.
   await expect.poll(() => transfers(api).length).toBe(4);
   await expect.poll(() => episodes(page)).toEqual(['consumed']);
   expect(api.snapshot().balances).toEqual(TARGET);

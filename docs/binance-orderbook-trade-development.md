@@ -802,7 +802,11 @@ used to cause incidentally. A finished observation restarts the flat window only
 when no qualification timer or check is pending: a pending qualification reads the
 episode under the exclusive lock after the observation releases its shared lock, so
 restarting it would only cancel that check and add another window (this race kept
-reloaded CI scenarios on the waiting status under a paused clock). Each new
+reloaded CI scenarios on the waiting status under a paused clock). A verified
+nonflat snapshot rearms the episode even when the account flattens before the
+observation finishes; earlier releases discarded it whenever the local qualification
+window changed, so brief activity (an order cancelled or a position closed within the
+observation's requests) left the next empty episode reporting `notRepeated`. Each new
 `in_flight` marker carries a unique attempt ID and is persisted before the transfer
 POST. Both `in_flight` and `blocked` survive reloads and later activity. After
 checking transfer history, the user can choose “已核实，跳过本轮”. Under the
