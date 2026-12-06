@@ -3,7 +3,7 @@
 // @namespace    binance.orderbook.trade
 // @icon         data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2064%2064%22%3E%3Crect%20width%3D%2264%22%20height%3D%2264%22%20rx%3D%2214%22%20fill%3D%22%23f0b90b%22%2F%3E%3Ctext%20x%3D%2232%22%20y%3D%2249%22%20text-anchor%3D%22middle%22%20font-family%3D%22Arial%2C%20sans-serif%22%20font-size%3D%2242%22%20font-weight%3D%22800%22%20fill%3D%22%23111827%22%3EJ%3C%2Ftext%3E%3C%2Fsvg%3E
 // @icon64       data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2064%2064%22%3E%3Crect%20width%3D%2264%22%20height%3D%2264%22%20rx%3D%2214%22%20fill%3D%22%23f0b90b%22%2F%3E%3Ctext%20x%3D%2232%22%20y%3D%2249%22%20text-anchor%3D%22middle%22%20font-family%3D%22Arial%2C%20sans-serif%22%20font-size%3D%2242%22%20font-weight%3D%22800%22%20fill%3D%22%23111827%22%3EJ%3C%2Ftext%3E%3C%2Fsvg%3E
-// @version      2.7.289
+// @version      2.7.290
 // @author       jackhai9
 // @description  单击订单簿价格，按当前开仓/平仓 tab 自动填数量并执行下单，内置数量倍率面板
 // @match        https://www.binance.com/*/futures/*
@@ -7865,6 +7865,7 @@
       ["只做 Maker 未生效，请刷新页面后重试", "Post Only is not active; refresh the page and try again"],
       ["未识别价格精度", "Price precision not recognized"],
       ["重挂前价格精度已变化，已停止", "Precision changed before replacement; stopped"],
+      ["开始前价格精度已变化，已停止", "Precision changed before start; stopped"],
       ["读取交易规则时价格精度已变化，已停止", "Precision changed while reading trading rules; stopped"],
       ["读取下单数量时比例、笔数或间距已变化", "Ratio, orders, or gap changed while reading order quantity"],
       ["盘口已刷新，未读取到对手盘价格", "Order book refreshed, but the opposite-side price is unavailable"],
@@ -7971,6 +7972,7 @@
       ["运行中的阶梯任务缺少动作类型", "The running ladder task has no action type"],
       ["连续交易仅支持阶梯平仓", "Continuous trading supports ladder close only"],
       ["重挂前交易对已变化，已停止", "Symbol changed before replacement; stopped"],
+      ["开始前交易对已变化，已停止", "Symbol changed before start; stopped"],
       ["重挂前开仓/平仓模式已变化，已停止", "Trade mode changed before replacement; stopped"],
       ["钱包余额接口数据格式异常", "Wallet balance API returned an unexpected format"],
       ["钱包余额接口返回失败", "Wallet balance API returned a failure"],
@@ -9480,8 +9482,12 @@
       if (!spec) throw new Error("未知阶梯动作");
       const startSymbol = getCurrentSymbol();
       if (!startSymbol) throw new Error("未识别当前交易对");
+      const clickedContext = expectedContext?.stage === "start";
+      if (clickedContext && (!expectedContext.symbol || !expectedContext.precision)) {
+        throw new Error("Ladder start context requires the clicked symbol and precision");
+      }
       if (expectedContext?.symbol && startSymbol !== expectedContext.symbol) {
-        throw new Error("重挂前交易对已变化，已停止");
+        throw new Error(clickedContext ? "开始前交易对已变化，已停止" : "重挂前交易对已变化，已停止");
       }
       if (expectedContext?.mode && spec.mode !== expectedContext.mode) {
         throw new Error("重挂前开仓/平仓模式已变化，已停止");
@@ -9507,7 +9513,7 @@
       if (expectedContext?.precision && startPrecision !== expectedContext.precision) {
         throw createContinuousRecoverableLadderError(
           "precision_changed",
-          "重挂前价格精度已变化，已停止"
+          clickedContext ? "开始前价格精度已变化，已停止" : "重挂前价格精度已变化，已停止"
         );
       }
       const postOnlyReady = await ensurePostOnlyOrderType();
@@ -10814,6 +10820,14 @@
         );
         return { status: "not_started" };
       }
+      const actionPrecision = readCurrentOrderbookPrecisionValue();
+      if (!actionPrecision) {
+        setStartStatus(
+          localizedActionStatus(spec.statusLabel, "尚未开始：未识别价格精度", " not started: price precision not recognized"),
+          localizedText("尚未开始 · 未识别价格精度", "Not started · Price precision not recognized")
+        );
+        return { status: "not_started" };
+      }
       ladderStopRequested = false;
       if (!continuousSession) latestTakerStats = createTakerStats({ label: spec.statusLabel, positionSide: spec.side });
       const abortController = new AbortController();
@@ -10838,7 +10852,7 @@
       activeLadderPanelContext = {
         mode: spec.mode,
         symbol: actionSymbol,
-        precision: readCurrentOrderbookPrecisionValue()
+        precision: actionPrecision
       };
       const feedbackStartedAt = performance.now();
       setExecutionStatus(
@@ -10869,7 +10883,8 @@
               allowReduceOnlyRecovery: continuousSession && spec.mode === "CLOSE",
               chartSaveController,
               chartSaveRound,
-              takerBudget
+              takerBudget,
+              startContext: { stage: "start", symbol: actionSymbol, precision: actionPrecision }
             }
           );
         } finally {
@@ -11155,6 +11170,15 @@
         throwIfAborted(abortController.signal);
         while (true) {
           throwIfAborted(abortController.signal);
+          if (!isCurrentObservedSymbol(actionSymbol)) {
+            setContinuousLadderProgressStatus(
+              spec.statusLabel,
+              "stopped",
+              continuousProgress,
+              getContinuousLadderStopReason("symbol_changed")
+            );
+            return { status: "stopped", reason: "symbol_changed" };
+          }
           const outcome = await startLadder(
             actionType,
             continuousProgress,
@@ -13127,12 +13151,13 @@
       if (options?.allowReduceOnlyRecovery === true && getLadderActionSpec2(actionType)?.mode === "CLOSE") {
         return runContinuousCloseLadderPlan(actionType, progress, setExecutionStatus, abortSignal, options);
       }
-      let replacementContext = null;
+      if (options?.startContext?.stage !== "start") throw new Error("Single ladder requires its clicked context");
+      let expectedContext = options.startContext;
       for (let attempt = 0; attempt < 2; attempt += 1) {
         throwIfAborted(abortSignal);
         let plan = null;
         try {
-          plan = await buildLadderPlan(actionType, replacementContext, abortSignal);
+          plan = await buildLadderPlan(actionType, expectedContext, abortSignal);
           setLadderPlannedOrders(progress, plan.orders.length);
           throwIfAborted(abortSignal);
           setExecutionStatus(formatLadderPlanStatus(plan), formatLadderPlanDetail(plan));
@@ -13152,7 +13177,7 @@
             formatOpenOrdersReplacementStatus(replacementPlan),
             formatOpenOrdersReplacementDetail(replacementPlan)
           );
-          replacementContext = createLadderExpectedContext(replacementPlan);
+          expectedContext = createLadderExpectedContext(replacementPlan);
           const result = await cancelCurrentSymbolOpenOrdersForPlan(
             replacementPlan,
             progress,
