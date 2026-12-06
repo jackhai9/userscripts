@@ -618,3 +618,50 @@ test('user retains a newly selected Conditional tab while the cancelled batch is
   expect(state.events.filter(({ type }) => type === 'order-submitted')).toEqual([]);
   expect(host.errors).toEqual([]);
 });
+
+test('user restarts a replaced close ladder from the book after its own makers were cancelled', async ({ page }) => {
+  // Given an older close-short order still occupies closable quantity and Binance lists each new maker first.
+  const older = {
+    id: 'older-close', symbol: CURRENT_SYMBOL, kind: 'basic', side: '平空', price: '70', quantity: '0.2',
+    orderId: 2001, clientOrderId: 'older-close-client',
+  };
+  const scenario = createCancelScenario({
+    positions: [{ symbol: CURRENT_SYMBOL, side: 'SHORT', quantity: '100' }],
+    orders: [older],
+    ui: { tradeMode: 'CLOSE', orderbookPrecision: '0.1' },
+  });
+  const { errors } = await openUserscriptScenario(page, scenario, { replacementStream: true });
+  let submissions = 0;
+  await page.route('**/bapi/futures/v1/private/future/order/place-order', async (route) => {
+    submissions += 1;
+    const body = route.request().postDataJSON();
+    if (submissions === 4) {
+      await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({
+        success: false, code: '90802022', message: 'Reduce-only order failed',
+      }) });
+      return;
+    }
+    scenario.orders.unshift({
+      id: 'maker-' + submissions, symbol: CURRENT_SYMBOL, kind: 'basic', side: '平空', price: String(body.price),
+      quantity: String(body.quantity), orderId: 3000 + submissions, clientOrderId: body.newClientOrderId,
+    });
+    await page.evaluate(orders => window.__BINANCE_FIXTURE__.setOrders(orders), scenario.orders);
+    await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ success: true }) });
+  });
+
+  // When the fourth maker hits a reduce-only conflict and the replacement cancels the newest rows first.
+  await page.locator('[data-ladder-action="CLOSE_SHORT"]').click();
+  const status = page.locator('#jh-binance-ladder-status');
+  await expect(status).toContainText('已完成', { timeout: 12000 });
+
+  // Then the round's own makers and the older order are cancelled, and the rebuilt plan starts from the book again.
+  const state = await readFixtureState(page);
+  expect(state.events.filter(({ type }) => type === 'row-cancel-cleared').map(({ orderId }) => orderId))
+    .toEqual(['maker-3', 'maker-2', 'maker-1', 'older-close']);
+  expect(state.events.filter(({ type }) => type === 'order-submitted').map(({ price }) => price)).toEqual([
+    '80.9', '80.4', '79.9', '79.4',
+    '80.9', '80.4', '79.9', '79.4', '78.9',
+  ]);
+  await expect(status).toContainText('已挂 5/5');
+  expect(errors).toEqual([]);
+});

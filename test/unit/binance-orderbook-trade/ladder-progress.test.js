@@ -15,6 +15,8 @@ import {
   formatInterruptedLadderProgress,
   formatPositionClosedLadderProgress,
   formatStoppedLadderProgress,
+  getLadderReferenceMakerPrice,
+  recordLadderAcknowledgedMaker,
   recordLadderCancelledOrder,
   recordLadderSubmittedOrder,
   setLadderPlannedOrders,
@@ -51,11 +53,11 @@ test("user sees that stopped ladder status reports confirmed submitted and cance
   recordLadderSubmittedOrder(progress);
   recordLadderSubmittedOrder(progress);
   // When the progress snapshot or status is produced
-  recordLadderCancelledOrder(progress);
+  recordLadderCancelledOrder(progress, null);
 
   // Then sees that stopped ladder status reports confirmed submitted and cancelled orders
   assert.deepEqual(progress, {
-    lastMakerPrice: null,
+    makers: [],
     submittedOrders: 2,
     cancelledOrders: 1,
     plannedOrders: 5,
@@ -96,7 +98,7 @@ test("user sees that stopped ladder status omits counters for actions that did n
   );
 
   const cancelledOnly = createLadderProgress();
-  recordLadderCancelledOrder(cancelledOnly);
+  recordLadderCancelledOrder(cancelledOnly, null);
   assert.equal(
     zh(formatStoppedLadderProgress('阶梯开多', cancelledOnly)),
     '阶梯开多已停止 · 已撤 1 笔',
@@ -119,7 +121,7 @@ test("user sees that completed ladder status names the action and confirmed resu
   const progressWithCancellation = createLadderProgress();
   setLadderPlannedOrders(progressWithCancellation, 5);
   for (let index = 0; index < 5; index += 1) recordLadderSubmittedOrder(progressWithCancellation);
-  recordLadderCancelledOrder(progressWithCancellation);
+  recordLadderCancelledOrder(progressWithCancellation, null);
   assert.equal(
     zh(formatCompletedLadderProgress('阶梯平空', 5, 5, progressWithCancellation)),
     '阶梯平空已完成 · 已挂 5/5 笔 · 已撤 1 笔',
@@ -131,7 +133,7 @@ test("user sees that confirmed flat position is an ended business outcome with r
   const progress = createLadderProgress();
   setLadderPlannedOrders(progress, 3);
   // When the progress snapshot or status is produced
-  recordLadderCancelledOrder(progress);
+  recordLadderCancelledOrder(progress, null);
 
   // Then sees that confirmed flat position is an ended business outcome with retained progress
   assert.equal(
@@ -146,7 +148,7 @@ test("user sees that failed and interrupted ladder statuses retain confirmed pro
   setLadderPlannedOrders(progress, 5);
   recordLadderSubmittedOrder(progress);
   // When the progress snapshot or status is produced
-  recordLadderCancelledOrder(progress);
+  recordLadderCancelledOrder(progress, null);
 
   // Then sees that failed and interrupted ladder statuses retain confirmed progress
   assert.equal(
@@ -190,7 +192,7 @@ test("user sees that ladder progress rejects invalid counters instead of masking
   // Then sees that ladder progress rejects invalid counters instead of masking them
   assert.match(observedFailure.message, /阶梯进度状态无效/);
   assert.throws(
-    () => recordLadderCancelledOrder({ submittedOrders: 0, cancelledOrders: 1.5 }),
+    () => recordLadderCancelledOrder({ makers: [], submittedOrders: 0, cancelledOrders: 1.5 }, null),
     /阶梯进度状态无效/,
   );
   assert.throws(
@@ -223,9 +225,9 @@ test("user sees that a replacement plan resets only the ratio numerator and reta
   setLadderPlannedOrders(progress, 5);
   recordLadderSubmittedOrder(progress);
   recordLadderSubmittedOrder(progress);
-  recordLadderCancelledOrder(progress);
-  recordLadderCancelledOrder(progress);
-  progress.lastMakerPrice = '101';
+  recordLadderCancelledOrder(progress, null);
+  recordLadderCancelledOrder(progress, null);
+  recordLadderAcknowledgedMaker(progress, { price: '101', clientOrderId: 'web_1' });
 
   setLadderPlannedOrders(progress, 3);
   // When the progress snapshot or status is produced
@@ -237,7 +239,7 @@ test("user sees that a replacement plan resets only the ratio numerator and reta
     '阶梯平空已停止 · 已挂 1/3 笔 · 已撤 2 笔',
   );
   assert.deepEqual(progress, {
-    lastMakerPrice: '101',
+    makers: [{ price: '101', clientOrderId: 'web_1' }],
     submittedOrders: 3,
     cancelledOrders: 2,
     plannedOrders: 3,
@@ -251,7 +253,7 @@ test("user sees that ladder progress renders the same result data in English", (
   setLadderPlannedOrders(progress, 3);
   recordLadderSubmittedOrder(progress);
   // When the progress snapshot or status is produced
-  recordLadderCancelledOrder(progress);
+  recordLadderCancelledOrder(progress, null);
 
   // Then sees that ladder progress renders the same result data in English
   assert.equal(
@@ -262,4 +264,66 @@ test("user sees that ladder progress renders the same result data in English", (
     )),
     'Close Short failed: Placed 1/3 · Cancelled 1 · Quantity input did not stabilize',
   );
+});
+
+test('user follows the outermost maker this round still has open', () => {
+  // Given three acknowledged bid makers and one ask maker progress
+  const bids = createLadderProgress();
+  for (const [price, clientOrderId] of [['80.9', 'web_1'], ['80.4', 'web_2'], ['79.9', 'web_3']]) {
+    recordLadderAcknowledgedMaker(bids, { price, clientOrderId });
+  }
+  const asks = createLadderProgress();
+  recordLadderAcknowledgedMaker(asks, { price: '81.1', clientOrderId: 'web_a' });
+  recordLadderAcknowledgedMaker(asks, { price: '81.6', clientOrderId: 'web_b' });
+
+  // When an unrelated order and then a middle maker are cancelled
+  recordLadderCancelledOrder(bids, 'older-close-client');
+  const afterUnrelated = getLadderReferenceMakerPrice(bids, 'BID');
+  recordLadderCancelledOrder(bids, 'web_2');
+  const afterMiddle = getLadderReferenceMakerPrice(bids, 'BID');
+
+  // Then the reference stays on the outermost open maker in each direction
+  assert.deepEqual([afterUnrelated, afterMiddle, getLadderReferenceMakerPrice(asks, 'ASK')], ['79.9', '79.9', '81.6']);
+  assert.equal(bids.cancelledOrders, 2);
+});
+
+test('user falls back to the next open maker and then to the book as makers are cancelled', () => {
+  // Given two acknowledged bid makers
+  const progress = createLadderProgress();
+  recordLadderAcknowledgedMaker(progress, { price: '80.9', clientOrderId: 'web_1' });
+  recordLadderAcknowledgedMaker(progress, { price: '80.4', clientOrderId: 'web_2' });
+
+  // When the outermost maker is cancelled, and then the remaining one
+  recordLadderCancelledOrder(progress, 'web_2');
+  const afterOutermost = getLadderReferenceMakerPrice(progress, 'BID');
+  recordLadderCancelledOrder(progress, 'web_1');
+
+  // Then the reference moves inward and finally clears so the next plan starts from the book
+  assert.equal(afterOutermost, '80.9');
+  assert.equal(getLadderReferenceMakerPrice(progress, 'BID'), null);
+});
+
+test('user rejects a maker without a usable client order ID or price', () => {
+  // Given a progress with one acknowledged maker
+  const progress = createLadderProgress();
+  recordLadderAcknowledgedMaker(progress, { price: '80.9', clientOrderId: 'web_1' });
+
+  // When invalid makers or cancellation identities are recorded
+  const errors = [
+    () => recordLadderAcknowledgedMaker(progress, { price: '80.4', clientOrderId: 'web_1' }),
+    () => recordLadderAcknowledgedMaker(progress, { price: '80.4', clientOrderId: null }),
+    () => recordLadderAcknowledgedMaker(progress, { price: '0', clientOrderId: 'web_2' }),
+    () => recordLadderCancelledOrder(progress, ''),
+    () => getLadderReferenceMakerPrice(progress, 'MID'),
+  ].map((run) => captureThrownError(run).message);
+
+  // Then each is refused and the recorded maker is unchanged
+  assert.deepEqual(errors, [
+    '阶梯挂单客户端订单编号重复',
+    '阶梯挂单缺少客户端订单编号',
+    '阶梯挂单价格无效',
+    '已撤订单客户端编号无效',
+    'Unknown ladder price side: MID',
+  ]);
+  assert.deepEqual(progress.makers, [{ price: '80.9', clientOrderId: 'web_1' }]);
 });

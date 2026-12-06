@@ -127,7 +127,9 @@ export function matchPlaceOrderRequest(bodyText, expected) {
   if (!body || typeof body !== 'object' || Array.isArray(body)) return { ok: false, reason: 'body' };
   if (expected.kind === 'maker') {
     if (body.type === 'MARKET') return { ok: false, reason: 'type' };
-    return { ok: true, clientOrderId: typeof body.newClientOrderId === 'string' ? body.newClientOrderId : null };
+    // The round tracks each maker by this ID to tell which of its makers a replacement cancelled.
+    if (typeof body.newClientOrderId !== 'string' || body.newClientOrderId.length === 0) return { ok: false, reason: 'clientOrderId' };
+    return { ok: true, clientOrderId: body.newClientOrderId };
   }
   if (expected.kind !== 'taker') throw new Error(`Unknown place-order expectation: ${expected.kind}`);
   if (body.type !== 'MARKET') return { ok: false, reason: 'type' };
