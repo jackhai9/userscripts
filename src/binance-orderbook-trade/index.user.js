@@ -3,7 +3,7 @@
 // @namespace    binance.orderbook.trade
 // @icon         data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2064%2064%22%3E%3Crect%20width%3D%2264%22%20height%3D%2264%22%20rx%3D%2214%22%20fill%3D%22%23f0b90b%22%2F%3E%3Ctext%20x%3D%2232%22%20y%3D%2249%22%20text-anchor%3D%22middle%22%20font-family%3D%22Arial%2C%20sans-serif%22%20font-size%3D%2242%22%20font-weight%3D%22800%22%20fill%3D%22%23111827%22%3EJ%3C%2Ftext%3E%3C%2Fsvg%3E
 // @icon64       data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2064%2064%22%3E%3Crect%20width%3D%2264%22%20height%3D%2264%22%20rx%3D%2214%22%20fill%3D%22%23f0b90b%22%2F%3E%3Ctext%20x%3D%2232%22%20y%3D%2249%22%20text-anchor%3D%22middle%22%20font-family%3D%22Arial%2C%20sans-serif%22%20font-size%3D%2242%22%20font-weight%3D%22800%22%20fill%3D%22%23111827%22%3EJ%3C%2Ftext%3E%3C%2Fsvg%3E
-// @version      2.7.292
+// @version      2.7.293
 // @author       jackhai9
 // @description  单击订单簿价格，按当前开仓/平仓 tab 自动填数量并执行下单，内置数量倍率面板
 // @match        https://www.binance.com/*/futures/*
@@ -1350,6 +1350,7 @@ const hasCancellationAccountStream = installOrderSoundScope(
     [/^提交前(.+)按钮状态已变化，已停止$/, (m) => `${statusTermEn(m[1])} button changed before submission; stopped`],
     [/^未找到可用(.+)动作$/, (m) => `No available ${statusTermEn(m[1])} action`],
     [/^交易对已变化，点击时 (.+)，当前 (.+)$/, (m) => `Symbol changed: ${m[1]} when clicked, ${m[2]} now`],
+    [/^撤单未执行：交易对已变化，点击时 (.+)，当前 (.+)$/, (m) => `Cancellation not started: symbol changed, ${m[1]} when clicked, ${m[2]} now`],
     [/^价格框未同步，(.+?) (\S+)，当前提交价 (.*)$/, (m) => `Price input did not sync: ${statusTermEn(m[1])} ${m[2]}, submitted price ${m[3]}`],
     [/^数量框未同步，(.+?) (\S+)，当前提交量 (.*)$/, (m) => `Quantity input did not sync: ${statusTermEn(m[1])} ${m[2]}, submitted quantity ${m[3]}`],
     [/^盘口已移动，买单 (\S+) 可能吃单，对手卖一 (\S+)$/, (m) => `Order book moved: buy order ${m[1]} could take liquidity at best ask ${m[2]}`],
@@ -6578,12 +6579,16 @@ const hasCancellationAccountStream = installOrderSoundScope(
     });
   }
 
-  async function runCancelCurrentSymbolOpenOrders(options = null) {
+  /** `symbol` is the contract the user clicked under; the lock may be granted after the page switched. */
+  async function runCancelCurrentSymbolOpenOrders(symbol, options = null) {
     const { waitUntilCleared = false } = options || {};
-    const symbol = getCurrentSymbol();
-    if (!symbol) {
-      setLadderStatus(localizedText("未识别当前交易对", "Current symbol not recognized"));
-      return { ok: false, status: 'no_symbol', message: '未识别当前交易对' };
+    const currentSymbol = getCurrentSymbol();
+    if (currentSymbol !== symbol) {
+      const clickedBaseAsset = formatStatusBaseAsset(symbol);
+      const currentBaseAsset = currentSymbol ? formatStatusBaseAsset(currentSymbol) : '未知';
+      const message = `撤单未执行：交易对已变化，点击时 ${clickedBaseAsset}，当前 ${currentBaseAsset}`;
+      setLadderStatus(message);
+      return { ok: false, status: 'symbol_changed', message };
     }
     if (!isCurrentObservedSymbol(symbol)) {
       const message = '交易对正在切换';
@@ -6905,10 +6910,17 @@ const hasCancellationAccountStream = installOrderSoundScope(
   }
 
   async function cancelCurrentSymbolOpenOrders(options = null) {
-    return withAccountOperationLock('shared', () => runCancelWithAccountLock(options));
+    // The cancellation stays scoped to the contract clicked under, which the later lock grant re-checks.
+    const symbol = getCurrentSymbol();
+    if (!isCurrentObservedSymbol(symbol)) {
+      const message = '交易对正在切换';
+      setLadderStatus(message);
+      return { ok: false, status: 'symbol_changing', message };
+    }
+    return withAccountOperationLock('shared', () => runCancelWithAccountLock(symbol, options));
   }
 
-  async function runCancelWithAccountLock(options = null) {
+  async function runCancelWithAccountLock(symbol, options = null) {
     if (cancelCurrentSymbolOpenOrdersTask) return cancelCurrentSymbolOpenOrdersTask;
     if (singleOrderTask) {
       return { ok: false, status: 'single_order_running', message: '单击下单处理中' };
@@ -6926,7 +6938,7 @@ const hasCancellationAccountStream = installOrderSoundScope(
     clearCancelNoOrdersFeedback();
     cancelCurrentSymbolOpenOrdersBlocksLadderActions = false;
     invalidateUsdtRebalanceEligibility();
-    const task = runCancelCurrentSymbolOpenOrders(options);
+    const task = runCancelCurrentSymbolOpenOrders(symbol, options);
     cancelCurrentSymbolOpenOrdersTask = task;
     scheduleRenderPanel();
     try {
@@ -10289,23 +10301,27 @@ const hasCancellationAccountStream = installOrderSoundScope(
       singleOrderTask = withAccountOperationLock('shared', async () => {
         singleOrderLockAcquired = true;
         invalidateUsdtRebalanceEligibility();
+        const assertClickedContext = () => {
+          const currentSymbol = getCurrentSymbol();
+          if (!isCurrentObservedSymbol(qtyPlan.symbol)) {
+            const clickedBaseAsset = formatStatusBaseAsset(qtyPlan.symbol);
+            const currentBaseAsset = currentSymbol ? formatStatusBaseAsset(currentSymbol) : '未知';
+            throw new Error(`交易对已变化，点击时 ${clickedBaseAsset}，当前 ${currentBaseAsset}`);
+          }
+          if (getActiveTradeMode() !== action.mode) {
+            throw new Error('开仓/平仓模式已变化，已停止提交');
+          }
+          if (readCurrentOrderbookPrecisionValue() !== qtyPlan.precision) {
+            throw new Error('价格精度已变化，已停止提交');
+          }
+        };
+        // The lock is granted in a later task; never write the clicked values into another contract's form.
+        assertClickedContext();
         await syncTradeInputs(clickedPrice, qtyPlan.qty, {
           priceLabel: '点击价',
           qtyLabel: '目标量',
         });
-
-        const currentSymbol = getCurrentSymbol();
-        if (!isCurrentObservedSymbol(qtyPlan.symbol)) {
-          const clickedBaseAsset = formatStatusBaseAsset(qtyPlan.symbol);
-          const currentBaseAsset = currentSymbol ? formatStatusBaseAsset(currentSymbol) : '未知';
-          throw new Error(`交易对已变化，点击时 ${clickedBaseAsset}，当前 ${currentBaseAsset}`);
-        }
-        if (getActiveTradeMode() !== action.mode) {
-          throw new Error('开仓/平仓模式已变化，已停止提交');
-        }
-        if (readCurrentOrderbookPrecisionValue() !== qtyPlan.precision) {
-          throw new Error('价格精度已变化，已停止提交');
-        }
+        assertClickedContext();
         const currentAction = resolveTradeAction();
         if (
           !currentAction ||

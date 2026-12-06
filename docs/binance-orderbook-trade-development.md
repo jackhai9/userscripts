@@ -791,8 +791,13 @@ precision); its first plan refuses either change with `开始前…已变化，�
 before any form write. A continuous session re-checks its clicked symbol
 immediately before each round, with no await in between, and stops with
 `交易对已切换`, because without a visible chart nothing else re-checks the symbol
-before the first round. Single orders already re-check symbol, mode, and precision
-inside the lock.
+before the first round. A single order re-checks its clicked symbol, mode, and precision
+inside the lock before writing the native form and again before submitting; a switch
+during the form write itself (up to two writes across a few frames) can still leave the
+clicked values in the new contract's form, and the pre-submit check refuses the order. Cancel
+current-symbol orders captures the observed clicked symbol and, if the page changed
+contract before the grant, refuses with `撤单未执行：交易对已变化…` before switching tabs,
+filters, or opening the native dialog.
 Native Binance actions,
 other browsers, and devices are outside this script lock's scope.
 
