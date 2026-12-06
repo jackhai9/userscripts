@@ -774,7 +774,9 @@ response, while other tabs had already rebalanced the account.
 All transfers hold the origin-wide exclusive Web Lock
 `userscripts:usdt-account-operation:v1`. Script single orders, cancellations,
 ladders, and whole continuous sessions hold that lock in shared mode. A busy
-lock refuses a new manual or trading action immediately instead of queuing a stale click. Background
+lock refuses a new manual or trading action immediately instead of queuing a stale click. A queued
+exclusive request also refuses it, so this tab's own rebalance blocks this tab's actions while queued or
+held; the refusal then reads `账户操作已阻止：本页正在进行账户再平衡` instead of blaming another tab. Background
 work that must not be lost waits instead: automatic qualification waits for the exclusive lock with an
 epoch-bound AbortSignal, then rechecks every precondition after acquisition, and the activity
 observation waits for the shared lock without reporting a busy account to the user.

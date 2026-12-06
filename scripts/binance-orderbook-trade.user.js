@@ -3,7 +3,7 @@
 // @namespace    binance.orderbook.trade
 // @icon         data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2064%2064%22%3E%3Crect%20width%3D%2264%22%20height%3D%2264%22%20rx%3D%2214%22%20fill%3D%22%23f0b90b%22%2F%3E%3Ctext%20x%3D%2232%22%20y%3D%2249%22%20text-anchor%3D%22middle%22%20font-family%3D%22Arial%2C%20sans-serif%22%20font-size%3D%2242%22%20font-weight%3D%22800%22%20fill%3D%22%23111827%22%3EJ%3C%2Ftext%3E%3C%2Fsvg%3E
 // @icon64       data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2064%2064%22%3E%3Crect%20width%3D%2264%22%20height%3D%2264%22%20rx%3D%2214%22%20fill%3D%22%23f0b90b%22%2F%3E%3Ctext%20x%3D%2232%22%20y%3D%2249%22%20text-anchor%3D%22middle%22%20font-family%3D%22Arial%2C%20sans-serif%22%20font-size%3D%2242%22%20font-weight%3D%22800%22%20fill%3D%22%23111827%22%3EJ%3C%2Ftext%3E%3C%2Fsvg%3E
-// @version      2.7.290
+// @version      2.7.291
 // @author       jackhai9
 // @description  单击订单簿价格，按当前开仓/平仓 tab 自动填数量并执行下单，内置数量倍率面板
 // @match        https://www.binance.com/*/futures/*
@@ -274,7 +274,8 @@
         "自动再平衡：Binance 请求超时，3 秒后重试",
         "Automatic USDT transfer: Binance request timed out; retrying in 3s"
       ),
-      accountBusy: localizedText("账户操作已阻止：其他标签页正在划转资金", "Account operation blocked: another tab is transferring funds")
+      accountBusy: localizedText("账户操作已阻止：其他标签页正在划转资金", "Account operation blocked: another tab is transferring funds"),
+      accountBusyThisTab: localizedText("账户操作已阻止：本页正在进行账户再平衡", "Account operation blocked: this tab is rebalancing the account")
     }),
     rebalanceErrors: freezeCopy({
       pageIneligible: localizedText("当前合约页面不符合账户划转条件", "Current futures page is not eligible for account transfers"),
@@ -7401,6 +7402,7 @@
     let usdtRebalanceTask = null;
     let automaticUsdtRebalanceObservationTask = null;
     let automaticUsdtRebalanceObservationRequested = false;
+    let ownExclusiveAccountOperationRequests = 0;
     let automaticUsdtRebalanceLockController = null;
     let automaticUsdtRebalanceStatusPending = false;
     let ladderPanelBodySignature = "";
@@ -10757,16 +10759,25 @@
     }
     async function withAccountOperationLock(mode, operation, { wait = false, signal, reportUnavailable = true } = {}) {
       if (!navigator.locks) throw new Error("Account operations require Web Locks");
-      return navigator.locks.request("userscripts:usdt-account-operation:v1", {
-        mode,
-        ...wait ? signal ? { signal } : {} : { ifAvailable: true }
-      }, async (lock) => {
-        if (!lock) {
-          if (reportUnavailable) setLadderStatus(PANEL_COPY.automaticRebalance.accountBusy);
-          return { status: "not_started" };
-        }
-        return operation();
-      });
+      const exclusive = mode === "exclusive";
+      if (exclusive) ownExclusiveAccountOperationRequests += 1;
+      try {
+        return await navigator.locks.request("userscripts:usdt-account-operation:v1", {
+          mode,
+          ...wait ? signal ? { signal } : {} : { ifAvailable: true }
+        }, async (lock) => {
+          if (!lock) {
+            if (reportUnavailable) {
+              const ownRebalance = ownExclusiveAccountOperationRequests > (exclusive ? 1 : 0);
+              setLadderStatus(ownRebalance ? PANEL_COPY.automaticRebalance.accountBusyThisTab : PANEL_COPY.automaticRebalance.accountBusy);
+            }
+            return { status: "not_started" };
+          }
+          return operation();
+        });
+      } finally {
+        if (exclusive) ownExclusiveAccountOperationRequests -= 1;
+      }
     }
     async function startLadder(actionType, continuousProgress = null, chartSaveController = null, unresolvedCapacityOrders = null, confirmedCancelledOrders = null, takerCarry = null) {
       const spec = getLadderActionSpec2(actionType);

@@ -96,6 +96,7 @@ export const PANEL_COPY = Object.freeze({
       'Automatic USDT transfer: Binance request timed out; retrying in 3s',
     ),
     accountBusy: localizedText('账户操作已阻止：其他标签页正在划转资金', 'Account operation blocked: another tab is transferring funds'),
+    accountBusyThisTab: localizedText('账户操作已阻止：本页正在进行账户再平衡', 'Account operation blocked: this tab is rebalancing the account'),
   }),
   rebalanceErrors: freezeCopy({
     pageIneligible: localizedText('当前合约页面不符合账户划转条件', 'Current futures page is not eligible for account transfers'),
