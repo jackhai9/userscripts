@@ -3,7 +3,7 @@
 // @namespace    binance.orderbook.trade
 // @icon         data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2064%2064%22%3E%3Crect%20width%3D%2264%22%20height%3D%2264%22%20rx%3D%2214%22%20fill%3D%22%23f0b90b%22%2F%3E%3Ctext%20x%3D%2232%22%20y%3D%2249%22%20text-anchor%3D%22middle%22%20font-family%3D%22Arial%2C%20sans-serif%22%20font-size%3D%2242%22%20font-weight%3D%22800%22%20fill%3D%22%23111827%22%3EJ%3C%2Ftext%3E%3C%2Fsvg%3E
 // @icon64       data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2064%2064%22%3E%3Crect%20width%3D%2264%22%20height%3D%2264%22%20rx%3D%2214%22%20fill%3D%22%23f0b90b%22%2F%3E%3Ctext%20x%3D%2232%22%20y%3D%2249%22%20text-anchor%3D%22middle%22%20font-family%3D%22Arial%2C%20sans-serif%22%20font-size%3D%2242%22%20font-weight%3D%22800%22%20fill%3D%22%23111827%22%3EJ%3C%2Ftext%3E%3C%2Fsvg%3E
-// @version      2.7.296
+// @version      2.7.297
 // @author       jackhai9
 // @description  单击订单簿价格，按当前开仓/平仓 tab 自动填数量并执行下单，内置数量倍率面板
 // @match        https://www.binance.com/*/futures/*
@@ -4671,6 +4671,13 @@ const hasCancellationAccountStream = installOrderSoundScope(
       return { status: 'not_started' };
     }
     const continuousSession = continuousProgress !== null;
+    if (continuousSession && (!unresolvedCapacityOrders || !confirmedCancelledOrders)) {
+      throw new Error('Continuous rounds require the session cancellation ledgers');
+    }
+    // A single click keeps its own ledgers: the close preflight and capacity recovery share the
+    // confirmed cancellations, so a row either already ended or cancelled is never clicked again.
+    const roundUnresolvedCapacityOrders = continuousSession ? unresolvedCapacityOrders : new Set();
+    const roundConfirmedCancelledOrders = continuousSession ? confirmedCancelledOrders : new Map();
     const setStartStatus = (singleStatus, continuousDetail) => {
       setLadderStatus(
         continuousSession
@@ -4780,9 +4787,9 @@ const hasCancellationAccountStream = installOrderSoundScope(
           setExecutionStatus,
           abortController.signal,
           {
-            allowMaxOpenOrdersRecovery: continuousSession && spec.mode === 'CLOSE',
-            unresolvedCapacityOrders,
-            confirmedCancelledOrders,
+            allowMaxOpenOrdersRecovery: spec.mode === 'CLOSE',
+            unresolvedCapacityOrders: roundUnresolvedCapacityOrders,
+            confirmedCancelledOrders: roundConfirmedCancelledOrders,
             allowReduceOnlyRecovery: continuousSession && spec.mode === 'CLOSE',
             chartSaveController,
             chartSaveRound,
@@ -7530,17 +7537,20 @@ const hasCancellationAccountStream = installOrderSoundScope(
         if (attempt === 0) {
           plan = await clearCloseOrdersBeforeLadder(
             actionType, plan, expectedContext, progress, setExecutionStatus, abortSignal,
+            options.confirmedCancelledOrders,
           );
         }
         setLadderPlannedOrders(progress, plan.orders.length);
         throwIfAborted(abortSignal);
         setExecutionStatus(formatLadderPlanStatus(plan), formatLadderPlanDetail(plan));
+        // One click frees order capacity at most once, as one continuous round does: the reduce-only
+        // replacement attempt that follows a rejected first attempt cannot recover capacity again.
         const execution = await executeLadderPlan(
           plan,
           progress,
           setExecutionStatus,
           abortSignal,
-          options,
+          { ...options, allowMaxOpenOrdersRecovery: options.allowMaxOpenOrdersRecovery && attempt === 0 },
         );
         return { plan, ...execution };
       } catch (e) {
@@ -7592,11 +7602,12 @@ const hasCancellationAccountStream = installOrderSoundScope(
    * the position. The rebuilt plan keeps the clicked settings and is capped by the position read after
    * the cancellations, which a fill in between may have reduced. An unreadable order count still checks.
    */
-  async function clearCloseOrdersBeforeLadder(actionType, plan, startContext, progress, setExecutionStatus, abortSignal) {
+  async function clearCloseOrdersBeforeLadder(
+    actionType, plan, startContext, progress, setExecutionStatus, abortSignal, confirmedCancelledOrders,
+  ) {
     if (plan.spec.mode !== 'CLOSE' || getOpenOrdersTabCount() === 0) return plan;
-    // Rows this check cancelled, or whose orders ended under it, can linger in the native list; they are
-    // excluded from every later pass instead of being counted or clicked again.
-    const confirmedCancelledOrders = new Map();
+    // Rows this check cancelled, or whose orders ended under it, can linger in the native list; the click's
+    // ledger excludes them from every later pass and from capacity recovery instead of counting or clicking them again.
     let changed = false;
     for (let pass = 0; ; pass += 1) {
       if (pass === CLOSE_ORDERS_PREFLIGHT_MAX_PASSES) throw new Error('已有同向平仓挂单持续变化，已停止');
