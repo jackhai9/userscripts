@@ -1,6 +1,7 @@
 import { test, expect } from '../test.js';
-import { OTHER_SYMBOL } from '../scenarios/cancel-current-symbol.js';
-import { readFixtureState } from '../helpers/userscript-page.js';
+import { CURRENT_SYMBOL, OTHER_SYMBOL, createCancelScenario } from '../scenarios/cancel-current-symbol.js';
+import { openUserscriptScenario, readFixtureState } from '../helpers/userscript-page.js';
+import { advanceClockUntil, installScenarioClock, pauseScenarioClock } from '../helpers/scenario-clock.js';
 import { STATUS, advanceTo, capacityOrders, capacityRejection, finishFirstRound, openCapacity, startContinuous } from '../helpers/order-capacity-scenario.js';
 
 test('user frees the fifty farthest slots only after all two hundred current orders render despite stale React event caches', async ({ page }) => {
@@ -395,3 +396,120 @@ for (const condition of ['loading', 'hasMore', 'previous symbol filter']) {
     expect(state.orders).toEqual(orders);
   });
 }
+
+const immediateSuccess = { outcome: 'success', delivery: 'immediate' };
+
+async function startOrdinaryClose(page) {
+  await page.locator('[data-ladder-action="CLOSE_SHORT"]').evaluate(button => button.click());
+}
+
+test('user frees the fifty farthest slots and completes an ordinary close ladder at the order cap', async ({ page }) => {
+  // Given sixty matching close orders and unrelated rows fill the symbol's order capacity.
+  const orders = capacityOrders(60);
+  const context = await openCapacity(page, orders, {
+    submitApiResponses: [capacityRejection, ...Array.from({ length: 5 }, () => immediateSuccess)],
+  });
+
+  // When an ordinary click starts a close-short ladder whose first maker is rejected for the order cap.
+  await startOrdinaryClose(page);
+  await advanceClockUntil(page, async () => (await page.locator(STATUS).textContent()).includes('已完成'),
+    'The ordinary close ladder must finish after freeing capacity', { step: 100 });
+  // The status proves the task ended; the advance delivers the panel render that removes Stop.
+  await page.clock.runFor(1_000);
+
+  // Then only the fifty farthest same-direction rows are cancelled and the same ladder resumes to completion.
+  const state = await readFixtureState(page);
+  const farthest = Array.from({ length: 50 }, (_, index) => 'same-' + (59 - index));
+  expect(state.events.filter(({ type }) => type === 'row-cancel-requested').map(({ orderId }) => orderId)).toEqual(farthest);
+  expect(state.orders).toEqual([...orders.slice(0, 10), ...orders.slice(60)]);
+  expect(state.events.filter(({ type }) => type === 'order-submit-api-success')).toHaveLength(5);
+  expect(state.events.filter(({ type }) => type === 'order-submitted')).toHaveLength(6);
+  expect(state.events.filter(({ type }) => type === 'cancel-requested')).toEqual([]);
+  await expect(page.locator(STATUS)).toContainText('已挂 5/5');
+  await expect(page.locator(STATUS)).toContainText('已撤 50');
+  await expect(page.locator('[data-ladder-stop]')).toHaveCount(0);
+  expect(context.errors).toEqual([]);
+});
+
+test('user stops an ordinary close ladder that reaches the order cap again after freeing slots once', async ({ page }) => {
+  // Given sixty matching close orders fill the capacity and the exchange keeps rejecting for the cap.
+  const orders = capacityOrders(60);
+  const context = await openCapacity(page, orders, {
+    submitApiResponses: [capacityRejection, capacityRejection, ...Array.from({ length: 5 }, () => immediateSuccess)],
+  });
+
+  // When an ordinary click starts the close-short ladder.
+  await startOrdinaryClose(page);
+  await advanceClockUntil(page, async () => (await page.locator(STATUS).textContent()).includes('失败'),
+    'The repeated capacity rejection must end the ordinary ladder', { step: 100 });
+
+  // Then capacity is freed only once in that click, and nothing else is cancelled or placed.
+  await expect(page.locator(STATUS)).toContainText('已释放挂单名额，但本轮仍达到最大下单限制');
+  const state = await readFixtureState(page);
+  expect(state.events.filter(({ type }) => type === 'row-cancel-requested')).toHaveLength(50);
+  expect(state.events.filter(({ type }) => type === 'order-submit-api-success')).toEqual([]);
+  expect(context.errors).toEqual([]);
+});
+
+test('user frees order capacity at most once per click when the reduce-only replacement then reaches the cap', async ({ page }) => {
+  // Given sixty matching close orders, a first maker rejected as a reduce-only conflict, and a replacement maker rejected for the cap.
+  const orders = capacityOrders(60);
+  const reduceOnly = { outcome: 'rejected', delivery: 'immediate', code: '90802022', message: 'Reduce only order rejected' };
+  const context = await openCapacity(page, orders, {
+    submitApiResponses: [reduceOnly, capacityRejection, ...Array.from({ length: 5 }, () => immediateSuccess)],
+  }, {}, { replacementStream: true });
+
+  // When an ordinary click starts the close-short ladder.
+  await startOrdinaryClose(page);
+  await advanceClockUntil(page, async () => (await page.locator(STATUS).textContent()).includes('失败'),
+    'The capacity rejection after the replacement must end the click', { step: 100 });
+
+  // Then only the replacement's own cancellation ran, and the capacity rejection was not recovered again.
+  await expect(page.locator(STATUS)).toContainText('90802025');
+  const state = await readFixtureState(page);
+  expect(state.events.filter(({ type }) => type === 'row-cancel-requested')).toHaveLength(1);
+  expect(state.events.filter(({ type }) => type === 'order-submit-api-success')).toEqual([]);
+  expect(context.errors).toEqual([]);
+});
+
+test('user never re-clicks a close order the preflight saw expire when the same click frees order capacity', async ({ page }) => {
+  // Given sixty matching close orders reserve a 60 short position, so the preflight must free the farthest one.
+  await installScenarioClock(page);
+  const orders = capacityOrders(60);
+  const scenario = createCancelScenario({
+    positions: [{ symbol: CURRENT_SYMBOL, side: 'SHORT', quantity: '60' }],
+    orders,
+    ui: { tradeMode: 'CLOSE', accountTab: 'openOrders', hideOtherSymbols: false },
+    host: { submitApiResponses: [capacityRejection, ...Array.from({ length: 5 }, () => immediateSuccess)] },
+  });
+  const context = await openUserscriptScenario(page, scenario, { replacementStream: true, holdRowCancelResponses: true });
+  await pauseScenarioClock(page);
+  const expired = orders.find(({ id }) => id === 'same-59');
+
+  // When that order expires before its preflight cancellation, its row lingers, and the first maker then hits the cap.
+  await startOrdinaryClose(page);
+  await advanceClockUntil(page, () => context.pendingCancelOrderIds().includes(expired.orderId),
+    'The preflight must select the farthest close order', { step: 100 });
+  context.publishTerminalUpdate({ s: expired.symbol, i: expired.orderId, c: expired.clientOrderId,
+    x: 'EXPIRED', X: 'EXPIRED', q: expired.quantity, z: '0', er: '4' });
+  context.releaseCancelResponse(expired.orderId, { status: 200, body: {
+    code: '90802011', message: '撤单失败，该委托单已经被撤销或者成交，请刷新您的委托列表', data: null, success: false,
+  } });
+  const released = new Set([expired.orderId]);
+  await advanceClockUntil(page, async () => {
+    for (const id of context.pendingCancelOrderIds()) {
+      if (released.has(id)) continue;
+      released.add(id);
+      context.releaseCancelResponse(id);
+    }
+    return (await page.locator(STATUS).textContent()).includes('已完成');
+  }, 'Capacity recovery must finish the ladder', { step: 100, timeout: 20_000 });
+
+  // Then capacity recovery skipped the expired row and freed the next fifty farthest orders instead.
+  const state = await readFixtureState(page);
+  const capacity = Array.from({ length: 50 }, (_, index) => 'same-' + (58 - index));
+  expect(state.events.filter(({ type }) => type === 'row-cancel-requested').map(({ orderId }) => orderId))
+    .toEqual(['same-59', ...capacity]);
+  expect(state.events.filter(({ type }) => type === 'order-submit-api-success')).toHaveLength(5);
+  expect(context.errors).toEqual([]);
+});

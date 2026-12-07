@@ -507,7 +507,10 @@ rounds. Exclude those identities before selecting replacement quantity or
 ranking capacity-recovery candidates. A remembered identity never contributes
 released quantity to a later batch. An order ID reappearing with a different
 symbol or client order ID ends the task, including during capacity recovery;
-it cannot enter the outer retry loop. The identity map ends with the task.
+it cannot enter the outer retry loop. The identity map ends with the task. A
+single click keeps its own map for its one round, shared by the close preflight
+and capacity recovery, so a row the preflight cancelled or saw end is never
+counted or clicked again by that click's capacity recovery.
 Window alignment and all pre-click identity checks still apply when selecting
 new cancellation targets. Ordinary replacements keep their existing list
 synchronization check; ordinary DOM waits remain event driven.
@@ -643,8 +646,8 @@ to Post Only, and a dialog holding the order (below). A confirmed rejection reth
 maker error (for example `90802022` enters the reduce-only recovery and the slot is
 retried once after replacement; `90802025` uses the once-per-round capacity
 recovery, releasing the 50 farthest close orders and resending the same market
-order, and where makers have no capacity recovery, in OPEN ladders, single rounds
-and reduce-only recovery, it ends the task). Any other outcome (timeout, 5xx,
+order, and where makers have no capacity recovery, in OPEN ladders, a single
+click's reduce-only replacement attempt and reduce-only recovery, it ends the task). Any other outcome (timeout, 5xx,
 several responses, unrecognized result) may have created the order, so the script
 first waits up to 5 seconds for a trusted account-stream frame with the request's
 client order ID and continues the round if one arrives. Without it, the maker
@@ -935,7 +938,7 @@ must not fail or invent a round.
 
 The active continuous-close control keeps a compact direction-specific stop action (`停止平多` / `停止平空`) on one line throughout both execution and inter-round waiting. Before the native submit control is ready, the status places `等待按钮恢复` immediately after the continuous action name. Only after the fixed cooldown actually begins may it show `1s 后继续` in that same priority position; this is a static duration label, not a countdown. `停止中`, `已停止`, `失败`, and `已中止` use the same phase slot. The button must not temporarily revert to a ladder-start action between rounds.
 
-When a continuous close receives the observed Binance private-page response `code=90802025`, `success=false`, and the max-open-orders message, classify it as a confirmed no-submit capacity rejection. Load the complete lazy current-orders list before ranking rows; the first 50 rendered rows are not a complete candidate set. Release up to 50 current-symbol, same-close-direction Basic limit orders farthest from the current trade price, preserving the nearest orders that are most likely to complete the close. Resume the same unsubmitted ladder level so already confirmed levels are not duplicated. Permit this recovery once per round; a second confirmed capacity rejection ends the current round and lets continuous mode resume after its recovery delay. Do not use Cancel All, and do not touch open-direction, opposite-direction, conditional, or protection orders. If a selected row disappears because it fills while recovery is running, treat that slot as already released but count a cancellation only after the script confirms its own row-cancel action.
+When a close ladder, continuous or a single ordinary click, receives the observed Binance private-page response `code=90802025`, `success=false`, and the max-open-orders message, classify it as a confirmed no-submit capacity rejection. Load the complete lazy current-orders list before ranking rows; the first 50 rendered rows are not a complete candidate set. Release up to 50 current-symbol, same-close-direction Basic limit orders farthest from the current trade price, preserving the nearest orders that are most likely to complete the close. Resume the same unsubmitted ladder level so already confirmed levels are not duplicated. Permit this recovery once per round; a second confirmed capacity rejection ends the current round and lets continuous mode resume after its recovery delay. A single click is one round: its reduce-only replacement attempt cannot recover capacity again, so a capacity rejection there ends the click. Do not use Cancel All, and do not touch open-direction, opposite-direction, conditional, or protection orders. If a selected row disappears because it fills while recovery is running, treat that slot as already released but count a cancellation only after the script confirms its own row-cancel action.
 
 The [desktop native list](https://bin.bnbstatic.com/static/chunks/47252.4bfb3452.js)
 receives the full filtered data and renders a separate window that grows by 50 near the bottom.
@@ -1081,7 +1084,7 @@ Run manual checks when behavior touches trading flow, DOM selectors, account ord
 - reload while the native cancel-all dialog is open; verify the next page load restores the original chart OpenOrders setting from the same-tab recovery journal
 - replace close ladder orders when existing reduce-only close orders occupy the closeable quantity
 - replace open ladder orders only by current-symbol same-direction basic open-order rows; verify no cancel-all path or conditional/protection orders are used
-- reach the 200-open-order boundary during continuous close, verify the script fully loads the lazy current-order list, cancels at most 50 farthest current-symbol same-direction Basic rows, preserves nearest rows, resumes the rejected unfinished level without duplicating confirmed levels, and moves to the next round after the recovery delay if the same capacity rejection repeats in that round
+- reach the 200-open-order boundary with a single close ladder and verify it frees at most 50 farthest same-direction Basic rows once, resumes the rejected level and completes; then reach it during continuous close, verify the script fully loads the lazy current-order list, cancels at most 50 farthest current-symbol same-direction Basic rows, preserves nearest rows, resumes the rejected unfinished level without duplicating confirmed levels, and moves to the next round after the recovery delay if the same capacity rejection repeats in that round
 - verify SVG cancel controls work when the visible cancel target has no native `.click()` method
 - verify account-orders tab and hide-other-symbol state are restored
 - verify the userscript version or live behavior after a Tampermonkey update before continuing live tests
