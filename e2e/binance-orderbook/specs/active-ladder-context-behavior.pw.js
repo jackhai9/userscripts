@@ -217,6 +217,8 @@ for (const change of CHANGES) {
   });
 
   test(`user rebuilds a continuous ladder after active ${change.label} changes without resuming old remaining levels`, async ({ page }) => {
+    // The resumed page clock runs each rebuilt level's input observation in real time.
+    test.setTimeout(45_000);
     // Given the first close-short round has one confirmed order, one pending order, and one unsent level.
     const host = await openPendingLadder(page, {
       continuous: true, pendingSequence: 2, nextOrders: change.nextOrders,
@@ -246,7 +248,7 @@ for (const change of CHANGES) {
     // When the full recovery interval expires and the rebuilt round reaches its first native response gate.
     await page.clock.runFor(1);
     await page.clock.resume();
-    await expect.poll(host.pendingSubmitSequences).toEqual([3]);
+    await expect.poll(host.pendingSubmitSequences, { timeout: 10_000 }).toEqual([3]);
     await pauseScenarioClock(page);
 
     // Then a fresh plan starts from its first level with the changed profile and the original close direction.
@@ -260,7 +262,9 @@ for (const change of CHANGES) {
     await host.releaseSubmitResponse(3);
     await page.clock.resume();
     const lastSequence = 2 + orderCount;
-    await expect.poll(host.pendingSubmitSequences).toEqual([lastSequence]);
+    // Up to four more levels are written, observed and submitted in real time before the last gate;
+    // the default three-second poll timed out once on CI (PR #390).
+    await expect.poll(host.pendingSubmitSequences, { timeout: 15_000 }).toEqual([lastSequence]);
     await pauseScenarioClock(page);
     await page.clock.runFor(300);
     const expectedOrders = expectedSubmissions([...ORIGINAL_ORDERS.slice(0, 2), ...change.nextOrders]);

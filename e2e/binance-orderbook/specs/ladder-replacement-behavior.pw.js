@@ -527,6 +527,39 @@ for (const [when, fillsEarly] of [['while its cancellation is in flight', false]
   });
 }
 
+test('user continues reduce-only close recovery when a clicked order expired under Binance reduce-only competition', async ({ page }) => {
+  // Given continuous close hits a reduce-only rejection and the first selected order's cancellation is in flight.
+  test.setTimeout(40_000);
+  const { scenario, host, diagnostics } = await startReduceOnlyRecovery(page, () => '100');
+  const [first] = scenario.orders;
+
+  // When the account stream reports that order expired (reason 4) and its cancellation is answered as unknown.
+  host.publishTerminalUpdate({ s: first.symbol, i: first.orderId, c: first.clientOrderId,
+    x: 'EXPIRED', X: 'EXPIRED', q: first.quantity, z: '0', er: '4' });
+  host.releaseCancelResponse(first.orderId, { status: 200, body: LIVE_UNKNOWN_ORDER_BODY });
+
+  // Then the expiry explains the rejection and the runner rebuilds and submits without a failure.
+  const status = page.locator('#jh-binance-ladder-status');
+  await expect.poll(() => diagnostics, { timeout: 10_000 }).toEqual([
+    { orderId: first.orderId, reason: 'response code 90802011 status undefined',
+      ended: { x: 'EXPIRED', X: 'EXPIRED', er: '4', q: first.quantity, z: '0' } },
+  ]);
+  await expect.poll(async () => (await readFixtureState(page)).events
+    .filter(({ type }) => type === 'order-submit-api-success').length, { timeout: 15_000 }).toBeGreaterThanOrEqual(5);
+  await expect(status).not.toContainText('失败');
+
+  // When the user stops the task.
+  await page.locator('[data-ladder-stop]').click();
+
+  // Then no other selected order was clicked and the task never reported a failure.
+  await expect(page.locator('[data-ladder-stop]')).toHaveCount(0, { timeout: 10_000 });
+  await expect(status).not.toContainText('失败');
+  const state = await readFixtureState(page);
+  expect(state.events.filter(({ type }) => type === 'row-cancel-requested').map(({ orderId }) => orderId))
+    .toEqual([first.id]);
+  expect(host.errors).toEqual([]);
+});
+
 for (const [name, update] of [
   ['no account fill arrives', () => null],
   ['the account reports only a partial fill', order => fillFor(order, '0.1')],
