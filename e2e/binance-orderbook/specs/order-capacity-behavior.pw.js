@@ -513,3 +513,40 @@ test('user never re-clicks a close order the preflight saw expire when the same 
   expect(state.events.filter(({ type }) => type === 'order-submit-api-success')).toHaveLength(5);
   expect(context.errors).toEqual([]);
 });
+
+test('user stops an ordinary close ladder when every preflight pass finds its farthest order already expired', async ({ page }) => {
+  // Given sixty matching close orders reserve more than a 55 short position.
+  await installScenarioClock(page);
+  const orders = capacityOrders(60);
+  const scenario = createCancelScenario({
+    positions: [{ symbol: CURRENT_SYMBOL, side: 'SHORT', quantity: '55' }],
+    orders,
+    ui: { tradeMode: 'CLOSE', accountTab: 'openOrders', hideOtherSymbols: false },
+    host: { submitApiResponses: Array.from({ length: 5 }, () => immediateSuccess) },
+  });
+  const context = await openUserscriptScenario(page, scenario, { replacementStream: true, holdRowCancelResponses: true });
+  await pauseScenarioClock(page);
+
+  // When the farthest selected order of each of three preflight passes has already expired.
+  await startOrdinaryClose(page);
+  for (const id of ['same-59', 'same-58', 'same-57']) {
+    const order = orders.find(item => item.id === id);
+    await advanceClockUntil(page, () => context.pendingCancelOrderIds().includes(order.orderId),
+      `The preflight must select ${id}`, { step: 100 });
+    context.publishTerminalUpdate({ s: order.symbol, i: order.orderId, c: order.clientOrderId,
+      x: 'EXPIRED', X: 'EXPIRED', q: order.quantity, z: '0', er: '4' });
+    context.releaseCancelResponse(order.orderId, { status: 200, body: {
+      code: '90802011', message: '撤单失败，该委托单已经被撤销或者成交，请刷新您的委托列表', data: null, success: false,
+    } });
+  }
+  await advanceClockUntil(page, async () => (await page.locator(STATUS).textContent()).includes('失败'),
+    'The third vanished pass must stop the ladder', { step: 100 });
+
+  // Then the ladder stops after three passes, each clicking only its own new target, and places nothing.
+  await expect(page.locator(STATUS)).toContainText('已有同向平仓挂单持续变化，已停止');
+  const state = await readFixtureState(page);
+  expect(state.events.filter(({ type }) => type === 'row-cancel-requested').map(({ orderId }) => orderId))
+    .toEqual(['same-59', 'same-58', 'same-57']);
+  expect(state.events.filter(({ type }) => type === 'order-submitted')).toEqual([]);
+  expect(context.errors).toEqual([]);
+});
