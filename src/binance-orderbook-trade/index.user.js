@@ -3,7 +3,7 @@
 // @namespace    binance.orderbook.trade
 // @icon         data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2064%2064%22%3E%3Crect%20width%3D%2264%22%20height%3D%2264%22%20rx%3D%2214%22%20fill%3D%22%23f0b90b%22%2F%3E%3Ctext%20x%3D%2232%22%20y%3D%2249%22%20text-anchor%3D%22middle%22%20font-family%3D%22Arial%2C%20sans-serif%22%20font-size%3D%2242%22%20font-weight%3D%22800%22%20fill%3D%22%23111827%22%3EJ%3C%2Ftext%3E%3C%2Fsvg%3E
 // @icon64       data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2064%2064%22%3E%3Crect%20width%3D%2264%22%20height%3D%2264%22%20rx%3D%2214%22%20fill%3D%22%23f0b90b%22%2F%3E%3Ctext%20x%3D%2232%22%20y%3D%2249%22%20text-anchor%3D%22middle%22%20font-family%3D%22Arial%2C%20sans-serif%22%20font-size%3D%2242%22%20font-weight%3D%22800%22%20fill%3D%22%23111827%22%3EJ%3C%2Ftext%3E%3C%2Fsvg%3E
-// @version      2.7.297
+// @version      2.7.299
 // @author       jackhai9
 // @description  单击订单簿价格，按当前开仓/平仓 tab 自动填数量并执行下单，内置数量倍率面板
 // @match        https://www.binance.com/*/futures/*
@@ -295,6 +295,7 @@ import {
   findBinanceChartOrdersTarget as findBinanceChartOrdersTargetDom,
   getBinanceChartOrdersTarget as getBinanceChartOrdersTargetDom,
 } from './dom/chart-orders.js';
+import { buildLegendChartUrl, removeLegendLink, syncLegendLink } from './dom/legend-link.js';
 import { showUsdtRebalanceDialog } from './dom/usdt-rebalance-dialog.js';
 import { createPanelPlacementObserver } from './dom/panel-placement-observer.js';
 import { installChartWriteFilter } from './chart-storage/install.js';
@@ -1381,6 +1382,7 @@ const hasCancellationAccountStream = installOrderSoundScope(
     [/^(.+)账户 USDT (可用|锁定|冻结|划出中)余额无效$/, (m) => `${statusTermEn(m[1])} account USDT ${{ 可用: 'available', 锁定: 'locked', 冻结: 'frozen', 划出中: 'withdrawing' }[m[2]]} balance is invalid`],
     [/^钱包余额缺少 (.+)账户$/, (m) => `Wallet balances are missing the ${statusTermEn(m[1])} account`],
     [/^钱包余额存在重复的(.+)账户$/, (m) => `Wallet balances contain duplicate ${statusTermEn(m[1])} accounts`],
+    [/^币安请求头缺少 lang，钱包余额不会返回 U本位合约账户$/, () => 'Binance request headers lack lang, so wallet balances omit the USDⓈ-M Futures account'],
     [/^USDT 余额无效：(.*)$/, (m) => `Invalid USDT balance: ${m[1]}`],
     [/^U本位可划转余额无效$/, () => 'USDⓈ-M transferable balance is invalid'],
     [/^持仓数量无效：(.*)$/, (m) => `Invalid position amount: ${m[1]}`],
@@ -1797,7 +1799,7 @@ const hasCancellationAccountStream = installOrderSoundScope(
   });
   const HEADER_KEYS_TO_CACHE = [
     'csrftoken', 'bnc-uuid', 'device-info', 'fvideo-id',
-    'clienttype', 'x-passthrough-token',
+    'clienttype', 'x-passthrough-token', 'lang',
   ];
 
   function readHeaderValue(headers, key) {
@@ -7993,6 +7995,8 @@ const hasCancellationAccountStream = installOrderSoundScope(
   }
 
   async function readCurrentUsdtRebalanceBalances() {
+    // Without Binance's own `lang` header the wallet API silently omits Futures and other derivative accounts.
+    if (!cachedBncHeaders?.lang) throw new Error('币安请求头缺少 lang，钱包余额不会返回 U本位合约账户');
     const [walletPayload, futuresPayload] = await Promise.all([
       fetchUsdtRebalanceBapi(BINANCE_WALLET_BALANCE_BAPI_PATH, {
         label: '钱包余额接口',
@@ -10110,6 +10114,7 @@ const hasCancellationAccountStream = installOrderSoundScope(
 
   function pauseForNonTradingPage() {
     clearCancelNoOrdersFeedback();
+    removeLegendLink(document);
     cancelCurrentSymbolOpenOrdersBlocksLadderActions = false;
     removePanel();
     removeDepthProfileRuntimeView();
@@ -10656,6 +10661,41 @@ const hasCancellationAccountStream = installOrderSoundScope(
     }
   }
 
+  const LEGEND_LINK_MISSING_SYNC_LIMIT = 3;
+  const reportLegendLinkBreak = reportDependencyBreak('legend-link');
+  let legendLinkToolbarMisses = 0;
+  let legendLinkBreakReported = false;
+
+  /**
+   * Runs on route syncs (SPA changes and the 5 s watchdog) rather than on every panel render,
+   * because locating the interval row reads layout. A ready chart whose interval row stays
+   * unmatched for three syncs means Binance changed that row; it is reported once.
+   */
+  function syncLegendLinkView() {
+    const content = {
+      href: buildLegendChartUrl(getCurrentSymbol(), activeUiLocale),
+      label: ui(PANEL_COPY.legendLink.label),
+      title: ui(PANEL_COPY.legendLink.title),
+    };
+    let status;
+    try {
+      status = syncLegendLink(document, content);
+    } catch (error) {
+      // The row contract rejected the page (e.g. two matching rows); the link stays out of the page.
+      removeLegendLink(document);
+      if (!legendLinkBreakReported) {
+        legendLinkBreakReported = true;
+        reportLegendLinkBreak({ reason: 'interval-toolbar', detail: String(error?.message || error) });
+      }
+      return;
+    }
+    legendLinkToolbarMisses = status === 'toolbar-missing' ? legendLinkToolbarMisses + 1 : 0;
+    if (legendLinkToolbarMisses >= LEGEND_LINK_MISSING_SYNC_LIMIT && !legendLinkBreakReported) {
+      legendLinkBreakReported = true;
+      reportLegendLinkBreak({ reason: 'interval-toolbar', detail: 'chart is ready but no interval row matched' });
+    }
+  }
+
   let routeWatcherTimer = null;
   let removeSpaRouteChangeListener = null;
   let routeWasTrading = isFuturesTradingPage();
@@ -10713,6 +10753,7 @@ const hasCancellationAccountStream = installOrderSoundScope(
     if (!wasTrading && getActiveTradeMode() === 'OPEN') {
       queueAutoOpenLeveragePositionCheck('route_return');
     }
+    syncLegendLinkView();
   }
 
   function startRouteWatcher() {

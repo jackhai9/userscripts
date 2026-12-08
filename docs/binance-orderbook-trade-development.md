@@ -50,6 +50,22 @@ until one of the events above starts a new one. Returning to the foreground sche
 an invalidated panel immediately; first placement does not depend on the route
 watchdog. These observers do not change trading tasks or chart initialization.
 
+### Legend link
+
+`dom/legend-link.js` keeps one `Legend ↗` link directly after the chart interval
+row (the row whose last child is the "Latest price" control, shared with the
+chart Open Orders feature). It is a plain `target="_blank"` link to
+`https://legend.coinglass.com/<zh|en>/chart?exchange=Binance&symbol=<route symbol>`;
+CoinGlass Legend applies those undocumented front-end parameters to the active
+chart of the signed-in account's active workspace, so no per-user workspace ID
+is needed. Chrome opens it as a new tab in the Binance tab's own window.
+
+The link syncs on route syncs (SPA changes and the 5-second watchdog), not on
+panel renders, because locating the row reads layout; an unchanged mount only
+updates the link. It is independent of the floating panel's visibility. A ready
+chart whose interval row stays unmatched for three syncs, or a row contract
+error, raises the `legend-link` dependency alert once.
+
 ### Chart saves and write filter
 
 `chart-storage/install.js` runs at document-start, before Binance code, on
@@ -902,7 +918,7 @@ A manual preview opened before a reviewed skip cannot submit its old plan.
 The manual dialog opens before exclusive locking, and confirmed execution
 revalidates its original account identity and exact previewed balances.
 
-The rebalance path is pinned to the current Binance page bundle contract instead of automating the native transfer dialog. It reads Spot and Funding available USDT from `/bapi/asset/v2/private/asset-service/wallet/balance`, reads the U-M Futures transferable amount from `/bapi/futures/v1/private/future/user-data/getMaxWithdrawAmount`, and submits at most two sequential transfers through `/bapi/asset/v1/private/asset-service/wallet/transfer` with `{ asset, amount, kindType }`. Wallet rows are identified by the stable `accountType` values `MAIN`, `CARD`, and `FUTURE`; `walletName` is localized and must not be used as an identifier. The private transfer BAPI uses those same account codes; do not substitute the public SAPI names `FUNDING` or `UMFUTURE`. It does not save an API key and does not fall back to DOM clicking if this private BAPI contract changes.
+The rebalance path is pinned to the current Binance page bundle contract instead of automating the native transfer dialog. It reads Spot and Funding available USDT from `/bapi/asset/v2/private/asset-service/wallet/balance`, reads the U-M Futures transferable amount from `/bapi/futures/v1/private/future/user-data/getMaxWithdrawAmount`, and submits at most two sequential transfers through `/bapi/asset/v1/private/asset-service/wallet/transfer` with `{ asset, amount, kindType }`. Wallet rows are identified by the stable `accountType` values `MAIN`, `CARD`, and `FUTURE`; `walletName` is localized and must not be used as an identifier. The wallet read must carry Binance's own `lang` request header, which the script captures with the other page headers: as observed on 2026-12-08, the endpoint answers success without `lang` but omits `FUTURE` and every other derivative wallet, so the script refuses the read with a named missing-header error instead. The private transfer BAPI uses those same account codes; do not substitute the public SAPI names `FUNDING` or `UMFUTURE`. It does not save an API key and does not fall back to DOM clicking if this private BAPI contract changes.
 
 For manual full rebalancing, the user must approve one native confirmation that shows the current balances, configured targets, and exact transfer list. After confirmation, the script rechecks all positions, all open orders, and the exact three-account balance snapshot before every transfer. Each successful response must then be reflected by a fresh balance read before the next transfer starts. An intervening position, order, or balance change stops the task; a partial completion is reported explicitly and is never retried or rolled back automatically.
 

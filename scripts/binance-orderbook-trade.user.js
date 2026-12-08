@@ -3,7 +3,7 @@
 // @namespace    binance.orderbook.trade
 // @icon         data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2064%2064%22%3E%3Crect%20width%3D%2264%22%20height%3D%2264%22%20rx%3D%2214%22%20fill%3D%22%23f0b90b%22%2F%3E%3Ctext%20x%3D%2232%22%20y%3D%2249%22%20text-anchor%3D%22middle%22%20font-family%3D%22Arial%2C%20sans-serif%22%20font-size%3D%2242%22%20font-weight%3D%22800%22%20fill%3D%22%23111827%22%3EJ%3C%2Ftext%3E%3C%2Fsvg%3E
 // @icon64       data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2064%2064%22%3E%3Crect%20width%3D%2264%22%20height%3D%2264%22%20rx%3D%2214%22%20fill%3D%22%23f0b90b%22%2F%3E%3Ctext%20x%3D%2232%22%20y%3D%2249%22%20text-anchor%3D%22middle%22%20font-family%3D%22Arial%2C%20sans-serif%22%20font-size%3D%2242%22%20font-weight%3D%22800%22%20fill%3D%22%23111827%22%3EJ%3C%2Ftext%3E%3C%2Fsvg%3E
-// @version      2.7.297
+// @version      2.7.299
 // @author       jackhai9
 // @description  单击订单簿价格，按当前开仓/平仓 tab 自动填数量并执行下单，内置数量倍率面板
 // @match        https://www.binance.com/*/futures/*
@@ -291,6 +291,13 @@
       invalidRecord: localizedText("自动再平衡记录无效", "Invalid automatic rebalance episode"),
       invalidOutcome: localizedText("自动再平衡结果记录无效", "Invalid automatic rebalance episode outcome")
     }),
+    legendLink: freezeCopy({
+      label: localizedText("Legend ↗", "Legend ↗"),
+      title: localizedText(
+        "在新标签页打开 CoinGlass Legend 中的同名币安永续合约",
+        "Open the same Binance perpetual in CoinGlass Legend in a new tab"
+      )
+    }),
     tooltip: freezeCopy({
       singleOrder: localizedText(
         "单击订单簿中的某个价格，按当前方向和数量设置提交一笔订单。",
@@ -397,6 +404,16 @@
       reasons: Object.freeze({
         "usage-db-name": localizedText("统计数据库名称", "usage database name"),
         "usage-db-missing": localizedText("统计数据库未出现", "usage database not opened")
+      })
+    }),
+    "legend-link": Object.freeze({
+      label: localizedText("Legend 跳转按钮", "Legend link"),
+      consequence: localizedText(
+        "图表周期栏后面的「Legend ↗」按钮不会出现",
+        'the "Legend ↗" link after the chart interval row does not appear'
+      ),
+      reasons: Object.freeze({
+        "interval-toolbar": localizedText("图表周期栏结构", "chart interval row structure")
       })
     }),
     "taker-mark-price": Object.freeze({
@@ -6324,22 +6341,26 @@
     const rect = element.getBoundingClientRect();
     return rect.width > 0 && rect.height > 0;
   }
-  function findBinanceChartOrdersTarget(document2) {
-    const tradingViewTarget = findBinanceTradingViewTarget(document2);
-    if (!tradingViewTarget) return null;
-    const { chartRoot, tradingViewApi } = tradingViewTarget;
-    const toolbars = Array.from(chartRoot.querySelectorAll(".flex.items-center")).filter((toolbar2) => {
-      if (toolbar2.children.length < 2) return false;
-      const trigger2 = toolbar2.children[toolbar2.children.length - 2];
-      const latestPriceSlot = toolbar2.children[toolbar2.children.length - 1];
+  function findBinanceChartIntervalToolbar(chartRoot) {
+    const toolbars = Array.from(chartRoot.querySelectorAll(".flex.items-center")).filter((toolbar) => {
+      if (toolbar.children.length < 2) return false;
+      const trigger = toolbar.children[toolbar.children.length - 2];
+      const latestPriceSlot = toolbar.children[toolbar.children.length - 1];
       const latestPriceControl = latestPriceSlot.matches(LATEST_PRICE_CONTROL_SELECTOR) ? latestPriceSlot : Array.from(latestPriceSlot.children).find((child) => child.matches(LATEST_PRICE_CONTROL_SELECTOR));
-      return hasVisibleBox3(toolbar2) && hasVisibleBox3(trigger2) && trigger2.matches(".bn-tooltips-wrap.bn-tooltips-web") && hasVisibleBox3(latestPriceControl);
+      return hasVisibleBox3(toolbar) && hasVisibleBox3(trigger) && trigger.matches(".bn-tooltips-wrap.bn-tooltips-web") && hasVisibleBox3(latestPriceControl);
     });
     if (!toolbars.length) return null;
     if (toolbars.length > 1) {
       throw new Error(`图表工具栏数量异常：${toolbars.length}`);
     }
-    const toolbar = toolbars[0];
+    return toolbars[0];
+  }
+  function findBinanceChartOrdersTarget(document2) {
+    const tradingViewTarget = findBinanceTradingViewTarget(document2);
+    if (!tradingViewTarget) return null;
+    const { chartRoot, tradingViewApi } = tradingViewTarget;
+    const toolbar = findBinanceChartIntervalToolbar(chartRoot);
+    if (!toolbar) return null;
     const trigger = toolbar.children[toolbar.children.length - 2];
     const popoverReferences = Array.from(
       trigger.querySelectorAll(".bn-tooltips-ele[aria-describedby]")
@@ -6387,6 +6408,77 @@
       throw new Error(`图表“显示当前委托”状态异常：${checkedValue}`);
     }
     return { popover, checkbox, checked: checkedValue === "true" };
+  }
+
+  // src/binance-orderbook-trade/dom/legend-link.js
+  var LEGEND_LINK_ATTRIBUTE = "data-orderbook-legend-link";
+  var LEGEND_LOCALE_PATHS = Object.freeze({
+    [UI_LOCALE_ZH_CN]: "zh",
+    [UI_LOCALE_EN]: "en"
+  });
+  var LEGEND_LINK_STYLE = [
+    "display:flex",
+    "align-items:center",
+    "height:20px",
+    "flex:0 0 auto",
+    "font-size:12px",
+    "font-weight:500",
+    "line-height:18px",
+    "white-space:nowrap",
+    "text-decoration:none",
+    `color:${BINANCE_THEME.link}`,
+    "cursor:pointer"
+  ].join(";");
+  var mountedToolbars = /* @__PURE__ */ new WeakMap();
+  function buildLegendChartUrl(symbol, locale) {
+    const localePath = LEGEND_LOCALE_PATHS[locale];
+    if (!localePath) throw new Error(`Unsupported Legend locale: ${locale}`);
+    if (typeof symbol !== "string" || symbol === "") {
+      throw new Error("Legend link requires the current symbol");
+    }
+    const url = new URL(`https://legend.coinglass.com/${localePath}/chart`);
+    url.searchParams.set("exchange", "Binance");
+    url.searchParams.set("symbol", symbol);
+    return url.href;
+  }
+  function updateLink(link, { href, label, title }) {
+    if (link.getAttribute("href") !== href) link.setAttribute("href", href);
+    if (link.textContent !== label) link.textContent = label;
+    if (link.title !== title) link.title = title;
+  }
+  function createLink(document2) {
+    const link = document2.createElement("a");
+    link.setAttribute(LEGEND_LINK_ATTRIBUTE, "");
+    link.target = "_blank";
+    link.rel = "noopener noreferrer";
+    link.style.cssText = LEGEND_LINK_STYLE;
+    return link;
+  }
+  function syncLegendLink(document2, content) {
+    const links = Array.from(document2.querySelectorAll(`[${LEGEND_LINK_ATTRIBUTE}]`));
+    const current = links.length === 1 ? links[0] : null;
+    if (current?.isConnected && current.previousElementSibling === mountedToolbars.get(current)) {
+      updateLink(current, content);
+      return "mounted";
+    }
+    const target = findBinanceTradingViewTarget(document2);
+    const toolbar = target ? findBinanceChartIntervalToolbar(target.chartRoot) : null;
+    let link = toolbar ? links.find((candidate) => candidate.previousElementSibling === toolbar) || null : null;
+    for (const stale of links) {
+      if (stale !== link) stale.remove();
+    }
+    if (!target) return "chart-not-ready";
+    if (!toolbar) return "toolbar-missing";
+    if (!link) {
+      link = createLink(document2);
+      toolbar.after(link);
+    }
+    mountedToolbars.set(link, toolbar);
+    updateLink(link, content);
+    return "mounted";
+  }
+  function removeLegendLink(document2) {
+    for (const link of document2.querySelectorAll(`[${LEGEND_LINK_ATTRIBUTE}]`)) link.remove();
   }
 
   // src/binance-orderbook-trade/dom/usdt-rebalance-dialog.js
@@ -8091,6 +8183,7 @@
       [/^(.+)账户 USDT (可用|锁定|冻结|划出中)余额无效$/, (m) => `${statusTermEn(m[1])} account USDT ${{ 可用: "available", 锁定: "locked", 冻结: "frozen", 划出中: "withdrawing" }[m[2]]} balance is invalid`],
       [/^钱包余额缺少 (.+)账户$/, (m) => `Wallet balances are missing the ${statusTermEn(m[1])} account`],
       [/^钱包余额存在重复的(.+)账户$/, (m) => `Wallet balances contain duplicate ${statusTermEn(m[1])} accounts`],
+      [/^币安请求头缺少 lang，钱包余额不会返回 U本位合约账户$/, () => "Binance request headers lack lang, so wallet balances omit the USDⓈ-M Futures account"],
       [/^USDT 余额无效：(.*)$/, (m) => `Invalid USDT balance: ${m[1]}`],
       [/^U本位可划转余额无效$/, () => "USDⓈ-M transferable balance is invalid"],
       [/^持仓数量无效：(.*)$/, (m) => `Invalid position amount: ${m[1]}`],
@@ -8434,7 +8527,8 @@
       "device-info",
       "fvideo-id",
       "clienttype",
-      "x-passthrough-token"
+      "x-passthrough-token",
+      "lang"
     ];
     function readHeaderValue(headers, key) {
       if (!headers) return null;
@@ -13692,6 +13786,7 @@
       }
     }
     async function readCurrentUsdtRebalanceBalances() {
+      if (!cachedBncHeaders?.lang) throw new Error("币安请求头缺少 lang，钱包余额不会返回 U本位合约账户");
       const [walletPayload, futuresPayload] = await Promise.all([
         fetchUsdtRebalanceBapi(BINANCE_WALLET_BALANCE_BAPI_PATH, {
           label: "钱包余额接口"
@@ -15501,6 +15596,7 @@
     }
     function pauseForNonTradingPage() {
       clearCancelNoOrdersFeedback();
+      removeLegendLink(document);
       cancelCurrentSymbolOpenOrdersBlocksLadderActions = false;
       removePanel();
       removeDepthProfileRuntimeView();
@@ -15975,6 +16071,33 @@
         queueAutoOpenLeveragePositionCheck("symbol_change");
       }
     }
+    const LEGEND_LINK_MISSING_SYNC_LIMIT = 3;
+    const reportLegendLinkBreak = reportDependencyBreak("legend-link");
+    let legendLinkToolbarMisses = 0;
+    let legendLinkBreakReported = false;
+    function syncLegendLinkView() {
+      const content = {
+        href: buildLegendChartUrl(getCurrentSymbol(), activeUiLocale),
+        label: ui(PANEL_COPY.legendLink.label),
+        title: ui(PANEL_COPY.legendLink.title)
+      };
+      let status;
+      try {
+        status = syncLegendLink(document, content);
+      } catch (error) {
+        removeLegendLink(document);
+        if (!legendLinkBreakReported) {
+          legendLinkBreakReported = true;
+          reportLegendLinkBreak({ reason: "interval-toolbar", detail: String(error?.message || error) });
+        }
+        return;
+      }
+      legendLinkToolbarMisses = status === "toolbar-missing" ? legendLinkToolbarMisses + 1 : 0;
+      if (legendLinkToolbarMisses >= LEGEND_LINK_MISSING_SYNC_LIMIT && !legendLinkBreakReported) {
+        legendLinkBreakReported = true;
+        reportLegendLinkBreak({ reason: "interval-toolbar", detail: "chart is ready but no interval row matched" });
+      }
+    }
     let routeWatcherTimer = null;
     let removeSpaRouteChangeListener = null;
     let routeWasTrading = isFuturesTradingPage();
@@ -16027,6 +16150,7 @@
       if (!wasTrading && getActiveTradeMode() === "OPEN") {
         queueAutoOpenLeveragePositionCheck("route_return");
       }
+      syncLegendLinkView();
     }
     function startRouteWatcher() {
       if (document.hidden) return;

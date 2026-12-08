@@ -25,7 +25,7 @@ async function openRebalance(page, balances, options) {
     const pathname = new URL(request.url()).pathname;
     if (!api.supports(pathname)) return route.fallback();
     const body = request.postData() === null ? undefined : request.postDataJSON();
-    const response = api.handle({ pathname, method: request.method(), body });
+    const response = api.handle({ pathname, method: request.method(), body, headers: request.headers() });
     await route.fulfill({ status: response.status, contentType: 'application/json', body: JSON.stringify(response.body) });
   });
   // Manual scenarios start after this empty episode has already been consumed.
@@ -139,6 +139,42 @@ test('user sees a translated manual rebalance refusal after account identity cha
   // Then the body and tooltip translate without repeating the confirmation or transfer.
   await expect(status).toHaveText('Account rebalance failed · Account identity changed after confirmation');
   await expect(status).toHaveAttribute('title', 'Account identity changed after confirmation');
+  expect(api.snapshot().requests.filter(request => request.pathname === ACCOUNT_PATHS.transfer)).toEqual([]);
+  expect(errors).toEqual([]);
+});
+
+test('user is told the Binance lang header is missing instead of a missing Futures wallet', async ({ page }) => {
+  // Given the latest Binance request the page sent carried credentials but no lang header.
+  const { api, errors, action, status } = await openRebalance(page, FUNDED);
+  await page.evaluate(() => fetch('/bapi/fixture-bootstrap', { headers: { csrftoken: 'fixture' } }));
+
+  // When the user requests a fresh account plan.
+  await action.evaluate(button => button.click());
+
+  // Then the missing header is named and no wallet read or transfer is attempted.
+  await expect(status).toHaveText('账户再平衡失败 · 币安请求头缺少 lang，钱包余额不会返回 U本位合约账户');
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+  expect(api.snapshot().requests.filter(request => request.pathname === ACCOUNT_PATHS.wallets)).toEqual([]);
+  expect(api.snapshot().requests.filter(request => request.pathname === ACCOUNT_PATHS.transfer)).toEqual([]);
+  expect(errors).toEqual([]);
+});
+
+test('user sees the Futures wallet missing when Binance omits it from the balances', async ({ page }) => {
+  // Given Binance answers this wallet read without its lang-gated Futures account.
+  const { api, errors, action, status } = await openRebalance(page, FUNDED);
+  await page.route('https://www.binance.com' + ACCOUNT_PATHS.wallets + '**', async route => {
+    const request = route.request();
+    const { lang: _lang, ...headers } = request.headers();
+    const response = api.handle({ pathname: ACCOUNT_PATHS.wallets, method: request.method(), headers });
+    await route.fulfill({ status: response.status, contentType: 'application/json', body: JSON.stringify(response.body) });
+  });
+
+  // When the user requests a fresh account plan.
+  await action.evaluate(button => button.click());
+
+  // Then the incomplete wallet list is rejected before any transfer.
+  await expect(status).toHaveText('账户再平衡失败 · 钱包余额缺少 U本位合约账户');
+  await expect(page.getByRole('dialog')).toHaveCount(0);
   expect(api.snapshot().requests.filter(request => request.pathname === ACCOUNT_PATHS.transfer)).toEqual([]);
   expect(errors).toEqual([]);
 });

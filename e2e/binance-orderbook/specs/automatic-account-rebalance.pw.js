@@ -54,7 +54,7 @@ async function openAutomatic(page, api) {
     expect(url.search).toBe(url.pathname === ACCOUNT_PATHS.wallets
       ? '?needBalanceDetail=true&quoteAsset=USDT' : '');
     const response = api.handle({ pathname: url.pathname, method: request.method(),
-      body: request.postData() === null ? undefined : request.postDataJSON() });
+      body: request.postData() === null ? undefined : request.postDataJSON(), headers: request.headers() });
     await route.fulfill({ status: response.status, contentType: 'application/json', body: JSON.stringify(response.body) });
   });
   return loaded;
@@ -752,7 +752,7 @@ test('user does not see partial automatic transfers reported as completed after 
   const api = createAccountRebalanceApi(EXCESS);
   await openAutomatic(page, api);
   await page.route('https://www.binance.com' + ACCOUNT_PATHS.transfer, async route => {
-    const response = api.handle({ pathname: ACCOUNT_PATHS.transfer, method: 'POST', body: route.request().postDataJSON() });
+    const response = api.handle({ pathname: ACCOUNT_PATHS.transfer, method: 'POST', body: route.request().postDataJSON(), headers: route.request().headers() });
     api.failNext(ACCOUNT_PATHS.identity, { status: 401, body: { success: false } });
     await route.fulfill({ status: response.status, contentType: 'application/json', body: JSON.stringify(response.body) });
   });
@@ -1093,7 +1093,7 @@ test('user never repeats a transfer with an unknown response after reloading', a
   await page.route('https://www.binance.com' + ACCOUNT_PATHS.transfer, async route => {
     if (interrupted) return route.fallback();
     interrupted = true;
-    api.handle({ pathname: ACCOUNT_PATHS.transfer, method: 'POST', body: route.request().postDataJSON() });
+    api.handle({ pathname: ACCOUNT_PATHS.transfer, method: 'POST', body: route.request().postDataJSON(), headers: route.request().headers() });
     await route.abort('failed');
   });
 

@@ -65,8 +65,9 @@ export function createAccountRebalanceApi(initialBalances, { commitTransfers = t
         pendingTransfers: pendingTransfers.length,
       };
     },
-    handle({ pathname, method, body }) {
+    handle({ pathname, method, body, headers }) {
       if (!Object.values(ACCOUNT_PATHS).includes(pathname)) throw new Error('Unknown account fixture endpoint');
+      if (!headers || typeof headers !== 'object') throw new Error('Account fixture requires the request headers');
       const expectedMethod = pathname === ACCOUNT_PATHS.wallets ? 'GET' : 'POST';
       if (method !== expectedMethod) throw new Error('Account fixture received the wrong HTTP method');
       if (pathname === ACCOUNT_PATHS.identity || pathname === ACCOUNT_PATHS.basicOrders) {
@@ -88,9 +89,12 @@ export function createAccountRebalanceApi(initialBalances, { commitTransfers = t
       if (pathname === ACCOUNT_PATHS.conditionalOrders) payload = { success: true, code: '000000', data: structuredClone(orders.conditional) };
       if (pathname === ACCOUNT_PATHS.positions) payload = { success: true, data: structuredClone(positions) };
       if (pathname === ACCOUNT_PATHS.wallets) {
+        // Observed 2026-12-08: without a `lang` header Binance omits Futures and other derivative wallets.
+        const wallets = Object.entries(ACCOUNT_CODES)
+          .filter(([accountType]) => headers.lang || accountType !== 'FUTURE');
         payload = {
           success: true,
-          data: Object.entries(ACCOUNT_CODES).map(([accountType, key]) => ({
+          data: wallets.map(([accountType, key]) => ({
             accountType, activate: true,
             assetBalances: [{ asset: 'USDT', free: amount(balances[key]), locked: '0', freeze: '0', withdrawing: '0' }],
           })),

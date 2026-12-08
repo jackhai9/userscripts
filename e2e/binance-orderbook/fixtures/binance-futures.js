@@ -931,7 +931,7 @@ export function renderBinanceFuturesFixture(scenario) {
       renderTradeMode();
       renderAccountWidget();
       window.fetch('/bapi/fixture-bootstrap', {
-        headers: { csrftoken: 'fixture' },
+        headers: { csrftoken: 'fixture', lang: 'zh-CN' },
       });
     })();
   </script>

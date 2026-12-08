@@ -2,15 +2,18 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { ACCOUNT_PATHS, createAccountRebalanceApi } from '../../e2e/binance-orderbook/fixtures/account-rebalance-api.js';
 
+/** Binance page requests carry its `lang` header; the wallet contract depends on it. */
+const BINANCE_HEADERS = Object.freeze({ csrftoken: 'fixture', lang: 'zh-CN' });
+
 test('user reads an explicit standard futures identity independently of positions', () => {
   // Given an account fixture with no positions and a stable account identity
   const api = createAccountRebalanceApi({ FUNDING: '0', MAIN: '0', UMFUTURE: '100' });
 
   // When the caller requests the identity with the native empty POST body
-  const initial = api.handle({ pathname: ACCOUNT_PATHS.identity, method: 'POST', body: {} });
+  const initial = api.handle({ headers: BINANCE_HEADERS, pathname: ACCOUNT_PATHS.identity, method: 'POST', body: {} });
   api.setIdentity({ userId: 'fixture-second-account', isExistFutureAccount: false, isPortfolioMarginRetailUser: true });
-  const updated = api.handle({ pathname: ACCOUNT_PATHS.identity, method: 'POST', body: {} });
-  const positions = api.handle({ pathname: ACCOUNT_PATHS.positions, method: 'POST', body: {} });
+  const updated = api.handle({ headers: BINANCE_HEADERS, pathname: ACCOUNT_PATHS.identity, method: 'POST', body: {} });
+  const positions = api.handle({ headers: BINANCE_HEADERS, pathname: ACCOUNT_PATHS.positions, method: 'POST', body: {} });
 
   // Then identity changes are explicit and never inferred from flat position state
   assert.deepEqual(initial, { status: 200, body: { success: true, code: '000000', data: {
@@ -32,9 +35,9 @@ test('user reads every basic and conditional order across symbols independently 
   api.setOrders(orders);
 
   // When both all-symbol order endpoints and positions are read
-  const basic = api.handle({ pathname: ACCOUNT_PATHS.basicOrders, method: 'POST', body: {} });
-  const conditional = api.handle({ pathname: ACCOUNT_PATHS.conditionalOrders, method: 'POST', body: { algoType: 'CONDITIONAL' } });
-  const positions = api.handle({ pathname: ACCOUNT_PATHS.positions, method: 'POST', body: {} });
+  const basic = api.handle({ headers: BINANCE_HEADERS, pathname: ACCOUNT_PATHS.basicOrders, method: 'POST', body: {} });
+  const conditional = api.handle({ headers: BINANCE_HEADERS, pathname: ACCOUNT_PATHS.conditionalOrders, method: 'POST', body: { algoType: 'CONDITIONAL' } });
+  const positions = api.handle({ headers: BINANCE_HEADERS, pathname: ACCOUNT_PATHS.positions, method: 'POST', body: {} });
 
   // Then the complete arrays preserve other-symbol orders and positions remain independent
   assert.deepEqual(basic, { status: 200, body: { success: true, code: '000000', data: orders.basic } });
@@ -58,7 +61,7 @@ for (const { key, method, body } of [
     const api = createAccountRebalanceApi({ FUNDING: '0', MAIN: '0', UMFUTURE: '100' });
 
     // When the caller sends a scoped, missing, or otherwise incorrect request
-    const request = () => api.handle({ pathname: ACCOUNT_PATHS[key], method, body });
+    const request = () => api.handle({ headers: BINANCE_HEADERS, pathname: ACCOUNT_PATHS[key], method, body });
 
     // Then the fixture exposes the request mismatch instead of inventing an empty response
     assert.throws(request, /wrong HTTP method|Unexpected .* request/);
@@ -72,7 +75,7 @@ test('user receives an account order read failure without changing balances or t
   api.failNext(ACCOUNT_PATHS.basicOrders, { status: 503, body: { success: false, code: 'FIXTURE_FAILURE' } });
 
   // When the caller reads the account basic orders
-  const response = api.handle({ pathname: ACCOUNT_PATHS.basicOrders, method: 'POST', body: {} });
+  const response = api.handle({ headers: BINANCE_HEADERS, pathname: ACCOUNT_PATHS.basicOrders, method: 'POST', body: {} });
 
   // Then the declared failure is returned and all funds stay in their original wallet
   assert.deepEqual(response, { status: 503, body: { success: false, code: 'FIXTURE_FAILURE' } });
@@ -85,7 +88,7 @@ test('user can detect a wrong transfer direction because the native account fake
   const api = createAccountRebalanceApi({ FUNDING: '50.12345678', MAIN: '40', UMFUTURE: '10' });
 
   // When a caller moves funds in a direction that does not follow the intended target ratio.
-  const response = api.handle({ pathname: ACCOUNT_PATHS.transfer, method: 'POST',
+  const response = api.handle({ headers: BINANCE_HEADERS, pathname: ACCOUNT_PATHS.transfer, method: 'POST',
     body: { asset: 'USDT', amount: '0.12345678', kindType: 'CARD_FUTURE' } });
 
   // Then the wrong request remains observable, exact balances change accordingly, and no plan is repaired.
@@ -99,7 +102,7 @@ test('user can hold an acknowledged transfer until its balance update is explici
   const api = createAccountRebalanceApi({ FUNDING: '100', MAIN: '0', UMFUTURE: '0' }, { commitTransfers: false });
 
   // When a transfer is acknowledged before its balance publication.
-  api.handle({ pathname: ACCOUNT_PATHS.transfer, method: 'POST', body: { asset: 'USDT', amount: '40', kindType: 'CARD_MAIN' } });
+  api.handle({ headers: BINANCE_HEADERS, pathname: ACCOUNT_PATHS.transfer, method: 'POST', body: { asset: 'USDT', amount: '40', kindType: 'CARD_MAIN' } });
 
   // Then the old balances and exactly one pending transfer remain visible.
   assert.deepEqual(api.snapshot().balances, { FUNDING: '100', MAIN: '0', UMFUTURE: '0' });
@@ -119,7 +122,7 @@ test('user receives a declared HTTP rejection without an invented transfer or ba
   api.failNext(ACCOUNT_PATHS.transfer, { status: 403, body: { success: false, message: 'Fixture rejection' } });
 
   // When a valid transfer request reaches that external boundary.
-  const response = api.handle({ pathname: ACCOUNT_PATHS.transfer, method: 'POST', body: { asset: 'USDT', amount: '40', kindType: 'CARD_MAIN' } });
+  const response = api.handle({ headers: BINANCE_HEADERS, pathname: ACCOUNT_PATHS.transfer, method: 'POST', body: { asset: 'USDT', amount: '40', kindType: 'CARD_MAIN' } });
 
   // Then the original rejection and balances remain authoritative.
   assert.deepEqual(response, { status: 403, body: { success: false, message: 'Fixture rejection' } });
@@ -133,13 +136,37 @@ test('user receives wallet and position payloads from the declared external acco
   api.setPositions([{ symbol: 'BTCUSDT', positionAmount: '1' }]);
 
   // When the caller reads each supported account endpoint.
-  const wallets = api.handle({ pathname: ACCOUNT_PATHS.wallets, method: 'GET' });
-  const positions = api.handle({ pathname: ACCOUNT_PATHS.positions, method: 'POST', body: {} });
-  const transferable = api.handle({ pathname: ACCOUNT_PATHS.withdrawable, method: 'POST', body: { assetName: 'USDT' } });
+  const wallets = api.handle({ headers: BINANCE_HEADERS, pathname: ACCOUNT_PATHS.wallets, method: 'GET' });
+  const positions = api.handle({ headers: BINANCE_HEADERS, pathname: ACCOUNT_PATHS.positions, method: 'POST', body: {} });
+  const transferable = api.handle({ headers: BINANCE_HEADERS, pathname: ACCOUNT_PATHS.withdrawable, method: 'POST', body: { assetName: 'USDT' } });
 
   // Then stable account codes and exact amounts reach the caller without business-plan inference.
   assert.deepEqual(wallets.body.data.map(wallet => [wallet.accountType, wallet.assetBalances[0].free]),
     [['CARD', '50'], ['MAIN', '40'], ['FUTURE', '10']]);
   assert.deepEqual(positions.body, { success: true, data: [{ symbol: 'BTCUSDT', positionAmount: '1' }] });
   assert.deepEqual(transferable.body, { success: true, data: '10' });
+});
+
+test('user sees no Futures wallet when the wallet read lacks Binance lang header', () => {
+  // Given a Futures wallet balance and a wallet request carrying only the CSRF header.
+  const api = createAccountRebalanceApi({ FUNDING: '50', MAIN: '40', UMFUTURE: '10' });
+
+  // When the caller reads the wallets without `lang`.
+  const wallets = api.handle({ headers: { csrftoken: 'fixture' }, pathname: ACCOUNT_PATHS.wallets, method: 'GET' });
+
+  // Then the response still succeeds but omits the Futures wallet, as observed on Binance.
+  assert.equal(wallets.body.success, true);
+  assert.deepEqual(wallets.body.data.map(wallet => wallet.accountType), ['CARD', 'MAIN']);
+});
+
+test('user rejects an account request whose headers were not forwarded', () => {
+  // Given the fixture models header-dependent Binance responses.
+  const api = createAccountRebalanceApi({ FUNDING: '0', MAIN: '0', UMFUTURE: '100' });
+
+  // When a caller omits the request headers.
+  const request = () => api.handle({ pathname: ACCOUNT_PATHS.wallets, method: 'GET' });
+
+  // Then the missing headers are exposed instead of defaulting to either wallet shape.
+  assert.throws(request, /Account fixture requires the request headers/);
+  assert.deepEqual(api.snapshot().requests, []);
 });

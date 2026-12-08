@@ -101,7 +101,7 @@ export async function openAccountLifecycleHost(page, {
         ? leverageFailures.shift()
         : { status: 200, body: { success: true } };
     } else {
-      response = api.handle({ pathname, method: request.method(), body });
+      response = api.handle({ pathname, method: request.method(), body, headers: request.headers() });
     }
     if (pathname === ACCOUNT_PATHS.positions) {
       expect(body).toEqual({});

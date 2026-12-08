@@ -15,11 +15,12 @@ function hasVisibleBox(element) {
   return rect.width > 0 && rect.height > 0;
 }
 
-export function findBinanceChartOrdersTarget(document) {
-  const tradingViewTarget = findBinanceTradingViewTarget(document);
-  if (!tradingViewTarget) return null;
-
-  const { chartRoot, tradingViewApi } = tradingViewTarget;
+/**
+ * The chart's interval row: its last child holds the "Latest price" source control and the child
+ * before it is the chart-layer menu trigger. Several features anchor to this row, so one contract
+ * identifies it.
+ */
+export function findBinanceChartIntervalToolbar(chartRoot) {
   const toolbars = Array.from(chartRoot.querySelectorAll('.flex.items-center'))
     .filter((toolbar) => {
       if (toolbar.children.length < 2) return false;
@@ -38,8 +39,17 @@ export function findBinanceChartOrdersTarget(document) {
   if (toolbars.length > 1) {
     throw new Error(`图表工具栏数量异常：${toolbars.length}`);
   }
+  return toolbars[0];
+}
 
-  const toolbar = toolbars[0];
+export function findBinanceChartOrdersTarget(document) {
+  const tradingViewTarget = findBinanceTradingViewTarget(document);
+  if (!tradingViewTarget) return null;
+
+  const { chartRoot, tradingViewApi } = tradingViewTarget;
+  const toolbar = findBinanceChartIntervalToolbar(chartRoot);
+  if (!toolbar) return null;
+
   const trigger = toolbar.children[toolbar.children.length - 2];
   const popoverReferences = Array.from(
     trigger.querySelectorAll('.bn-tooltips-ele[aria-describedby]'),
