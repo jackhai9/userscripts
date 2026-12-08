@@ -3,7 +3,7 @@
 // @namespace    binance.orderbook.trade
 // @icon         data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2064%2064%22%3E%3Crect%20width%3D%2264%22%20height%3D%2264%22%20rx%3D%2214%22%20fill%3D%22%23f0b90b%22%2F%3E%3Ctext%20x%3D%2232%22%20y%3D%2249%22%20text-anchor%3D%22middle%22%20font-family%3D%22Arial%2C%20sans-serif%22%20font-size%3D%2242%22%20font-weight%3D%22800%22%20fill%3D%22%23111827%22%3EJ%3C%2Ftext%3E%3C%2Fsvg%3E
 // @icon64       data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2064%2064%22%3E%3Crect%20width%3D%2264%22%20height%3D%2264%22%20rx%3D%2214%22%20fill%3D%22%23f0b90b%22%2F%3E%3Ctext%20x%3D%2232%22%20y%3D%2249%22%20text-anchor%3D%22middle%22%20font-family%3D%22Arial%2C%20sans-serif%22%20font-size%3D%2242%22%20font-weight%3D%22800%22%20fill%3D%22%23111827%22%3EJ%3C%2Ftext%3E%3C%2Fsvg%3E
-// @version      2.7.299
+// @version      2.7.300
 // @author       jackhai9
 // @description  单击订单簿价格，按当前开仓/平仓 tab 自动填数量并执行下单，内置数量倍率面板
 // @match        https://www.binance.com/*/futures/*
@@ -10661,15 +10661,21 @@ const hasCancellationAccountStream = installOrderSoundScope(
     }
   }
 
-  const LEGEND_LINK_MISSING_SYNC_LIMIT = 3;
+  /**
+   * On a slow load Binance renders the interval row about 15 s after the TradingView API is ready
+   * (measured 2026-12-08), and a hidden tab may not render it at all. Only a row that stays
+   * unmatched this long on a ready chart in a visible page means Binance changed that row.
+   */
+  const LEGEND_LINK_TOOLBAR_GRACE_MS = 60_000;
   const reportLegendLinkBreak = reportDependencyBreak('legend-link');
-  let legendLinkToolbarMisses = 0;
+  /** `performance.now()` when the visible ready chart first lacked its row; cleared on hide. */
+  let legendLinkToolbarMissingSince = null;
   let legendLinkBreakReported = false;
 
   /**
    * Runs on route syncs (SPA changes and the 5 s watchdog) rather than on every panel render,
-   * because locating the interval row reads layout. A ready chart whose interval row stays
-   * unmatched for three syncs means Binance changed that row; it is reported once.
+   * because locating the interval row reads layout. A row still unmatched after the grace period
+   * is reported once.
    */
   function syncLegendLinkView() {
     const content = {
@@ -10689,10 +10695,18 @@ const hasCancellationAccountStream = installOrderSoundScope(
       }
       return;
     }
-    legendLinkToolbarMisses = status === 'toolbar-missing' ? legendLinkToolbarMisses + 1 : 0;
-    if (legendLinkToolbarMisses >= LEGEND_LINK_MISSING_SYNC_LIMIT && !legendLinkBreakReported) {
+    if (status !== 'toolbar-missing') {
+      legendLinkToolbarMissingSince = null;
+      return;
+    }
+    const now = performance.now();
+    legendLinkToolbarMissingSince ??= now;
+    if (now - legendLinkToolbarMissingSince >= LEGEND_LINK_TOOLBAR_GRACE_MS && !legendLinkBreakReported) {
       legendLinkBreakReported = true;
-      reportLegendLinkBreak({ reason: 'interval-toolbar', detail: 'chart is ready but no interval row matched' });
+      reportLegendLinkBreak({
+        reason: 'interval-toolbar',
+        detail: `chart is ready but no interval row matched for ${LEGEND_LINK_TOOLBAR_GRACE_MS / 1000} s`,
+      });
     }
   }
 
@@ -10802,6 +10816,7 @@ const hasCancellationAccountStream = installOrderSoundScope(
         ),
       });
       stopRouteWatcher();
+      legendLinkToolbarMissingSince = null;
       return;
     }
     panelPositionInvalidated = true;

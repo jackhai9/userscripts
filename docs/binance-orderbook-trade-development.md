@@ -62,9 +62,13 @@ is needed. Chrome opens it as a new tab in the Binance tab's own window.
 
 The link syncs on route syncs (SPA changes and the 5-second watchdog), not on
 panel renders, because locating the row reads layout; an unchanged mount only
-updates the link. It is independent of the floating panel's visibility. A ready
-chart whose interval row stays unmatched for three syncs, or a row contract
-error, raises the `legend-link` dependency alert once.
+updates the link. It is independent of the floating panel's visibility. A row
+contract error, or a ready chart whose interval row stays unmatched for 60
+seconds while the page is visible, raises the `legend-link` dependency alert
+once; hiding the page restarts that wait. The TradingView API is not a signal
+that the row exists: on 2026-12-08 slow loads on both Macs rendered the row
+about 15 seconds after the API was ready, and the earlier three-sync limit
+raised false alerts.
 
 ### Chart saves and write filter
 
