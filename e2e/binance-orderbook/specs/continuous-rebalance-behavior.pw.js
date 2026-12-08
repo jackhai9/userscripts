@@ -41,7 +41,7 @@ async function openPendingClose(page, side) {
     const pathname = new URL(request.url()).pathname;
     if (!api.supports(pathname)) return route.fallback();
     const body = request.postData() === null ? undefined : request.postDataJSON();
-    const response = api.handle({ pathname, method: request.method(), body });
+    const response = api.handle({ pathname, method: request.method(), body, headers: request.headers() });
     await route.fulfill({ status: response.status, contentType: 'application/json', body: JSON.stringify(response.body) });
   });
   return { ...host, api, action };

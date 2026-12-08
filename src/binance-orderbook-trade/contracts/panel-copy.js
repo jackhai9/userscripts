@@ -112,6 +112,13 @@ export const PANEL_COPY = Object.freeze({
     invalidRecord: localizedText('自动再平衡记录无效', 'Invalid automatic rebalance episode'),
     invalidOutcome: localizedText('自动再平衡结果记录无效', 'Invalid automatic rebalance episode outcome'),
   }),
+  legendLink: freezeCopy({
+    label: localizedText('Legend ↗', 'Legend ↗'),
+    title: localizedText(
+      '在新标签页打开 CoinGlass Legend 中的同名币安永续合约',
+      'Open the same Binance perpetual in CoinGlass Legend in a new tab',
+    ),
+  }),
   tooltip: freezeCopy({
     singleOrder: localizedText(
       '单击订单簿中的某个价格，按当前方向和数量设置提交一笔订单。',
@@ -228,6 +235,16 @@ const DEPENDENCY_AREAS = Object.freeze({
     reasons: Object.freeze({
       'usage-db-name': localizedText('统计数据库名称', 'usage database name'),
       'usage-db-missing': localizedText('统计数据库未出现', 'usage database not opened'),
+    }),
+  }),
+  'legend-link': Object.freeze({
+    label: localizedText('Legend 跳转按钮', 'Legend link'),
+    consequence: localizedText(
+      '图表周期栏后面的「Legend ↗」按钮不会出现',
+      'the "Legend ↗" link after the chart interval row does not appear',
+    ),
+    reasons: Object.freeze({
+      'interval-toolbar': localizedText('图表周期栏结构', 'chart interval row structure'),
     }),
   }),
   'taker-mark-price': Object.freeze({
