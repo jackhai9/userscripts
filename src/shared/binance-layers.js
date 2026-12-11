@@ -14,4 +14,5 @@ export const BINANCE_SCRIPT_LAYERS = Object.freeze({
   strategy27Panel: 1003,
   cmcPanel: 1004,
   tradingPanel: 1005,
+  headerToolbarMenu: 1006,
 });

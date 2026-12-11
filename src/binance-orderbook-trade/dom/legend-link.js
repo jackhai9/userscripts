@@ -1,7 +1,6 @@
 import { BINANCE_THEME } from '../../shared/binance-theme.js';
-import { findBinanceTradingViewTarget } from '../../shared/tradingview-target.js';
+import { removeHeaderToolbarItem, syncHeaderToolbarItem } from '../../shared/binance-header-toolbar.js';
 import { UI_LOCALE_EN, UI_LOCALE_ZH_CN } from '../../shared/ui-locale.js';
-import { findBinanceChartIntervalToolbar } from './chart-orders.js';
 
 export const LEGEND_LINK_ATTRIBUTE = 'data-orderbook-legend-link';
 
@@ -10,23 +9,23 @@ const LEGEND_LOCALE_PATHS = Object.freeze({
   [UI_LOCALE_EN]: 'en',
 });
 
-/** Native interval labels use this typography; the link color marks it as navigation. */
+/** Header-toolbar item id and its place among the items of every userscript. */
+export const LEGEND_TOOLBAR_ITEM = Object.freeze({ id: 'legend-link', order: 100 });
+
+/** Header menu typography at the group's smaller size; the link color marks it as navigation. */
 const LEGEND_LINK_STYLE = [
   'display:flex',
   'align-items:center',
   'height:20px',
   'flex:0 0 auto',
-  'font-size:12px',
+  'font-size:13px',
   'font-weight:500',
-  'line-height:18px',
+  'line-height:20px',
   'white-space:nowrap',
   'text-decoration:none',
   `color:${BINANCE_THEME.link}`,
   'cursor:pointer',
 ].join(';');
-
-/** Toolbar each mounted link was placed after, so unchanged mounts skip layout reads. */
-const mountedToolbars = new WeakMap();
 
 /**
  * CoinGlass Legend applies `exchange` and `symbol` to the active chart of the signed-in account's
@@ -62,38 +61,17 @@ function createLink(document) {
 }
 
 /**
- * Keeps one Legend link directly after the chart interval toolbar. Returns `mounted`,
- * `chart-not-ready` (no visible TradingView chart) or `toolbar-missing` (the chart is ready but
- * the interval toolbar contract no longer matches).
+ * Keeps one Legend link in the shared header toolbar. Returns `mounted` or `header-not-ready`;
+ * throws when the native header no longer matches the toolbar contract.
  */
 export function syncLegendLink(document, content) {
-  const links = Array.from(document.querySelectorAll(`[${LEGEND_LINK_ATTRIBUTE}]`));
-  const current = links.length === 1 ? links[0] : null;
-  if (current?.isConnected && current.previousElementSibling === mountedToolbars.get(current)) {
-    updateLink(current, content);
-    return 'mounted';
-  }
-
-  const target = findBinanceTradingViewTarget(document);
-  const toolbar = target ? findBinanceChartIntervalToolbar(target.chartRoot) : null;
-  let link = toolbar
-    ? links.find((candidate) => candidate.previousElementSibling === toolbar) || null
-    : null;
-  for (const stale of links) {
-    if (stale !== link) stale.remove();
-  }
-  if (!target) return 'chart-not-ready';
-  if (!toolbar) return 'toolbar-missing';
-
-  if (!link) {
-    link = createLink(document);
-    toolbar.after(link);
-  }
-  mountedToolbars.set(link, toolbar);
-  updateLink(link, content);
-  return 'mounted';
+  return syncHeaderToolbarItem(document, {
+    ...LEGEND_TOOLBAR_ITEM,
+    create: createLink,
+    update: (link) => updateLink(link, content),
+  });
 }
 
 export function removeLegendLink(document) {
-  for (const link of document.querySelectorAll(`[${LEGEND_LINK_ATTRIBUTE}]`)) link.remove();
+  removeHeaderToolbarItem(document, LEGEND_TOOLBAR_ITEM.id);
 }

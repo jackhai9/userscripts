@@ -37,6 +37,10 @@ export function renderBinanceFuturesFixture(scenario) {
     .bn-select-option { display: block; min-height: 28px; padding: 4px; }
     .row-content { display: flex; gap: 16px; }
     .emit-price { display: inline-block; min-width: 70px; min-height: 20px; }
+    header.header { display: flex; align-items: center; height: 64px; padding: 0 24px; }
+    .header-menu-list { display: flex; flex: 0 1 auto; gap: 24px; white-space: nowrap; }
+    .header-children { flex: 1 1 0%; }
+    .header-user-info { display: flex; flex: 0 0 auto; width: 240px; }
     .chart-widget-root { width: 700px; height: 300px; margin-top: 20px; border: 1px solid #d8dce1; }
     .chart-toolbar { display: flex; align-items: center; gap: 12px; height: 32px; padding: 6px; }
     .chart-toolbar .bn-tooltips-wrap { display: inline-block; min-width: 24px; min-height: 18px; }
@@ -56,6 +60,7 @@ export function renderBinanceFuturesFixture(scenario) {
   <script src="/__binance_orderbook_userscript__.js"></script>
 </head>
 <body class="theme-root light">
+  <header class="header header-theme-light"><div class="header-menu-list"><div class="header-menu-layout">合约</div><div class="header-menu-layout">期权</div><div class="header-menu-layout">交易机器人</div><div class="header-menu-layout">跟单交易</div><div class="header-menu-layout">更多</div></div><div class="header-children"><div class="bn-flex"></div></div><div class="header-user-info normal"></div></header>
   ${scenario.host.markPrice === null ? '' : `<div class="ticker-mark"><div><div class="bn-tooltips-wrap"><div class="bn-tooltips-ele">${scenario.host.markLabel}</div></div></div><div>${scenario.host.markPrice}</div></div>`.repeat(scenario.host.duplicateMarkTicker ? 2 : 1)}${scenario.host.hiddenMarkTicker ? `<div class="ticker-mark" style="display:none"><div><div class="bn-tooltips-wrap"><div class="bn-tooltips-ele">${scenario.host.markLabel}</div></div></div><div>1</div></div>` : ''}
   <div id="fixture-layout">
     <main id="fixture-main">
