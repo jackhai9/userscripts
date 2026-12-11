@@ -258,7 +258,9 @@ test orders from count changes alone.
 
 ### Stage 3: Tampermonkey Integration
 
-- Sync the generated artifact through the existing Tampermonkey MCP path.
+- Sync the generated artifact through the path for the machine in *Tampermonkey
+  synchronization* of `skills/userscript-release/SKILL.md`; the MCP path below is
+  one of them.
 - Read back installed source and version.
 - Verify injection timing and the minimum critical paths in the connected Chrome
   profile that owns the Tampermonkey installation.
@@ -289,6 +291,9 @@ The current MCP text response appends a transport-only footer in this form:
 userscript. Save the complete MCP response and use `--compare-mcp-readback` when the
 response includes that footer. The parser removes only this exact, validated footer;
 an unrecognized response shape fails instead of silently trimming source text.
+The same option and the Stage 3 verifier also accept a read-back saved as JSON with
+the source in a string `value` field; save a Tampermonkey Editors `get` answer from
+the CDP path in that shape.
 
 The pre-write MCP read records `Last modified` as synchronization evidence only.
 Do not pass that value to `tampermonkey_patch`: the current Tampermonkey Editors
