@@ -240,11 +240,11 @@ const DEPENDENCY_AREAS = Object.freeze({
   'legend-link': Object.freeze({
     label: localizedText('Legend 跳转按钮', 'Legend link'),
     consequence: localizedText(
-      '图表周期栏后面的「Legend ↗」按钮不会出现',
-      'the "Legend ↗" link after the chart interval row does not appear',
+      '顶部导航栏按钮区的「Legend ↗」按钮不会出现',
+      'the "Legend ↗" link in the page header button group does not appear',
     ),
     reasons: Object.freeze({
-      'interval-toolbar': localizedText('图表周期栏结构', 'chart interval row structure'),
+      'page-header': localizedText('顶部导航栏结构', 'page header structure'),
     }),
   }),
   'taker-mark-price': Object.freeze({

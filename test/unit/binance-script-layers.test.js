@@ -21,7 +21,7 @@ test('user sees native Binance menus and dialog masks above every script surface
   const overNativeMenus = levels.filter(([, level]) => level >= BINANCE_NATIVE_LAYERS.popperMenu);
 
   // Then native menus and the dialog mask cover every script surface
-  assert.equal(levels.length, 6);
+  assert.equal(levels.length, 7);
   assert.deepEqual(overNativeMenus, []);
   assert.ok(BINANCE_NATIVE_LAYERS.popperMenu < BINANCE_NATIVE_LAYERS.modalMask);
 });

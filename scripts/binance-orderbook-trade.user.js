@@ -3,7 +3,7 @@
 // @namespace    binance.orderbook.trade
 // @icon         data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2064%2064%22%3E%3Crect%20width%3D%2264%22%20height%3D%2264%22%20rx%3D%2214%22%20fill%3D%22%23f0b90b%22%2F%3E%3Ctext%20x%3D%2232%22%20y%3D%2249%22%20text-anchor%3D%22middle%22%20font-family%3D%22Arial%2C%20sans-serif%22%20font-size%3D%2242%22%20font-weight%3D%22800%22%20fill%3D%22%23111827%22%3EJ%3C%2Ftext%3E%3C%2Fsvg%3E
 // @icon64       data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2064%2064%22%3E%3Crect%20width%3D%2264%22%20height%3D%2264%22%20rx%3D%2214%22%20fill%3D%22%23f0b90b%22%2F%3E%3Ctext%20x%3D%2232%22%20y%3D%2249%22%20text-anchor%3D%22middle%22%20font-family%3D%22Arial%2C%20sans-serif%22%20font-size%3D%2242%22%20font-weight%3D%22800%22%20fill%3D%22%23111827%22%3EJ%3C%2Ftext%3E%3C%2Fsvg%3E
-// @version      2.7.300
+// @version      2.7.301
 // @author       jackhai9
 // @description  单击订单簿价格，按当前开仓/平仓 tab 自动填数量并执行下单，内置数量倍率面板
 // @match        https://www.binance.com/*/futures/*
@@ -165,13 +165,13 @@
     if (locale === UI_LOCALE_EN) return value.en;
     throw new Error(`Unsupported UI locale: ${locale}`);
   }
-  function combineLocalizedText(parts, separator = "") {
-    if (!Array.isArray(parts) || typeof separator !== "string") {
+  function combineLocalizedText(parts2, separator = "") {
+    if (!Array.isArray(parts2) || typeof separator !== "string") {
       throw new Error("Invalid localized UI text composition");
     }
     return localizedText(
-      parts.map((part) => formatLocalizedText(part, UI_LOCALE_ZH_CN)).join(separator),
-      parts.map((part) => formatLocalizedText(part, UI_LOCALE_EN)).join(separator)
+      parts2.map((part) => formatLocalizedText(part, UI_LOCALE_ZH_CN)).join(separator),
+      parts2.map((part) => formatLocalizedText(part, UI_LOCALE_EN)).join(separator)
     );
   }
   function resolveUiLocaleFromPathname(pathname) {
@@ -409,11 +409,11 @@
     "legend-link": Object.freeze({
       label: localizedText("Legend 跳转按钮", "Legend link"),
       consequence: localizedText(
-        "图表周期栏后面的「Legend ↗」按钮不会出现",
-        'the "Legend ↗" link after the chart interval row does not appear'
+        "顶部导航栏按钮区的「Legend ↗」按钮不会出现",
+        'the "Legend ↗" link in the page header button group does not appear'
       ),
       reasons: Object.freeze({
-        "interval-toolbar": localizedText("图表周期栏结构", "chart interval row structure")
+        "page-header": localizedText("顶部导航栏结构", "page header structure")
       })
     }),
     "taker-mark-price": Object.freeze({
@@ -729,9 +729,9 @@
     const multiplier = String(intValue || "").trim();
     if (!/^\d+(\.\d+)?$/.test(raw)) return null;
     if (!/^\d+$/.test(multiplier) || Number(multiplier) <= 0) return null;
-    const parts = raw.split(".");
-    const intPart = parts[0];
-    const fracPart = parts[1] || "";
+    const parts2 = raw.split(".");
+    const intPart = parts2[0];
+    const fracPart = parts2[1] || "";
     const scale = fracPart.length;
     const base = BigInt(intPart + fracPart);
     const multi = BigInt(multiplier);
@@ -1684,7 +1684,7 @@
     if (progress.plannedOrders !== totalOrders || progress.currentPlanSubmittedOrders !== completedOrders) {
       throw new Error("阶梯完成进度与计划不一致");
     }
-    const parts = [localizedText(
+    const parts2 = [localizedText(
       `${formatLocalizedText(label, UI_LOCALE_ZH_CN)}已完成`,
       `${formatLocalizedText(label, UI_LOCALE_EN)} completed`
     ), localizedText(
@@ -1692,12 +1692,12 @@
       `Placed ${completedOrders}/${totalOrders}`
     )];
     if (progress.cancelledOrders > 0) {
-      parts.push(localizedText(
+      parts2.push(localizedText(
         `已撤 ${progress.cancelledOrders} 笔`,
         `Cancelled ${progress.cancelledOrders}`
       ));
     }
-    return combineLocalizedText(parts, " · ");
+    return combineLocalizedText(parts2, " · ");
   }
   function formatPositionClosedLadderProgress(label, progress) {
     assertLadderLabel(label);
@@ -1830,37 +1830,37 @@
       throw new Error("连续阶梯阶段无效");
     }
     assertContinuousLadderProgress(progress);
-    const parts = [localizedText(
+    const parts2 = [localizedText(
       `连续${formatLocalizedText(label, UI_LOCALE_ZH_CN)}`,
       `Continuous ${formatLocalizedText(label, UI_LOCALE_EN)}`
     )];
-    if (phaseText !== null) parts.push(phaseText);
-    parts.push(progress.startedRounds === 0 ? localizedText("0 轮", "0 rounds") : localizedText(
+    if (phaseText !== null) parts2.push(phaseText);
+    parts2.push(progress.startedRounds === 0 ? localizedText("0 轮", "0 rounds") : localizedText(
       `${progress.completedRounds}/${progress.startedRounds} 轮`,
       `${progress.completedRounds}/${progress.startedRounds} rounds`
     ));
     if (progress.lastRound !== null && progress.lastRound.plannedOrders !== null) {
-      parts.push(localizedText(
+      parts2.push(localizedText(
         `本轮 ${progress.lastRound.currentPlanSubmittedOrders}/${progress.lastRound.plannedOrders} 笔`,
         `This round ${progress.lastRound.currentPlanSubmittedOrders}/${progress.lastRound.plannedOrders}`
       ));
     } else if (progress.lastRound?.submittedOrders > 0) {
-      parts.push(localizedText(
+      parts2.push(localizedText(
         `本轮 ${progress.lastRound.submittedOrders} 笔`,
         `This round ${progress.lastRound.submittedOrders}`
       ));
     }
-    parts.push(localizedText(
+    parts2.push(localizedText(
       `累计 ${progress.submittedOrders} 笔`,
       `Total ${progress.submittedOrders}`
     ));
     if (progress.cancelledOrders > 0) {
-      parts.push(localizedText(
+      parts2.push(localizedText(
         `撤 ${progress.cancelledOrders} 笔`,
         `Cancelled ${progress.cancelledOrders}`
       ));
     }
-    return parts;
+    return parts2;
   }
   function formatActiveContinuousLadderProgress(label, detail, progress, roundProgress) {
     if (!isValidLocalizedValue(label)) {
@@ -1871,50 +1871,50 @@
     }
     assertContinuousLadderProgress(progress);
     const round = snapshotLadderProgress(roundProgress);
-    const parts = [localizedText(
+    const parts2 = [localizedText(
       `连续${formatLocalizedText(label, UI_LOCALE_ZH_CN)}`,
       `Continuous ${formatLocalizedText(label, UI_LOCALE_EN)}`
     )];
-    if (detail !== null) parts.push(detail);
-    parts.push(localizedText(
+    if (detail !== null) parts2.push(detail);
+    parts2.push(localizedText(
       `${progress.completedRounds}/${progress.startedRounds + 1} 轮`,
       `${progress.completedRounds}/${progress.startedRounds + 1} rounds`
     ));
     if (round.plannedOrders !== null) {
-      parts.push(localizedText(
+      parts2.push(localizedText(
         `本轮 ${round.currentPlanSubmittedOrders}/${round.plannedOrders} 笔`,
         `This round ${round.currentPlanSubmittedOrders}/${round.plannedOrders}`
       ));
     } else if (round.submittedOrders > 0) {
-      parts.push(localizedText(
+      parts2.push(localizedText(
         `本轮 ${round.submittedOrders} 笔`,
         `This round ${round.submittedOrders}`
       ));
     }
-    parts.push(localizedText(
+    parts2.push(localizedText(
       `累计 ${progress.submittedOrders + round.submittedOrders} 笔`,
       `Total ${progress.submittedOrders + round.submittedOrders}`
     ));
     const cancelledOrders = progress.cancelledOrders + round.cancelledOrders;
     if (cancelledOrders > 0) {
-      parts.push(localizedText(`撤 ${cancelledOrders} 笔`, `Cancelled ${cancelledOrders}`));
+      parts2.push(localizedText(`撤 ${cancelledOrders} 笔`, `Cancelled ${cancelledOrders}`));
     }
-    return combineLocalizedText(parts, " · ");
+    return combineLocalizedText(parts2, " · ");
   }
   function formatContinuousLadderProgress(label, phase, progress, reason = null) {
     if (reason !== null && !isValidLocalizedValue(reason)) {
       throw new Error("连续阶梯停止原因无效");
     }
-    const parts = buildContinuousLadderProgressParts(label, phase, progress);
-    if (reason !== null) parts.push(reason);
-    return combineLocalizedText(parts, " · ");
+    const parts2 = buildContinuousLadderProgressParts(label, phase, progress);
+    if (reason !== null) parts2.push(reason);
+    return combineLocalizedText(parts2, " · ");
   }
   function formatContinuousLadderPositionClosedProgress(label, progress) {
     if (!isValidLocalizedValue(label)) {
       throw new Error("连续阶梯动作名称无效");
     }
     assertContinuousLadderProgress(progress);
-    const parts = [
+    const parts2 = [
       localizedText(
         `连续${formatLocalizedText(label, UI_LOCALE_ZH_CN)}`,
         `Continuous ${formatLocalizedText(label, UI_LOCALE_EN)}`
@@ -1928,12 +1928,12 @@
       localizedText(`累计 ${progress.submittedOrders} 笔`, `Total ${progress.submittedOrders}`)
     ];
     if (progress.cancelledOrders > 0) {
-      parts.push(localizedText(
+      parts2.push(localizedText(
         `撤 ${progress.cancelledOrders} 笔`,
         `Cancelled ${progress.cancelledOrders}`
       ));
     }
-    return combineLocalizedText(parts, " · ");
+    return combineLocalizedText(parts2, " · ");
   }
   function formatContinuousLadderWaitReason(phase, cooldownMs) {
     if (!Number.isFinite(cooldownMs) || cooldownMs < 0) {
@@ -1948,10 +1948,10 @@
     if (reason !== null && !isValidLocalizedValue(reason)) {
       throw new Error("Invalid continuous ladder recovery reason");
     }
-    const parts = buildContinuousLadderProgressParts(label, "running", progress);
-    parts.splice(1, 0, formatContinuousLadderWaitReason(phase, cooldownMs));
-    if (reason !== null) parts.splice(1, 0, reason);
-    return combineLocalizedText(parts, " · ");
+    const parts2 = buildContinuousLadderProgressParts(label, "running", progress);
+    parts2.splice(1, 0, formatContinuousLadderWaitReason(phase, cooldownMs));
+    if (reason !== null) parts2.splice(1, 0, reason);
+    return combineLocalizedText(parts2, " · ");
   }
   function assertReadinessState(state) {
     if (!["ready", "waiting", "stopped"].includes(state?.status)) {
@@ -2357,8 +2357,8 @@
     const totalLine = zh ? `共 ${stats.entries.length} 笔，成交价逐笔走${higher ? "高" : "低"} ${advancing} 次${unfilled ? ` · 未成交 ${unfilled}` : ""}` : `${stats.entries.length} orders · ${advancing} fill ${higher ? "above" : "below"} the previous${unfilled ? ` · ${unfilled} unfilled` : ""}`;
     const sampleLine = (horizon) => {
       const counts = countSamples(stats.entries, horizon);
-      const parts = Object.entries(counts).filter(([, count]) => count > 0).map(([state, count]) => `${SAMPLE_LABELS[state][zh ? 0 : 1]} ${count}`);
-      return zh ? `${horizon} 秒后：${parts.join(" · ") || "无"}` : `After ${horizon}s: ${parts.join(" · ") || "none"}`;
+      const parts2 = Object.entries(counts).filter(([, count]) => count > 0).map(([state, count]) => `${SAMPLE_LABELS[state][zh ? 0 : 1]} ${count}`);
+      return zh ? `${horizon} 秒后：${parts2.join(" · ") || "无"}` : `After ${horizon}s: ${parts2.join(" · ") || "none"}`;
     };
     return [
       zh ? `吃单统计 · ${formatLocalizedText(stats.label, locale)}` : `Taker stats · ${formatLocalizedText(stats.label, locale)}`,
@@ -2530,11 +2530,11 @@
     return /^\d+(?:\.\d+)?$/.test(String(value)) ? `Retry-After ${value}s` : `Retry-After ${value}`;
   }
   function formatBinancePlaceOrderResponseDiagnostic(diagnostic) {
-    const parts = [];
-    if (diagnostic.httpStatus != null) parts.push(`HTTP ${diagnostic.httpStatus}`);
-    if (diagnostic.contentType) parts.push(diagnostic.contentType);
+    const parts2 = [];
+    if (diagnostic.httpStatus != null) parts2.push(`HTTP ${diagnostic.httpStatus}`);
+    if (diagnostic.contentType) parts2.push(diagnostic.contentType);
     const retryAfter = formatRetryAfter(diagnostic.retryAfter);
-    if (retryAfter) parts.push(retryAfter);
+    if (retryAfter) parts2.push(retryAfter);
     const orderCounts = [];
     if (diagnostic.orderCount10s != null) {
       orderCounts.push(`X-MBX-ORDER-COUNT-10S=${diagnostic.orderCount10s}`);
@@ -2542,31 +2542,31 @@
     if (diagnostic.orderCount1m != null) {
       orderCounts.push(`X-MBX-ORDER-COUNT-1M=${diagnostic.orderCount1m}`);
     }
-    if (orderCounts.length > 0) parts.push(orderCounts.join(" · "));
+    if (orderCounts.length > 0) parts2.push(orderCounts.join(" · "));
     if (diagnostic.usedWeight1m != null) {
-      parts.push(`X-MBX-USED-WEIGHT-1M=${diagnostic.usedWeight1m}`);
+      parts2.push(`X-MBX-USED-WEIGHT-1M=${diagnostic.usedWeight1m}`);
     }
     if (diagnostic.bodyKind === "non_json") {
-      parts.push("non-JSON");
+      parts2.push("non-JSON");
     } else if (diagnostic.bodyKind === "invalid_json") {
-      parts.push(`JSON parse error${diagnostic.errorName ? ` ${diagnostic.errorName}` : ""}`);
+      parts2.push(`JSON parse error${diagnostic.errorName ? ` ${diagnostic.errorName}` : ""}`);
     } else if (diagnostic.bodyKind === "network_error") {
-      parts.push(`network error${diagnostic.errorName ? ` ${diagnostic.errorName}` : ""}`);
+      parts2.push(`network error${diagnostic.errorName ? ` ${diagnostic.errorName}` : ""}`);
     } else if (diagnostic.bodyKind === "observation_error") {
-      parts.push(`response observer error${diagnostic.errorName ? ` ${diagnostic.errorName}` : ""}`);
+      parts2.push(`response observer error${diagnostic.errorName ? ` ${diagnostic.errorName}` : ""}`);
     } else if (diagnostic.bodyKind === "json") {
       const summary = diagnostic.payloadSummary;
       if (!summary) throw new Error("下单 JSON 响应摘要缺失");
-      if (summary.success != null) parts.push(`success=${summary.success}`);
-      if (summary.code != null) parts.push(`code=${summary.code}`);
-      if (summary.message) parts.push(`message=${summary.message}`);
-      if (summary.payloadKeys.length > 0) parts.push(`keys=${summary.payloadKeys.join(",")}`);
-      else parts.push(`JSON type=${summary.payloadType}`);
-      if (summary.dataKeys.length > 0) parts.push(`data.keys=${summary.dataKeys.join(",")}`);
+      if (summary.success != null) parts2.push(`success=${summary.success}`);
+      if (summary.code != null) parts2.push(`code=${summary.code}`);
+      if (summary.message) parts2.push(`message=${summary.message}`);
+      if (summary.payloadKeys.length > 0) parts2.push(`keys=${summary.payloadKeys.join(",")}`);
+      else parts2.push(`JSON type=${summary.payloadType}`);
+      if (summary.dataKeys.length > 0) parts2.push(`data.keys=${summary.dataKeys.join(",")}`);
     } else {
       throw new Error(`未知下单响应类型：${diagnostic.bodyKind}`);
     }
-    return parts.join(" · ");
+    return parts2.join(" · ");
   }
 
   // src/shared/binance-futures-route.js
@@ -4764,7 +4764,8 @@
     strategy29Summary: 1002,
     strategy27Panel: 1003,
     cmcPanel: 1004,
-    tradingPanel: 1005
+    tradingPanel: 1005,
+    headerToolbarMenu: 1006
   });
 
   // src/shared/chart-mutation-owners.js
@@ -6110,18 +6111,18 @@
       }
       return cell;
     }));
-    const parts = [];
+    const parts2 = [];
     function appendText(node) {
       if (symbolCells.has(node)) {
-        parts.push("\n", normalizeText(node.textContent), "\n");
+        parts2.push("\n", normalizeText(node.textContent), "\n");
       } else if (node.nodeType === 3) {
-        parts.push(node.textContent);
+        parts2.push(node.textContent);
       } else {
         for (const child of node.childNodes) appendText(child);
       }
     }
     appendText(root);
-    return parts.join("");
+    return parts2.join("");
   }
   function readNativeOrderProps(row, symbol) {
     const host = readCurrentHostFiber(row);
@@ -6410,26 +6411,240 @@
     return { popover, checkbox, checked: checkedValue === "true" };
   }
 
+  // src/shared/binance-header-toolbar.js
+  var HEADER_TOOLBAR_ATTRIBUTE = "data-jh-header-toolbar";
+  var HEADER_TOOLBAR_ITEM_ATTRIBUTE = "data-jh-header-toolbar-item";
+  var ITEMS_ATTRIBUTE = "data-jh-header-toolbar-items";
+  var MORE_ATTRIBUTE = "data-jh-header-toolbar-more";
+  var ORDER_ATTRIBUTE = "data-jh-header-toolbar-order";
+  var NATIVE_MENU_SELECTOR = "header > .header-menu-list";
+  var NATIVE_SPACER_CLASS = "header-children";
+  var TOOLBAR_STYLE = [
+    "position:relative",
+    "display:flex",
+    "align-items:center",
+    "align-self:center",
+    // Shrinks about a thousand times faster than the native menu, which keeps flex-shrink 1.
+    "flex:0 1000 auto",
+    "min-width:0",
+    "height:28px",
+    "margin-left:16px",
+    "padding-left:16px",
+    `border-left:1px solid ${BINANCE_THEME.line}`
+  ].join(";");
+  var EXPANDED_ITEMS_STYLE = [
+    "display:flex",
+    "align-items:center",
+    "gap:12px",
+    "min-width:0",
+    "height:100%",
+    "padding:0 10px",
+    "overflow:hidden",
+    "border-radius:6px",
+    `background:${BINANCE_THEME.rowHighlight}`
+  ].join(";");
+  var DROPDOWN_ITEMS_STYLE = [
+    "position:absolute",
+    "top:calc(100% + 8px)",
+    "left:0",
+    `z-index:${BINANCE_SCRIPT_LAYERS.headerToolbarMenu}`,
+    "flex-direction:column",
+    "align-items:flex-start",
+    "gap:10px",
+    "padding:10px 12px",
+    "border-radius:6px",
+    `border:1px solid ${BINANCE_THEME.line}`,
+    `background:${BINANCE_THEME.raised}`,
+    `box-shadow:0 4px 12px ${BINANCE_THEME.shadow}`
+  ].join(";");
+  var MORE_STYLE = [
+    "display:none",
+    // Keeps its size so a header too narrow for it overflows the group and is detected.
+    "flex:0 0 auto",
+    "align-items:center",
+    "justify-content:center",
+    "width:28px",
+    "height:28px",
+    "padding:0",
+    "border:0",
+    "border-radius:6px",
+    "font-size:16px",
+    "line-height:1",
+    "cursor:pointer",
+    `color:${BINANCE_THEME.text}`,
+    `background:${BINANCE_THEME.rowHighlight}`
+  ].join(";");
+  var outsideClickHandlers = /* @__PURE__ */ new WeakMap();
+  function findHeaderAnchors(document2) {
+    const menus = document2.querySelectorAll(NATIVE_MENU_SELECTOR);
+    if (menus.length === 0) return null;
+    if (menus.length > 1) throw new Error(`expected one native header menu list, found ${menus.length}`);
+    const [menu] = menus;
+    const header = menu.parentElement;
+    const spacers = Array.from(header.children).filter((child) => child.classList.contains(NATIVE_SPACER_CLASS));
+    if (spacers.length !== 1) throw new Error(`expected one native header spacer, found ${spacers.length}`);
+    const [spacer] = spacers;
+    if (!(menu.compareDocumentPosition(spacer) & menu.DOCUMENT_POSITION_FOLLOWING)) {
+      throw new Error("native header spacer precedes the menu list");
+    }
+    if (spacer.textContent.trim() !== "" || spacer.querySelector("a, button, input, img, svg")) {
+      throw new Error("native header spacer now holds content");
+    }
+    return { header, spacer };
+  }
+  function createToolbar(document2) {
+    const toolbar = document2.createElement("div");
+    toolbar.setAttribute(HEADER_TOOLBAR_ATTRIBUTE, "");
+    toolbar.style.cssText = TOOLBAR_STYLE;
+    const items = document2.createElement("div");
+    items.setAttribute(ITEMS_ATTRIBUTE, "");
+    const more = document2.createElement("button");
+    more.type = "button";
+    more.setAttribute(MORE_ATTRIBUTE, "");
+    more.setAttribute("aria-haspopup", "true");
+    more.textContent = "⋯";
+    more.style.cssText = MORE_STYLE;
+    more.addEventListener("click", () => setDropdownOpen(toolbar, toolbar.dataset.open !== "true"));
+    items.addEventListener("click", (event) => {
+      if (toolbar.dataset.mode === "collapsed" && event.target.closest(`[${HEADER_TOOLBAR_ITEM_ATTRIBUTE}]`)) {
+        setDropdownOpen(toolbar, false);
+      }
+    });
+    toolbar.append(items, more);
+    setMode(toolbar, "expanded");
+    return toolbar;
+  }
+  function parts(toolbar) {
+    return {
+      items: toolbar.querySelector(`:scope > [${ITEMS_ATTRIBUTE}]`),
+      more: toolbar.querySelector(`:scope > [${MORE_ATTRIBUTE}]`)
+    };
+  }
+  function setDropdownOpen(toolbar, open) {
+    const { items, more } = parts(toolbar);
+    toolbar.dataset.open = String(open);
+    more.setAttribute("aria-expanded", String(open));
+    if (toolbar.dataset.mode === "collapsed") items.style.display = open ? "flex" : "none";
+    const document2 = toolbar.ownerDocument;
+    const previous = outsideClickHandlers.get(toolbar);
+    if (previous) {
+      document2.removeEventListener("click", previous, true);
+      outsideClickHandlers.delete(toolbar);
+    }
+    if (!open) return;
+    const handler = (event) => {
+      if (!toolbar.contains(event.target)) setDropdownOpen(toolbar, false);
+    };
+    outsideClickHandlers.set(toolbar, handler);
+    document2.addEventListener("click", handler, true);
+  }
+  function setMode(toolbar, mode) {
+    const { items, more } = parts(toolbar);
+    toolbar.dataset.mode = mode;
+    toolbar.style.visibility = mode === "hidden" ? "hidden" : "";
+    if (mode === "hidden") toolbar.setAttribute("aria-hidden", "true");
+    else toolbar.removeAttribute("aria-hidden");
+    if (mode === "expanded") {
+      items.style.cssText = EXPANDED_ITEMS_STYLE;
+      more.style.display = "none";
+      setDropdownOpen(toolbar, false);
+    } else {
+      items.style.cssText = DROPDOWN_ITEMS_STYLE;
+      more.style.display = "flex";
+      items.style.display = toolbar.dataset.open === "true" ? "flex" : "none";
+    }
+  }
+  function fitToolbar(toolbar) {
+    if (toolbar.dataset.mode === "collapsed" && toolbar.dataset.open === "true") return;
+    setMode(toolbar, "expanded");
+    const { items } = parts(toolbar);
+    if (items.scrollWidth <= items.clientWidth + 1) return;
+    setMode(toolbar, "collapsed");
+    if (toolbar.scrollWidth > toolbar.clientWidth + 1) setMode(toolbar, "hidden");
+  }
+  function insertInOrder(items, element, order) {
+    element.setAttribute(ORDER_ATTRIBUTE, String(order));
+    const next = Array.from(items.children).find(
+      (child) => child !== element && Number(child.getAttribute(ORDER_ATTRIBUTE)) > order
+    );
+    if (next) {
+      if (element.nextElementSibling !== next) items.insertBefore(element, next);
+    } else if (items.lastElementChild !== element) {
+      items.append(element);
+    }
+  }
+  function syncHeaderToolbarItem(document2, { id, order, create, update }) {
+    if (typeof id !== "string" || id === "") throw new Error("header toolbar item requires an id");
+    if (!Number.isFinite(order)) throw new Error(`header toolbar item ${id} requires a numeric order`);
+    const selector = `[${HEADER_TOOLBAR_ITEM_ATTRIBUTE}="${id}"]`;
+    let anchors;
+    try {
+      anchors = findHeaderAnchors(document2);
+    } catch (error) {
+      removeHeaderToolbarItem(document2, id);
+      throw error;
+    }
+    if (!anchors) {
+      removeHeaderToolbarItem(document2, id);
+      return "header-not-ready";
+    }
+    const { header, spacer } = anchors;
+    const toolbars = Array.from(document2.querySelectorAll(`[${HEADER_TOOLBAR_ATTRIBUTE}]`));
+    let toolbar = toolbars.find((candidate) => candidate.parentElement === header) || null;
+    for (const stale of toolbars) {
+      if (stale !== toolbar) {
+        setDropdownOpen(stale, false);
+        stale.remove();
+      }
+    }
+    if (!toolbar) toolbar = createToolbar(document2);
+    if (toolbar.nextElementSibling !== spacer) spacer.before(toolbar);
+    const { items } = parts(toolbar);
+    const matches = Array.from(document2.querySelectorAll(selector));
+    let element = matches.find((candidate) => candidate.parentElement === items) || null;
+    for (const stale of matches) {
+      if (stale !== element) stale.remove();
+    }
+    if (!element) {
+      element = create(document2);
+      element.setAttribute(HEADER_TOOLBAR_ITEM_ATTRIBUTE, id);
+    }
+    insertInOrder(items, element, order);
+    update(element);
+    fitToolbar(toolbar);
+    return "mounted";
+  }
+  function removeHeaderToolbarItem(document2, id) {
+    for (const element of document2.querySelectorAll(`[${HEADER_TOOLBAR_ITEM_ATTRIBUTE}="${id}"]`)) {
+      element.remove();
+    }
+    for (const toolbar of document2.querySelectorAll(`[${HEADER_TOOLBAR_ATTRIBUTE}]`)) {
+      if (parts(toolbar).items?.children.length) continue;
+      setDropdownOpen(toolbar, false);
+      toolbar.remove();
+    }
+  }
+
   // src/binance-orderbook-trade/dom/legend-link.js
   var LEGEND_LINK_ATTRIBUTE = "data-orderbook-legend-link";
   var LEGEND_LOCALE_PATHS = Object.freeze({
     [UI_LOCALE_ZH_CN]: "zh",
     [UI_LOCALE_EN]: "en"
   });
+  var LEGEND_TOOLBAR_ITEM = Object.freeze({ id: "legend-link", order: 100 });
   var LEGEND_LINK_STYLE = [
     "display:flex",
     "align-items:center",
     "height:20px",
     "flex:0 0 auto",
-    "font-size:12px",
+    "font-size:13px",
     "font-weight:500",
-    "line-height:18px",
+    "line-height:20px",
     "white-space:nowrap",
     "text-decoration:none",
     `color:${BINANCE_THEME.link}`,
     "cursor:pointer"
   ].join(";");
-  var mountedToolbars = /* @__PURE__ */ new WeakMap();
   function buildLegendChartUrl(symbol, locale) {
     const localePath = LEGEND_LOCALE_PATHS[locale];
     if (!localePath) throw new Error(`Unsupported Legend locale: ${locale}`);
@@ -6455,30 +6670,14 @@
     return link;
   }
   function syncLegendLink(document2, content) {
-    const links = Array.from(document2.querySelectorAll(`[${LEGEND_LINK_ATTRIBUTE}]`));
-    const current = links.length === 1 ? links[0] : null;
-    if (current?.isConnected && current.previousElementSibling === mountedToolbars.get(current)) {
-      updateLink(current, content);
-      return "mounted";
-    }
-    const target = findBinanceTradingViewTarget(document2);
-    const toolbar = target ? findBinanceChartIntervalToolbar(target.chartRoot) : null;
-    let link = toolbar ? links.find((candidate) => candidate.previousElementSibling === toolbar) || null : null;
-    for (const stale of links) {
-      if (stale !== link) stale.remove();
-    }
-    if (!target) return "chart-not-ready";
-    if (!toolbar) return "toolbar-missing";
-    if (!link) {
-      link = createLink(document2);
-      toolbar.after(link);
-    }
-    mountedToolbars.set(link, toolbar);
-    updateLink(link, content);
-    return "mounted";
+    return syncHeaderToolbarItem(document2, {
+      ...LEGEND_TOOLBAR_ITEM,
+      create: createLink,
+      update: (link) => updateLink(link, content)
+    });
   }
   function removeLegendLink(document2) {
-    for (const link of document2.querySelectorAll(`[${LEGEND_LINK_ATTRIBUTE}]`)) link.remove();
+    removeHeaderToolbarItem(document2, LEGEND_TOOLBAR_ITEM.id);
   }
 
   // src/binance-orderbook-trade/dom/usdt-rebalance-dialog.js
@@ -9903,10 +10102,10 @@
       return error;
     }
     function createLadderReduceOnlyConflictError(apiError) {
-      const parts = [localizedText("只减仓订单被拒绝", "Reduce-only order rejected")];
-      if (typeof apiError.message === "string" && apiError.message.length > 0) parts.push(apiError.message);
-      parts.push(localizedText(`错误码 ${apiError.code}`, `Error code ${apiError.code}`));
-      const message = combineLocalizedText(parts, " · ");
+      const parts2 = [localizedText("只减仓订单被拒绝", "Reduce-only order rejected")];
+      if (typeof apiError.message === "string" && apiError.message.length > 0) parts2.push(apiError.message);
+      parts2.push(localizedText(`错误码 ${apiError.code}`, `Error code ${apiError.code}`));
+      const message = combineLocalizedText(parts2, " · ");
       const error = new Error(formatLocalizedText(message, "zh-CN"));
       error.localizedText = message;
       error.binanceCode = apiError.code;
@@ -16071,9 +16270,9 @@
         queueAutoOpenLeveragePositionCheck("symbol_change");
       }
     }
-    const LEGEND_LINK_TOOLBAR_GRACE_MS = 6e4;
+    const LEGEND_LINK_HEADER_GRACE_MS = 6e4;
     const reportLegendLinkBreak = reportDependencyBreak("legend-link");
-    let legendLinkToolbarMissingSince = null;
+    let legendLinkHeaderMissingSince = null;
     let legendLinkBreakReported = false;
     function syncLegendLinkView() {
       const content = {
@@ -16088,21 +16287,21 @@
         removeLegendLink(document);
         if (!legendLinkBreakReported) {
           legendLinkBreakReported = true;
-          reportLegendLinkBreak({ reason: "interval-toolbar", detail: String(error?.message || error) });
+          reportLegendLinkBreak({ reason: "page-header", detail: String(error?.message || error) });
         }
         return;
       }
-      if (status !== "toolbar-missing") {
-        legendLinkToolbarMissingSince = null;
+      if (status !== "header-not-ready") {
+        legendLinkHeaderMissingSince = null;
         return;
       }
       const now = performance.now();
-      legendLinkToolbarMissingSince ?? (legendLinkToolbarMissingSince = now);
-      if (now - legendLinkToolbarMissingSince >= LEGEND_LINK_TOOLBAR_GRACE_MS && !legendLinkBreakReported) {
+      legendLinkHeaderMissingSince ?? (legendLinkHeaderMissingSince = now);
+      if (now - legendLinkHeaderMissingSince >= LEGEND_LINK_HEADER_GRACE_MS && !legendLinkBreakReported) {
         legendLinkBreakReported = true;
         reportLegendLinkBreak({
-          reason: "interval-toolbar",
-          detail: `chart is ready but no interval row matched for ${LEGEND_LINK_TOOLBAR_GRACE_MS / 1e3} s`
+          reason: "page-header",
+          detail: `no page header menu matched for ${LEGEND_LINK_HEADER_GRACE_MS / 1e3} s`
         });
       }
     }
@@ -16202,7 +16401,7 @@
           )
         });
         stopRouteWatcher();
-        legendLinkToolbarMissingSince = null;
+        legendLinkHeaderMissingSince = null;
         return;
       }
       panelPositionInvalidated = true;

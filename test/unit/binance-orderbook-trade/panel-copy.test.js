@@ -184,13 +184,13 @@ test('user never sees an alert for an unknown or empty dependency report', () =>
 });
 
 test('user sees why the Legend link is missing in both languages', () => {
-  // Given the interval row contract broke for the Legend link
-  const entries = [{ area: 'legend-link', reason: 'interval-toolbar', detail: 'no row' }];
+  // Given the page header contract broke for the Legend link
+  const entries = [{ area: 'legend-link', reason: 'page-header', detail: 'no header' }];
 
   // When the dependency alert tooltip is built
   const tooltip = formatDependencyAlertTooltip(entries);
 
   // Then it names the link, the broken row, and the consequence
-  assert.equal(formatLocalizedText(tooltip, UI_LOCALE_ZH_CN), 'Legend 跳转按钮失效（图表周期栏结构）：图表周期栏后面的「Legend ↗」按钮不会出现。细节：no row');
-  assert.equal(formatLocalizedText(tooltip, UI_LOCALE_EN), 'Legend link broken (chart interval row structure): the "Legend ↗" link after the chart interval row does not appear. Details: no row');
+  assert.equal(formatLocalizedText(tooltip, UI_LOCALE_ZH_CN), 'Legend 跳转按钮失效（顶部导航栏结构）：顶部导航栏按钮区的「Legend ↗」按钮不会出现。细节：no header');
+  assert.equal(formatLocalizedText(tooltip, UI_LOCALE_EN), 'Legend link broken (page header structure): the "Legend ↗" link in the page header button group does not appear. Details: no header');
 });

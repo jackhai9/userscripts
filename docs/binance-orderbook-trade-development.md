@@ -50,25 +50,47 @@ until one of the events above starts a new one. Returning to the foreground sche
 an invalidated panel immediately; first placement does not depend on the route
 watchdog. These observers do not change trading tasks or chart initialization.
 
+### Header toolbar
+
+`src/shared/binance-header-toolbar.js` owns one userscript button group in the
+Binance page header, shared by every userscript. The header is a flex row: the
+native menu list (`header > .header-menu-list`, ending with "More"), a flexible
+spacer (`.header-children`, `flex: 1 1 0%`), then the account icons. The group
+is placed directly before the spacer by DOM relation, never by coordinates, so
+native menu items and any element Binance adds before the spacer stay first and
+push the group right. A left margin, a divider and a tinted chip keep it visually
+separate from the native menu; colors come from Binance theme tokens.
+
+Each script syncs its own items with an `id` and a numeric `order`; items from
+every script share one group in declared order, and the group leaves the header
+with its last item. The group shrinks about a thousand times faster than the
+native menu. When its items no longer fit, they move into a "⋯" dropdown at the
+`headerToolbarMenu` layer; when not even "⋯" fits, the group is hidden rather than
+overlapping the native icons. Every sync first retries the expanded row, so
+widening the window restores it, and an open dropdown stays until the user closes it.
+
+The header contract requires exactly one menu list and one spacer after it, with
+no native content in the spacer (native content there would follow the group).
+A broken contract removes the item and throws for the caller to report; a page
+without a header yet returns `header-not-ready`. On 2026-12-11 the spacer was
+empty on the futures page; its width was 341 px at a 1384 px viewport and about
+240 px at 1280 px, and it reaches zero near 1050 px.
+
 ### Legend link
 
-`dom/legend-link.js` keeps one `Legend ↗` link directly after the chart interval
-row (the row whose last child is the "Latest price" control, shared with the
-chart Open Orders feature). It is a plain `target="_blank"` link to
+`dom/legend-link.js` keeps one `Legend ↗` link in the header toolbar (item
+`legend-link`, order 100). It is a plain `target="_blank"` link to
 `https://legend.coinglass.com/<zh|en>/chart?exchange=Binance&symbol=<route symbol>`;
 CoinGlass Legend applies those undocumented front-end parameters to the active
 chart of the signed-in account's active workspace, so no per-user workspace ID
 is needed. Chrome opens it as a new tab in the Binance tab's own window.
 
 The link syncs on route syncs (SPA changes and the 5-second watchdog), not on
-panel renders, because locating the row reads layout; an unchanged mount only
-updates the link. It is independent of the floating panel's visibility. A row
-contract error, or a ready chart whose interval row stays unmatched for 60
-seconds while the page is visible, raises the `legend-link` dependency alert
-once; hiding the page restarts that wait. The TradingView API is not a signal
-that the row exists: on 2026-12-08 slow loads on both Macs rendered the row
-about 15 seconds after the API was ready, and the earlier three-sync limit
-raised false alerts.
+panel renders, because fitting the toolbar reads layout; an unchanged mount only
+updates the link. It is independent of the floating panel's visibility. A header
+contract error, or a visible trading page whose header stays unrendered for 60
+seconds, raises the `legend-link` dependency alert once; hiding the page restarts
+that wait.
 
 ### Chart saves and write filter
 
