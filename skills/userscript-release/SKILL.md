@@ -75,10 +75,65 @@ readable, non-compressed, non-obfuscated, and preserve its `@updateURL` and
    Tampermonkey script, read it back, verify exact source identity, hard-reload the
    applicable page, and record paths that were not exercised. Do not infer permission
    for order placement, cancellation, transfer, or other financial actions from this
-   skill.
+   skill. To write the artifact into Tampermonkey, follow *Tampermonkey synchronization*
+   below.
 8. Report changed files, commands and results, generated/live versions, untested
    paths, and residual risks. A failed or flaky check remains a release finding;
    retries do not turn it green.
+
+## Tampermonkey synchronization
+
+Each machine below has one sync path that needs at most one user action. Locate an
+installed script by its exact `@namespace`, update only scripts that are installed,
+and never create a script.
+
+### This MacBook
+
+Claude Code has no Tampermonkey MCP configured, and the MCP path in
+`docs/binance-orderbook-trade-ui-automation.md` needs a connection code typed into
+Tampermonkey Editors each time its server starts. The same Editors bridge is reachable
+through CDP without a code (used since 2.7.234, last confirmed 2026-12-03):
+
+1. Run `~/.local/bin/chrome-cdp-relay start`; it needs one "Allow remote debugging?"
+   approval per relay lifetime. Its usage is documented in
+   `~/.dotfiles/knowledge/machines/lizhenhai-macbook-pro-14/CHROME_CDP_RELAY.md`.
+2. In one CDP connection, open
+   `chrome-extension://lieodnapokbjkkdkhdljlllmgkmdokcm/popup.html` (Tampermonkey
+   Editors) in a tab the agent creates, and call
+   `chrome.runtime.sendMessage({ method: 'userscripts', args: { action, messageId, path, value } })`
+   with `list` (entries carry `namespace`, `name` and `path: "<uuid>/source"`), `get`
+   on the matching path, `patch` with the artifact as `value`, then `get` again.
+3. Save the read-back source and require an exact match with
+   `node scripts/userscript-release-contract.mjs <artifact> --compare <read-back file>`.
+   Close the tab and stop the relay.
+
+If Editors answers `{"error":"no extension to talk to"}`, Tampermonkey itself is not
+running; read its state from a CDP-opened `chrome://extensions` tab before acting.
+
+### Intel Mac
+
+The second Mac (`lizhenhaidemacbook-pro.local`) has only some of the userscripts
+installed (on 2026-12-11 only `binance-orderbook-trade`). Do not use the Tampermonkey
+MCP path there: `tampermonkey-mcp` requires Node 22 or later while its nvm versions
+stop at 21, it needs a connection code typed into Tampermonkey Editors there, and its
+fixed 30-second command timeout let a 758 KB orderbook patch time out without applying
+(2026-12-11). Use Tampermonkey's own install page for each installed script:
+
+1. Copy the merged artifact over SSH and require its SHA-256 to equal the local
+   artifact.
+2. On that Mac, serve the copy with `/usr/bin/python3 -m http.server 8765 --bind 127.0.0.1`
+   and open `http://127.0.0.1:8765/<name>.user.js` in its Chrome through AppleScript.
+3. Read the install page (`ask.html`), which lists the installed and the offered
+   version. `Cancel` only reads; `Update` installs.
+4. Reopen the page and require the installed version to equal the offered one, with
+   the button now reading `Reinstall`. Do not click `Reinstall`.
+5. Stop the server and delete the temporary files.
+
+### After synchronization
+
+Open pages keep the old script until they reload. Reload a Binance page only with the
+user's agreement: on a flat account the reloaded orderbook script can start an
+automatic USDT rebalance after its two-second zero-counter window.
 
 ## Release Checklist
 
