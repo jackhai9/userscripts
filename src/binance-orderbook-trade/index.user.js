@@ -3,7 +3,7 @@
 // @namespace    binance.orderbook.trade
 // @icon         data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2064%2064%22%3E%3Crect%20width%3D%2264%22%20height%3D%2264%22%20rx%3D%2214%22%20fill%3D%22%23f0b90b%22%2F%3E%3Ctext%20x%3D%2232%22%20y%3D%2249%22%20text-anchor%3D%22middle%22%20font-family%3D%22Arial%2C%20sans-serif%22%20font-size%3D%2242%22%20font-weight%3D%22800%22%20fill%3D%22%23111827%22%3EJ%3C%2Ftext%3E%3C%2Fsvg%3E
 // @icon64       data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2064%2064%22%3E%3Crect%20width%3D%2264%22%20height%3D%2264%22%20rx%3D%2214%22%20fill%3D%22%23f0b90b%22%2F%3E%3Ctext%20x%3D%2232%22%20y%3D%2249%22%20text-anchor%3D%22middle%22%20font-family%3D%22Arial%2C%20sans-serif%22%20font-size%3D%2242%22%20font-weight%3D%22800%22%20fill%3D%22%23111827%22%3EJ%3C%2Ftext%3E%3C%2Fsvg%3E
-// @version      2.7.302
+// @version      2.7.303
 // @author       jackhai9
 // @description  单击订单簿价格，按当前开仓/平仓 tab 自动填数量并执行下单，内置数量倍率面板
 // @match        https://www.binance.com/*/futures/*
@@ -25,6 +25,7 @@ import {
   isCurrentSymbolOpenOrdersDefinitivelyClear,
   isOpenOrderRowCurrentSymbol,
   isOpenOrdersScopeConfirmedForSymbolText,
+  isOpenOrdersTabText,
   isOpenOrdersScopeLimitedToSymbolText,
   normalizeText,
   parseOpenOrdersTabCount,
@@ -195,6 +196,8 @@ import {
   getAccountOrdersTabIdentity as getAccountOrdersTabIdentityDom,
   getAccountOrdersTabGroup as getAccountOrdersTabGroupDom,
   getActiveOpenOrdersScope as getActiveOpenOrdersScopeDom,
+  getAccountOrdersObservationRoots as getAccountOrdersObservationRootsDom,
+  getOpenOrdersFilterSearchRoots,
   getOpenOrdersSubTabIdentity as getOpenOrdersSubTabIdentityDom,
   parseAccountPositionTabCount,
   waitForAccountOrdersMutationState,
@@ -5346,9 +5349,7 @@ const hasCancellationAccountStream = installOrderSoundScope(
   }
 
   function getAccountOrdersObservationRoot() {
-    const tab = findOpenOrdersTab();
-    const tabGroup = getAccountOrdersTabGroup(tab);
-    return tabGroup?.closest('.react-grid-item') || tabGroup?.parentElement || null;
+    return getAccountOrdersObservationRootsDom(document, { isVisibleElement });
   }
 
   /**
@@ -5359,9 +5360,9 @@ const hasCancellationAccountStream = installOrderSoundScope(
   function waitForAccountOrdersState(readState, timeoutMs, abortSignal = null) {
     // The document root is observed only while React has temporarily removed
     // the verified account widget; normal waits remain scoped to that widget.
-    const observationRoot = getAccountOrdersObservationRoot() || document.body;
+    const resolveObservationRoots = () => getAccountOrdersObservationRoot() || document.body;
     return waitForAccountOrdersMutationState(
-      observationRoot,
+      resolveObservationRoots,
       readState,
       timeoutMs,
       abortSignal,
@@ -5496,9 +5497,12 @@ const hasCancellationAccountStream = installOrderSoundScope(
   }
 
   function findHideOtherSymbolCheckbox(root) {
-    if (!root) return null;
-    return Array.from(root.querySelectorAll('[role="checkbox"][name="hideOtherSymbol"]'))
-      .find(isVisibleElement) || null;
+    for (const searchRoot of getOpenOrdersFilterSearchRoots(root)) {
+      const checkbox = Array.from(searchRoot.querySelectorAll('[role="checkbox"][name="hideOtherSymbol"]'))
+        .find(isVisibleElement);
+      if (checkbox) return checkbox;
+    }
+    return null;
   }
 
   function getCheckboxCheckedState(checkbox) {
@@ -5590,8 +5594,9 @@ const hasCancellationAccountStream = installOrderSoundScope(
     let currentRoot = root;
     let clearCandidateSince = null;
     let lastStatus = currentRoot ? 'symbol_filter_not_confirmed' : 'scope_not_found';
-    const observationRoot = getAccountOrdersObservationRoot() || document.body;
-    const mutationSignal = createAccountOrdersMutationSignal(observationRoot);
+    const mutationSignal = createAccountOrdersMutationSignal(
+      () => getAccountOrdersObservationRoot() || document.body,
+    );
     if (!mutationSignal) throw new Error('当前委托状态无法观察，已停止');
 
     try {
@@ -10709,6 +10714,34 @@ const hasCancellationAccountStream = installOrderSoundScope(
     }
   }
 
+  /**
+   * Ladders, cancellations, open-order counts and the account-position observer all start from the
+   * bottom account tabs. A visible trading page whose Open Orders tab stays unresolved this long
+   * means Binance changed that panel, or the user removed it from the layout; report it once.
+   */
+  const ACCOUNT_ORDERS_TAB_GRACE_MS = 60_000;
+  const reportAccountOrdersBreak = reportDependencyBreak('account-orders');
+  /** `performance.now()` when the visible trading page first lacked its Open Orders tab; cleared on hide. */
+  let accountOrdersTabMissingSince = null;
+  let accountOrdersBreakReported = false;
+
+  function syncAccountOrdersContract() {
+    if (findOpenOrdersTab()) {
+      accountOrdersTabMissingSince = null;
+      return;
+    }
+    const now = performance.now();
+    accountOrdersTabMissingSince ??= now;
+    if (now - accountOrdersTabMissingSince < ACCOUNT_ORDERS_TAB_GRACE_MS || accountOrdersBreakReported) return;
+    accountOrdersBreakReported = true;
+    const labelledTabs = Array.from(document.querySelectorAll('[role="tab"]'))
+      .filter((tab) => isVisibleElement(tab) && isOpenOrdersTabText(getNormalizedText(tab))).length;
+    reportAccountOrdersBreak({
+      reason: 'open-orders-tab',
+      detail: `no unique bottom Open Orders tab for ${ACCOUNT_ORDERS_TAB_GRACE_MS / 1000} s (${labelledTabs} labelled tabs)`,
+    });
+  }
+
   let routeWatcherTimer = null;
   let removeSpaRouteChangeListener = null;
   let routeWasTrading = isFuturesTradingPage();
@@ -10767,6 +10800,7 @@ const hasCancellationAccountStream = installOrderSoundScope(
       queueAutoOpenLeveragePositionCheck('route_return');
     }
     syncLegendLinkView();
+    syncAccountOrdersContract();
   }
 
   function startRouteWatcher() {
@@ -10816,6 +10850,7 @@ const hasCancellationAccountStream = installOrderSoundScope(
       });
       stopRouteWatcher();
       legendLinkHeaderMissingSince = null;
+      accountOrdersTabMissingSince = null;
       return;
     }
     panelPositionInvalidated = true;

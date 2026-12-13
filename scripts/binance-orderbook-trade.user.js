@@ -3,7 +3,7 @@
 // @namespace    binance.orderbook.trade
 // @icon         data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2064%2064%22%3E%3Crect%20width%3D%2264%22%20height%3D%2264%22%20rx%3D%2214%22%20fill%3D%22%23f0b90b%22%2F%3E%3Ctext%20x%3D%2232%22%20y%3D%2249%22%20text-anchor%3D%22middle%22%20font-family%3D%22Arial%2C%20sans-serif%22%20font-size%3D%2242%22%20font-weight%3D%22800%22%20fill%3D%22%23111827%22%3EJ%3C%2Ftext%3E%3C%2Fsvg%3E
 // @icon64       data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2064%2064%22%3E%3Crect%20width%3D%2264%22%20height%3D%2264%22%20rx%3D%2214%22%20fill%3D%22%23f0b90b%22%2F%3E%3Ctext%20x%3D%2232%22%20y%3D%2249%22%20text-anchor%3D%22middle%22%20font-family%3D%22Arial%2C%20sans-serif%22%20font-size%3D%2242%22%20font-weight%3D%22800%22%20fill%3D%22%23111827%22%3EJ%3C%2Ftext%3E%3C%2Fsvg%3E
-// @version      2.7.302
+// @version      2.7.303
 // @author       jackhai9
 // @description  单击订单簿价格，按当前开仓/平仓 tab 自动填数量并执行下单，内置数量倍率面板
 // @match        https://www.binance.com/*/futures/*
@@ -59,6 +59,7 @@
       ]),
       basicSubTab: freezeLabels(["基础单", "Basic"]),
       conditionalSubTab: freezeLabels(["条件委托", "Conditional"]),
+      allSubTab: freezeLabels(["全部", "All"]),
       panelEvidence: freezeLabels([
         "基础单",
         "Basic",
@@ -355,6 +356,16 @@
     );
   }
   var DEPENDENCY_AREAS = Object.freeze({
+    "account-orders": Object.freeze({
+      label: localizedText("当前委托面板", "Open Orders panel"),
+      consequence: localizedText(
+        "阶梯下单前的挂单读取、撤单、挂单数量和自动账户再平衡都无法使用；请确认底部「当前委托」标签仍在页面布局中",
+        'reading orders before ladders, cancellation, open-order counts and automatic account rebalance cannot work; check that the bottom "Open Orders" tab is still in the page layout'
+      ),
+      reasons: Object.freeze({
+        "open-orders-tab": localizedText("底部当前委托标签结构", "bottom Open Orders tab structure")
+      })
+    }),
     "cancel-dialog": Object.freeze({
       label: localizedText("撤单弹窗跟踪", "Cancellation dialog tracking"),
       consequence: localizedText(
@@ -2643,9 +2654,54 @@
   function getTabIdentity(el) {
     return getNormalizedText(el).replace(/\s*\(\d+\)$/, "").toLocaleLowerCase();
   }
-  function createAccountOrdersMutationSignal(observationRoot) {
-    const MutationObserverClass = observationRoot?.ownerDocument?.defaultView?.MutationObserver;
-    if (!observationRoot || !MutationObserverClass) return null;
+  var FLEX_LAYOUT_TAB_STAMPS_SELECTOR = ".flexlayout__layout_tab_stamps";
+  var FLEX_LAYOUT_TAB_BUTTON_SELECTOR = ".flexlayout__tab_button";
+  var FLEX_LAYOUT_TAB_BAR_SELECTOR = ".flexlayout__tabset_tabbar_outer";
+  function isAccountTabCandidate(tab, isVisibleElement) {
+    return isVisibleElement(tab) && !tab.closest(FLEX_LAYOUT_TAB_STAMPS_SELECTOR) && !tab.parentElement?.closest('[role="tab"]');
+  }
+  function findAccountTabCandidates(root, isVisibleElement, selector = '[role="tab"]') {
+    return Array.from(root.querySelectorAll(selector)).filter((tab) => isAccountTabCandidate(tab, isVisibleElement));
+  }
+  function findElementsById(document2, id) {
+    return Array.from(document2.querySelectorAll(`[id="${id.replace(/["\\]/g, "\\$&")}"]`));
+  }
+  function findLinkedTabPanel(tab, isVisibleElement) {
+    const panelId = tab?.getAttribute("aria-controls");
+    if (!panelId || !tab.id) return null;
+    const panels = findElementsById(tab.ownerDocument, panelId);
+    if (panels.length !== 1) return null;
+    const [panel] = panels;
+    if (panel.getAttribute("role") !== "tabpanel" || panel.getAttribute("aria-labelledby") !== tab.id) return null;
+    return isVisibleElement(panel) ? panel : null;
+  }
+  function findFlexLayoutOpenOrdersPanel(tab, isVisibleElement) {
+    if (!tab.matches(FLEX_LAYOUT_TAB_BUTTON_SELECTOR)) return null;
+    const panel = findLinkedTabPanel(tab, isVisibleElement);
+    if (!panel) return null;
+    if (!findOpenOrdersBasicSubTab(panel, { isVisibleElement }) || !findOpenOrdersConditionalSubTab(panel, { isVisibleElement })) return null;
+    return panel;
+  }
+  function findFlexLayoutTabButtonForPanel(panel) {
+    const tabId = panel?.getAttribute("role") === "tabpanel" ? panel.getAttribute("aria-labelledby") : null;
+    if (!tabId) return null;
+    const tabs = findElementsById(panel.ownerDocument, tabId);
+    if (tabs.length !== 1) return null;
+    const [tab] = tabs;
+    return tab.matches(FLEX_LAYOUT_TAB_BUTTON_SELECTOR) && tab.getAttribute("aria-controls") === panel.id ? tab : null;
+  }
+  function getOpenOrdersFilterSearchRoots(scope) {
+    if (!scope) return [];
+    const tab = findFlexLayoutTabButtonForPanel(scope);
+    const tabBar = tab?.closest(FLEX_LAYOUT_TAB_BAR_SELECTOR);
+    return tabBar ? [scope, tabBar] : [scope];
+  }
+  function createAccountOrdersMutationSignal(observationRoots) {
+    const resolve = typeof observationRoots === "function" ? observationRoots : () => observationRoots;
+    const normalize = (value) => (Array.isArray(value) ? value : [value]).filter(Boolean);
+    let roots = normalize(resolve());
+    const MutationObserverClass = roots[0]?.ownerDocument?.defaultView?.MutationObserver;
+    if (!roots.length || !MutationObserverClass) return null;
     let version = 0;
     let pendingFinish = null;
     const notify = () => {
@@ -2653,26 +2709,44 @@
       pendingFinish?.("changed");
     };
     const observer = new MutationObserverClass(notify);
-    observer.observe(observationRoot, {
-      subtree: true,
-      childList: true,
-      characterData: true,
-      attributes: true,
-      attributeFilter: ["aria-selected", "aria-checked", "class", "style"]
-    });
+    const observeRoots = () => {
+      for (const root of roots) {
+        observer.observe(root, {
+          subtree: true,
+          childList: true,
+          characterData: true,
+          attributes: true,
+          attributeFilter: ["aria-selected", "aria-checked", "class", "style"]
+        });
+      }
+      for (const root of roots) {
+        const parent = root.parentElement;
+        if (parent && !roots.includes(parent)) observer.observe(parent, { childList: true });
+      }
+    };
+    observeRoots();
+    const refreshRoots = () => {
+      const fresh = normalize(resolve());
+      if (!fresh.length || fresh.length === roots.length && fresh.every((root, index) => root === roots[index])) return;
+      observer.disconnect();
+      roots = fresh;
+      observeRoots();
+      version += 1;
+    };
     return {
       get version() {
         return version;
       },
       waitForChange(afterVersion, timeoutMs) {
+        refreshRoots();
         if (version !== afterVersion) return Promise.resolve("changed");
-        return new Promise((resolve) => {
+        return new Promise((resolve2) => {
           let timer = null;
           const finish = (result) => {
             if (pendingFinish !== finish) return;
             pendingFinish = null;
             if (timer) clearTimeout(timer);
-            resolve(result);
+            resolve2(result);
           };
           pendingFinish = finish;
           timer = setTimeout(() => finish("timeout"), timeoutMs);
@@ -2709,7 +2783,7 @@
     }
   }
   function hasAccountOrdersTabs(node, isVisibleElement) {
-    const tabTexts = Array.from(node.querySelectorAll('[role="tab"]')).filter(isVisibleElement).map(getNormalizedText).join(" ");
+    const tabTexts = findAccountTabCandidates(node, isVisibleElement).map(getNormalizedText).join(" ");
     return includesBinancePageText(tabTexts, BINANCE_PAGE_TEXT.accountOrders.positionTab) && includesBinancePageText(tabTexts, BINANCE_PAGE_TEXT.accountOrders.openOrdersTab) && includesBinancePageText(tabTexts, BINANCE_PAGE_TEXT.accountOrders.historyTab);
   }
   function containsNestedAccountOrdersGroupOutsideTab(node, tab, isVisibleElement) {
@@ -2734,6 +2808,12 @@
   function isOpenOrdersConditionalSubTabText(text) {
     return startsWithBinancePageText(text, BINANCE_PAGE_TEXT.accountOrders.conditionalSubTab);
   }
+  function isOpenOrdersAllSubTabText(text) {
+    return startsWithBinancePageText(text, BINANCE_PAGE_TEXT.accountOrders.allSubTab);
+  }
+  function isKnownOpenOrdersSubTabText(text) {
+    return isOpenOrdersBasicSubTabText(text) || isOpenOrdersConditionalSubTabText(text) || isOpenOrdersAllSubTabText(text);
+  }
   function isAccountPositionTabText(text) {
     return matchesBinancePageText(text, BINANCE_PAGE_TEXT.accountOrders.positionTab) || parseBinanceTabCount(text, BINANCE_PAGE_TEXT.accountOrders.positionTab) !== null;
   }
@@ -2743,12 +2823,14 @@
   function findOpenOrdersBasicSubTab(root, { isVisibleElement }) {
     return Array.from(root.querySelectorAll('[role="tab"]')).find((tab) => isVisibleElement(tab) && isOpenOrdersBasicSubTabText(getNormalizedText(tab))) || null;
   }
+  function findOpenOrdersConditionalSubTab(root, { isVisibleElement }) {
+    return Array.from(root.querySelectorAll('[role="tab"]')).find((tab) => isVisibleElement(tab) && isOpenOrdersConditionalSubTabText(getNormalizedText(tab))) || null;
+  }
   function findSelectedOpenOrdersSubTab(root, { isVisibleElement }) {
-    return Array.from(root.querySelectorAll('[role="tab"][aria-selected="true"]')).find((tab) => isVisibleElement(tab) && (isOpenOrdersBasicSubTabText(getNormalizedText(tab)) || isOpenOrdersConditionalSubTabText(getNormalizedText(tab)))) || null;
+    return Array.from(root.querySelectorAll('[role="tab"][aria-selected="true"]')).find((tab) => isVisibleElement(tab) && isKnownOpenOrdersSubTabText(getNormalizedText(tab))) || null;
   }
   function getOpenOrdersSubTabIdentity(tab) {
-    const text = getNormalizedText(tab);
-    if (!isOpenOrdersBasicSubTabText(text) && !isOpenOrdersConditionalSubTabText(text)) return null;
+    if (!isKnownOpenOrdersSubTabText(getNormalizedText(tab))) return null;
     return getTabIdentity(tab);
   }
   function findOpenOrdersSubTabByIdentity(root, identity, { isVisibleElement }) {
@@ -2781,9 +2863,21 @@
     return null;
   }
   function findOpenOrdersTab(root, { isVisibleElement }) {
-    const tabs = Array.from(root.querySelectorAll('[role="tab"]')).filter((tab) => isVisibleElement(tab) && isOpenOrdersTabText(getNormalizedText(tab)));
+    const tabs = findAccountTabCandidates(root, isVisibleElement).filter((tab) => isOpenOrdersTabText(getNormalizedText(tab)));
     const accountTabs = tabs.filter((tab) => isAccountOrdersTab(tab, { isVisibleElement }));
     return accountTabs.length === 1 ? accountTabs[0] : null;
+  }
+  function getAccountOrdersObservationRoots(root, { isVisibleElement }) {
+    const tab = findOpenOrdersTab(root, { isVisibleElement });
+    const tabGroup = getAccountOrdersTabGroup(tab, { isVisibleElement });
+    if (!tabGroup) return null;
+    if (tab.matches(FLEX_LAYOUT_TAB_BUTTON_SELECTOR)) {
+      const tabBar = tab.closest(FLEX_LAYOUT_TAB_BAR_SELECTOR);
+      if (!tabBar) return null;
+      const panel = findLinkedTabPanel(tab, isVisibleElement);
+      return panel ? [tabBar, panel] : [tabBar];
+    }
+    return [tabGroup.closest(".react-grid-item") || tabGroup.parentElement];
   }
   function getAccountOrdersTabIdentity(tab) {
     return tab ? getTabIdentity(tab) : null;
@@ -2794,19 +2888,19 @@
     if (!openOrdersTab) return null;
     const tabGroup = getAccountOrdersTabGroup(openOrdersTab, { isVisibleElement });
     if (!tabGroup) return null;
-    const tabs = Array.from(tabGroup.querySelectorAll('[role="tab"]')).filter((tab) => isVisibleElement(tab) && getAccountOrdersTabIdentity(tab) === identity);
+    const tabs = findAccountTabCandidates(tabGroup, isVisibleElement).filter((tab) => getAccountOrdersTabIdentity(tab) === identity);
     return tabs.length === 1 ? tabs[0] : null;
   }
   function findAccountPositionTab(root, { isVisibleElement }) {
     const accountGroups = /* @__PURE__ */ new Set();
-    for (const tab of root.querySelectorAll('[role="tab"]')) {
-      if (!isVisibleElement(tab) || !isOpenOrdersTabText(getNormalizedText(tab))) continue;
+    for (const tab of findAccountTabCandidates(root, isVisibleElement)) {
+      if (!isOpenOrdersTabText(getNormalizedText(tab))) continue;
       const group2 = getAccountOrdersTabGroup(tab, { isVisibleElement });
       if (group2) accountGroups.add(group2);
     }
     if (accountGroups.size !== 1) return null;
     const [group] = accountGroups;
-    const positionTabs = Array.from(group.querySelectorAll('[role="tab"]')).filter((tab) => isVisibleElement(tab) && isAccountPositionTabText(getNormalizedText(tab)));
+    const positionTabs = findAccountTabCandidates(group, isVisibleElement).filter((tab) => isAccountPositionTabText(getNormalizedText(tab)));
     return positionTabs.length === 1 ? positionTabs[0] : null;
   }
   function findSelectedAccountOrdersTab(root, { isVisibleElement }) {
@@ -2814,7 +2908,7 @@
     if (!openOrdersTab) return null;
     const tabGroup = getAccountOrdersTabGroup(openOrdersTab, { isVisibleElement });
     if (!tabGroup) return null;
-    return Array.from(tabGroup.querySelectorAll('[role="tab"][aria-selected="true"]')).filter(isVisibleElement)[0] || null;
+    return findAccountTabCandidates(tabGroup, isVisibleElement, '[role="tab"][aria-selected="true"]')[0] || null;
   }
   function getActiveOpenOrdersScope(root, {
     isVisibleElement,
@@ -2823,11 +2917,14 @@
   }) {
     const tab = findOpenOrdersTab(root, { isVisibleElement });
     if (!tab || tab.getAttribute("aria-selected") !== "true") return null;
-    const scopes = Array.from(root.querySelectorAll('[id="OPEN_ORDERS"]')).filter((scope) => isVisibleElement(scope) && hasOpenOrdersPanelEvidence(scope, {
+    const gridScopes = Array.from(root.querySelectorAll('[id="OPEN_ORDERS"]')).filter((scope) => isVisibleElement(scope) && hasOpenOrdersPanelEvidence(scope, {
       findHideOtherSymbolCheckbox,
       findCurrentSymbolCancelAllButton
     }));
-    return scopes.length === 1 ? scopes[0] : null;
+    const flexPanel = findFlexLayoutOpenOrdersPanel(tab, isVisibleElement);
+    if (gridScopes.length === 1 && !flexPanel) return gridScopes[0];
+    if (gridScopes.length === 0 && flexPanel) return flexPanel;
+    return null;
   }
 
   // src/binance-orderbook-trade/dom/orderbook-precision.js
@@ -11724,14 +11821,12 @@
       return findAccountOrdersTabByIdentity(document, identity, { isVisibleElement });
     }
     function getAccountOrdersObservationRoot() {
-      const tab = findOpenOrdersTab2();
-      const tabGroup = getAccountOrdersTabGroup2(tab);
-      return tabGroup?.closest(".react-grid-item") || tabGroup?.parentElement || null;
+      return getAccountOrdersObservationRoots(document, { isVisibleElement });
     }
     function waitForAccountOrdersState(readState, timeoutMs, abortSignal = null) {
-      const observationRoot = getAccountOrdersObservationRoot() || document.body;
+      const resolveObservationRoots = () => getAccountOrdersObservationRoot() || document.body;
       return waitForAccountOrdersMutationState(
-        observationRoot,
+        resolveObservationRoots,
         readState,
         timeoutMs,
         abortSignal
@@ -11840,8 +11935,11 @@
       return button;
     }
     function findHideOtherSymbolCheckbox(root) {
-      if (!root) return null;
-      return Array.from(root.querySelectorAll('[role="checkbox"][name="hideOtherSymbol"]')).find(isVisibleElement) || null;
+      for (const searchRoot of getOpenOrdersFilterSearchRoots(root)) {
+        const checkbox = Array.from(searchRoot.querySelectorAll('[role="checkbox"][name="hideOtherSymbol"]')).find(isVisibleElement);
+        if (checkbox) return checkbox;
+      }
+      return null;
     }
     function getCheckboxCheckedState(checkbox) {
       if (!checkbox) return null;
@@ -11917,8 +12015,9 @@
       let currentRoot = root;
       let clearCandidateSince = null;
       let lastStatus = currentRoot ? "symbol_filter_not_confirmed" : "scope_not_found";
-      const observationRoot = getAccountOrdersObservationRoot() || document.body;
-      const mutationSignal = createAccountOrdersMutationSignal(observationRoot);
+      const mutationSignal = createAccountOrdersMutationSignal(
+        () => getAccountOrdersObservationRoot() || document.body
+      );
       if (!mutationSignal) throw new Error("当前委托状态无法观察，已停止");
       try {
         while (true) {
@@ -16305,6 +16404,25 @@
         });
       }
     }
+    const ACCOUNT_ORDERS_TAB_GRACE_MS = 6e4;
+    const reportAccountOrdersBreak = reportDependencyBreak("account-orders");
+    let accountOrdersTabMissingSince = null;
+    let accountOrdersBreakReported = false;
+    function syncAccountOrdersContract() {
+      if (findOpenOrdersTab2()) {
+        accountOrdersTabMissingSince = null;
+        return;
+      }
+      const now = performance.now();
+      accountOrdersTabMissingSince ?? (accountOrdersTabMissingSince = now);
+      if (now - accountOrdersTabMissingSince < ACCOUNT_ORDERS_TAB_GRACE_MS || accountOrdersBreakReported) return;
+      accountOrdersBreakReported = true;
+      const labelledTabs = Array.from(document.querySelectorAll('[role="tab"]')).filter((tab) => isVisibleElement(tab) && isOpenOrdersTabText(getNormalizedText2(tab))).length;
+      reportAccountOrdersBreak({
+        reason: "open-orders-tab",
+        detail: `no unique bottom Open Orders tab for ${ACCOUNT_ORDERS_TAB_GRACE_MS / 1e3} s (${labelledTabs} labelled tabs)`
+      });
+    }
     let routeWatcherTimer = null;
     let removeSpaRouteChangeListener = null;
     let routeWasTrading = isFuturesTradingPage();
@@ -16358,6 +16476,7 @@
         queueAutoOpenLeveragePositionCheck("route_return");
       }
       syncLegendLinkView();
+      syncAccountOrdersContract();
     }
     function startRouteWatcher() {
       if (document.hidden) return;
@@ -16402,6 +16521,7 @@
         });
         stopRouteWatcher();
         legendLinkHeaderMissingSince = null;
+        accountOrdersTabMissingSince = null;
         return;
       }
       panelPositionInvalidated = true;

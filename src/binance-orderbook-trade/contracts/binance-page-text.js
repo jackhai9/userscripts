@@ -40,6 +40,7 @@ export const BINANCE_PAGE_TEXT = Object.freeze({
     ]),
     basicSubTab: freezeLabels(['基础单', 'Basic']),
     conditionalSubTab: freezeLabels(['条件委托', 'Conditional']),
+    allSubTab: freezeLabels(['全部', 'All']),
     panelEvidence: freezeLabels([
       '基础单',
       'Basic',
