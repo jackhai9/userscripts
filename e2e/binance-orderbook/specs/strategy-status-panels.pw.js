@@ -4,7 +4,13 @@ import { test, expect, reloadPageWithCoverage } from '../test.js';
 import { installScenarioClock, pauseScenarioClock } from '../helpers/scenario-clock.js';
 import { installSimulatedVisibility, setSimulatedVisibility } from '../helpers/simulated-visibility.js';
 import { binanceThemeRgb, renderBinanceThemeStyle, switchBinanceTheme } from '../fixtures/binance-theme.js';
-import { hitTargetsAtSurfaceCenters, showNativeModalMask } from '../fixtures/binance-layers.js';
+import { hitTargetsAtSurfaceCenters, showNativeModalMask, showNativeSettingsDrawer } from '../fixtures/binance-layers.js';
+
+/** Native overlays that must cover every script surface: a dialog mask and the header settings drawer. */
+const NATIVE_OVERLAYS = [
+  { name: 'dialog', open: showNativeModalMask },
+  { name: 'settings drawer', open: showNativeSettingsDrawer },
+];
 
 const fixtureOrigin = 'https://strategy-status.example.test';
 const scripts = await Promise.all([
@@ -461,18 +467,20 @@ test('user keeps status updates silent and releases dragging on route departure 
   expect(h.unexpectedRequests).toEqual([]);
 });
 
-test('user sees both strategy statuses dimmed under a native Binance dialog like the page', async ({ page }) => {
-  // Given both generated strategy statuses are visible and directly reachable on the page
-  const h = await openHost(page, 'en');
-  await installScripts(page);
-  const statusSelectors = [selectors[27], selectors[31]];
-  expect(await hitTargetsAtSurfaceCenters(page, statusSelectors)).toEqual({ [selectors[27]]: 'script-surface', [selectors[31]]: 'script-surface' });
+for (const overlay of NATIVE_OVERLAYS) {
+  test(`user sees both strategy statuses covered by a native Binance ${overlay.name}`, async ({ page }) => {
+    // Given both generated strategy statuses are visible and directly reachable on the page
+    const h = await openHost(page, 'en');
+    await installScripts(page);
+    const statusSelectors = [selectors[27], selectors[31]];
+    expect(await hitTargetsAtSurfaceCenters(page, statusSelectors)).toEqual({ [selectors[27]]: 'script-surface', [selectors[31]]: 'script-surface' });
 
-  // When Binance opens a dialog with its native page mask
-  await showNativeModalMask(page);
+    // When Binance opens its native overlay
+    await overlay.open(page);
 
-  // Then the mask covers both statuses instead of leaving them above the dimmed page
-  expect(await hitTargetsAtSurfaceCenters(page, statusSelectors)).toEqual({ [selectors[27]]: 'native-mask', [selectors[31]]: 'native-mask' });
-  expect(h.errors).toEqual([]);
-  expect(h.unexpectedRequests).toEqual([]);
-});
+    // Then the overlay covers both statuses instead of staying on top
+    expect(await hitTargetsAtSurfaceCenters(page, statusSelectors)).toEqual({ [selectors[27]]: 'native-mask', [selectors[31]]: 'native-mask' });
+    expect(h.errors).toEqual([]);
+    expect(h.unexpectedRequests).toEqual([]);
+  });
+}
