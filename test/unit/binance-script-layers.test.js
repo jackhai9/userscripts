@@ -13,16 +13,19 @@ const BINANCE_SOURCE_DIRECTORIES = [
 /** Page-level stacking literals; local layers inside a script surface stay below 100. */
 const PAGE_LEVEL_LITERAL = /(?:z-index\s*:\s*|zIndex\s*[:=]\s*['"]?)(\d{3,})/g;
 
-test('user sees native Binance menus and dialog masks above every script surface', () => {
+test('user sees the native settings drawer, menus and dialog masks above every script surface', () => {
   // Given the script surface levels and the native levels measured on a live futures page
   const levels = Object.entries(BINANCE_SCRIPT_LAYERS);
 
-  // When each script level is compared with the lowest native overlay
-  const overNativeMenus = levels.filter(([, level]) => level >= BINANCE_NATIVE_LAYERS.popperMenu);
+  // When each script level is compared with the lowest native overlay and the trading layout
+  const overNativeDrawer = levels.filter(([, level]) => level >= BINANCE_NATIVE_LAYERS.drawer);
+  const underLayout = levels.filter(([, level]) => level <= BINANCE_NATIVE_LAYERS.layoutTop);
 
-  // Then native menus and the dialog mask cover every script surface
+  // Then every script surface floats over the layout and under the drawer, menus and dialog mask
   assert.equal(levels.length, 7);
-  assert.deepEqual(overNativeMenus, []);
+  assert.deepEqual(overNativeDrawer, []);
+  assert.deepEqual(underLayout, []);
+  assert.ok(BINANCE_NATIVE_LAYERS.drawer < BINANCE_NATIVE_LAYERS.popperMenu);
   assert.ok(BINANCE_NATIVE_LAYERS.popperMenu < BINANCE_NATIVE_LAYERS.modalMask);
 });
 

@@ -4,7 +4,13 @@ import { POSITION_SETS, createCancelScenario } from '../scenarios/cancel-current
 import { openUserscriptScenario } from '../helpers/userscript-page.js';
 import { readPanelVisualContract } from '../helpers/visual-contract.js';
 import { binanceThemeRgb, switchBinanceTheme } from '../fixtures/binance-theme.js';
-import { hitTargetsAtSurfaceCenters, showNativeModalMask } from '../fixtures/binance-layers.js';
+import { hitTargetsAtSurfaceCenters, showNativeModalMask, showNativeSettingsDrawer } from '../fixtures/binance-layers.js';
+
+/** Native overlays that must cover every script surface: a dialog mask and the header settings drawer. */
+const NATIVE_OVERLAYS = [
+  { name: 'dialog', open: showNativeModalMask },
+  { name: 'settings drawer', open: showNativeSettingsDrawer },
+];
 
 const PANEL_SELECTOR = '#jh-binance-close-qty-multiplier-panel';
 
@@ -94,16 +100,18 @@ test('user sees the fixed panel follow the Binance dark theme', async ({ page })
   await expectVisualContract(page, 'open-fixed-dark.visual.json');
 });
 
-test('user sees the fixed panel dimmed under a native Binance dialog like the page', async ({ page }) => {
-  // Given the open-mode panel is visible and directly reachable on the page.
-  await openUserscriptScenario(page, createCancelScenario({ ui: { tradeMode: 'OPEN' } }));
-  await expectPrecisionReady(page);
-  expect(await hitTargetsAtSurfaceCenters(page, [PANEL_SELECTOR])).toEqual({ [PANEL_SELECTOR]: 'script-surface' });
-  // When Binance opens a dialog with its native page mask.
-  await showNativeModalMask(page);
-  // Then the mask covers the panel instead of leaving it above the dimmed page.
-  expect(await hitTargetsAtSurfaceCenters(page, [PANEL_SELECTOR])).toEqual({ [PANEL_SELECTOR]: 'native-mask' });
-});
+for (const overlay of NATIVE_OVERLAYS) {
+  test(`user sees the fixed panel covered by a native Binance ${overlay.name}`, async ({ page }) => {
+    // Given the open-mode panel is visible and directly reachable on the page.
+    await openUserscriptScenario(page, createCancelScenario({ ui: { tradeMode: 'OPEN' } }));
+    await expectPrecisionReady(page);
+    expect(await hitTargetsAtSurfaceCenters(page, [PANEL_SELECTOR])).toEqual({ [PANEL_SELECTOR]: 'script-surface' });
+    // When Binance opens its native overlay.
+    await overlay.open(page);
+    // Then the overlay covers the panel instead of staying on top
+    expect(await hitTargetsAtSurfaceCenters(page, [PANEL_SELECTOR])).toEqual({ [PANEL_SELECTOR]: 'native-mask' });
+  });
+}
 
 test('user reads every English option label inside its own column', async ({ page }) => {
   // Given the open-mode panel is rendered on an English Binance route.
