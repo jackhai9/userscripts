@@ -1,0 +1,67 @@
+<!--
+  Binance futures FlexLayout bottom panel, reduced from the live DYMUSDT/TNSRUSDT pages on 2026-12-13:
+  outer FlexLayout tab buttons wrap Binance bn-tabs, the "hide other symbols" checkbox sits in the tab
+  bar toolbar, each tab's content is a linked tabpanel elsewhere in the layout, and off-screen copies
+  of every tab live in the aria-hidden tab stamps container.
+-->
+<main>
+  <div class="flexlayout__layout">
+    <div class="flexlayout__tabset" data-layout-path="/r0/ts0">
+      <div class="flexlayout__tabset_tabbar_outer" data-layout-path="/r0/ts0/tabstrip">
+        <div class="flexlayout__tabset_tabbar_inner_tab_container" role="tablist">
+          <div id="flexlayout-tabbutton-#chart" class="flexlayout__tab_button flexlayout__tab_button--selected" role="tab" aria-selected="true" aria-controls="flexlayout-tab-#chart">
+            <div class="flexlayout__tab_button_content"><div class="bn-tab" role="tab" aria-selected="true">图表</div></div>
+          </div>
+          <div id="flexlayout-tabbutton-#info" class="flexlayout__tab_button flexlayout__tab_button--unselected" role="tab" aria-selected="false" aria-controls="flexlayout-tab-#info">
+            <div class="flexlayout__tab_button_content"><div class="bn-tab" role="tab" aria-selected="false">信息</div></div>
+          </div>
+        </div>
+      </div>
+    </div>
+    <div class="flexlayout__tabset" data-layout-path="/r0/ts1">
+      <div class="flexlayout__tabset_tabbar_outer" data-layout-path="/r0/ts1/tabstrip" id="account-tab-bar">
+        <div class="flexlayout__tabset_tabbar_inner">
+          <div class="flexlayout__tabset_tabbar_inner_tab_container" role="tablist" id="account-tab-list">
+            <div id="flexlayout-tabbutton-#positions" class="flexlayout__tab_button flexlayout__tab_button--unselected" role="tab" aria-selected="false" aria-controls="flexlayout-tab-#positions">
+              <div class="flexlayout__tab_button_content"><div class="mt-[10px]"><div class="bn-tab" role="tab" aria-selected="false">仓位 (2)</div></div></div>
+            </div>
+            <div id="flexlayout-tabbutton-#open-orders" class="flexlayout__tab_button flexlayout__tab_button--selected" role="tab" aria-selected="true" aria-controls="flexlayout-tab-#open-orders">
+              <div class="flexlayout__tab_button_content"><div class="mt-[10px]"><div class="bn-tab" role="tab" aria-selected="true">当前委托 (3)</div></div></div>
+            </div>
+            <div id="flexlayout-tabbutton-#order-history" class="flexlayout__tab_button flexlayout__tab_button--unselected" role="tab" aria-selected="false" aria-controls="flexlayout-tab-#order-history">
+              <div class="flexlayout__tab_button_content"><div class="mt-[10px]"><div class="bn-tab" role="tab" aria-selected="false">历史委托</div></div></div>
+            </div>
+            <div id="flexlayout-tabbutton-#trade-history" class="flexlayout__tab_button flexlayout__tab_button--unselected" role="tab" aria-selected="false" aria-controls="flexlayout-tab-#trade-history">
+              <div class="flexlayout__tab_button_content"><div class="mt-[10px]"><div class="bn-tab" role="tab" aria-selected="false">历史成交</div></div></div>
+            </div>
+          </div>
+        </div>
+        <div class="flexlayout__tab_toolbar">
+          <div role="checkbox" name="hideOtherSymbol" aria-checked="true">隐藏其他合约</div>
+        </div>
+      </div>
+    </div>
+    <div id="flexlayout-tab-#positions" class="flexlayout__tab" role="tabpanel" aria-labelledby="flexlayout-tabbutton-#positions" data-hidden>
+      <div>DYMUSDT 永续 TNSRUSDT 永续</div>
+    </div>
+    <div id="flexlayout-tab-#open-orders" class="flexlayout__tab" role="tabpanel" aria-labelledby="flexlayout-tabbutton-#open-orders">
+      <div role="tablist">
+        <div id="bn-tab-0" role="tab" aria-selected="true" aria-controls="bn-tab-pane-0">全部(3)</div>
+        <div id="bn-tab-1" role="tab" aria-selected="false" aria-controls="bn-tab-pane-1">基础单(3)</div>
+        <div id="bn-tab-2" role="tab" aria-selected="false" aria-controls="bn-tab-pane-2">条件委托(0)</div>
+      </div>
+      <div>时间 合约 类型 方向 价格 数量 成交数量 只减仓 只做Maker 触发条件 止盈/止损 生效时间</div>
+      <button>全撤</button>
+      <div id="bn-tab-pane-0" role="tabpanel">
+        <div class="open-order-row">DYMUSDT 永续 限价委托 平多 0.011000 1.7 DYM</div>
+      </div>
+    </div>
+  </div>
+  <div class="flexlayout__layout_tab_stamps" aria-hidden="true">
+    <div class="bn-tab" role="tab" aria-selected="false">图表</div>
+    <div class="bn-tab" role="tab" aria-selected="false">仓位 (2)</div>
+    <div class="bn-tab" role="tab" aria-selected="false">当前委托 (3)</div>
+    <div class="bn-tab" role="tab" aria-selected="false">历史委托</div>
+    <div class="bn-tab" role="tab" aria-selected="false">历史成交</div>
+  </div>
+</main>

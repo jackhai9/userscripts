@@ -68,6 +68,8 @@ export function createCancelScenario(overrides = {}) {
       rowCancelDelayMs: 0,
       orderRowsPageSize: null,
       orderRowsMountDelayMs: 0,
+      // 'flex' renders Binance's FlexLayout bottom panel instead of the grid layout's #OPEN_ORDERS widget.
+      accountLayout: 'grid',
       // true models a loading Basic list that shows the empty text and no Cancel All until rows mount.
       loadingRendersEmptyState: false,
       openableQuantityAfterRowCancel: null,
@@ -93,7 +95,11 @@ export function createCancelScenario(overrides = {}) {
   if (!['positions', 'openOrders', 'history'].includes(scenario.ui.accountTab)) {
     throw new Error(`Unsupported account tab: ${scenario.ui.accountTab}`);
   }
-  if (!['basic', 'conditional'].includes(scenario.ui.openOrdersSubTab)) {
+  if (!['grid', 'flex'].includes(scenario.host.accountLayout)) {
+    throw new Error(`Unsupported account layout: ${scenario.host.accountLayout}`);
+  }
+  const subTabs = scenario.host.accountLayout === 'flex' ? ['all', 'basic', 'conditional'] : ['basic', 'conditional'];
+  if (!subTabs.includes(scenario.ui.openOrdersSubTab)) {
     throw new Error(`Unsupported open-orders sub-tab: ${scenario.ui.openOrdersSubTab}`);
   }
   if (!['OPEN', 'CLOSE'].includes(scenario.ui.tradeMode)) {

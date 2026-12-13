@@ -145,9 +145,14 @@ export function renderBinanceFuturesFixture(scenario) {
       });
       const currentOrders = () => state.orders.filter((item) => item.symbol === scenario.currentSymbol);
       const visibleOrders = () => state.orders.filter((item) => (
-        item.kind === state.openOrdersSubTab
+        (state.openOrdersSubTab === 'all' || item.kind === state.openOrdersSubTab)
         && (!state.hideOtherSymbols || item.symbol === scenario.currentSymbol)
       ));
+      /** FlexLayout puts the label in a nested bn-tab; the grid layout's tab holds it directly. */
+      const setAccountTabText = (key, text) => {
+        const tab = accountWidget.querySelector('[data-account-tab="' + key + '"]');
+        (tab.querySelector('.bn-tab') || tab).textContent = text;
+      };
       const selected = (value, expected) => String(value === expected);
       const scheduleCommit = (callback) => setTimeout(callback, scenario.host.mutationDelayMs);
       let orderSubmitSequence = 0;
@@ -415,25 +420,48 @@ export function renderBinanceFuturesFixture(scenario) {
         const orderCount = state.orders.length;
         const basicCount = state.orders.filter((order) => order.kind === 'basic').length;
         const conditionalCount = state.orders.filter((order) => order.kind === 'conditional').length;
-        accountWidget.innerHTML =
-          '<div id="account-tabs">' +
-            '<div role="tab" data-account-tab="positions" aria-selected="' + selected(state.accountTab, 'positions') + '">仓位(' + positionCount + ')</div>' +
-            '<div role="tab" data-account-tab="openOrders" aria-selected="' + selected(state.accountTab, 'openOrders') + '">当前委托(' + orderCount + ')</div>' +
-            '<div role="tab" data-account-tab="history" aria-selected="' + selected(state.accountTab, 'history') + '">历史委托</div>' +
-          '</div>' +
-          '<div id="OPEN_ORDERS" style="display:' + (state.accountTab === 'openOrders' ? 'block' : 'none') + '">' +
-            '<div class="sub-tabs">' +
-              '<div role="tab" data-open-orders-sub-tab="basic" aria-selected="' + selected(state.openOrdersSubTab, 'basic') + '">基础单(' + basicCount + ')</div>' +
-              '<div role="tab" data-open-orders-sub-tab="conditional" aria-selected="' + selected(state.openOrdersSubTab, 'conditional') + '">条件委托(' + conditionalCount + ')</div>' +
-            '</div>' +
-            '<div role="checkbox" name="hideOtherSymbol" aria-checked="' + state.hideOtherSymbols + '">隐藏其他合约</div>' +
+        const flexLayout = scenario.host.accountLayout === 'flex';
+        const subTabs =
+          (flexLayout ? '<div role="tab" data-open-orders-sub-tab="all" aria-selected="' + selected(state.openOrdersSubTab, 'all') + '">全部(' + orderCount + ')</div>' : '') +
+          '<div role="tab" data-open-orders-sub-tab="basic" aria-selected="' + selected(state.openOrdersSubTab, 'basic') + '">基础单(' + basicCount + ')</div>' +
+          '<div role="tab" data-open-orders-sub-tab="conditional" aria-selected="' + selected(state.openOrdersSubTab, 'conditional') + '">条件委托(' + conditionalCount + ')</div>';
+        const filterCheckbox = '<div role="checkbox" name="hideOtherSymbol" data-open-orders-filter aria-checked="' + state.hideOtherSymbols + '">隐藏其他合约</div>';
+        const ordersBody =
             '<div class="orders-content"' + (scenario.host.orderRowsPageSize === null ? ' style="overflow-y:auto"' : ' style="height:96px;overflow-y:auto"') + '>' +
               (scenario.host.orderRowsMountDelayMs === 0 ? renderOrdersRows()
                 : scenario.host.loadingRendersEmptyState ? '<div data-orders-loading>暂无当前委托。</div>'
                   : '<div data-orders-loading>Loading orders</div>') + '</div>' +
             (visibleOrders().length && (scenario.host.orderRowsMountDelayMs === 0 || !scenario.host.loadingRendersEmptyState)
-              ? '<button class="bn-button bn-button__text bn-button__text__yellow data-size-tiny" data-cancel-all>全撤</button>' : '') +
-          '</div>';
+              ? '<button class="bn-button bn-button__text bn-button__text__yellow data-size-tiny" data-cancel-all>全撤</button>' : '');
+        const accountTabs = [['positions', '仓位(' + positionCount + ')'], ['openOrders', '当前委托(' + orderCount + ')'], ['history', '历史委托']];
+        if (!flexLayout) {
+          accountWidget.innerHTML =
+            '<div id="account-tabs">' +
+              accountTabs.map(([key, label]) => '<div role="tab" data-account-tab="' + key + '" aria-selected="' + selected(state.accountTab, key) + '">' + label + '</div>').join('') +
+            '</div>' +
+            '<div id="OPEN_ORDERS" style="display:' + (state.accountTab === 'openOrders' ? 'block' : 'none') + '">' +
+              '<div class="sub-tabs">' + subTabs + '</div>' + filterCheckbox + ordersBody +
+            '</div>';
+        } else {
+          // Binance's FlexLayout page (2026-12-13): outer tab buttons wrap bn-tabs, the selected tab's
+          // filter checkbox sits in the tab bar toolbar, each tab's content is a linked tabpanel, and
+          // aria-hidden stamps repeat every tab off screen.
+          const tabButton = ([key, label]) => '<div id="flexlayout-tabbutton-#' + key + '" class="flexlayout__tab_button" role="tab" data-account-tab="' + key + '" aria-selected="' + selected(state.accountTab, key) + '" aria-controls="flexlayout-tab-#' + key + '">' +
+            '<div class="flexlayout__tab_button_content"><div class="bn-tab" role="tab" aria-selected="' + selected(state.accountTab, key) + '">' + label + '</div></div></div>';
+          const panel = (key, body) => '<div id="flexlayout-tab-#' + key + '" class="flexlayout__tab" role="tabpanel" aria-labelledby="flexlayout-tabbutton-#' + key + '" style="display:' + (state.accountTab === key ? 'block' : 'none') + '">' + body + '</div>';
+          accountWidget.innerHTML =
+            '<div class="flexlayout__tabset_tabbar_outer">' +
+              '<div class="flexlayout__tabset_tabbar_inner_tab_container" role="tablist">' + accountTabs.map(tabButton).join('') + '</div>' +
+              '<div class="flexlayout__tab_toolbar">' + (state.accountTab === 'openOrders' ? filterCheckbox
+                : '<div role="checkbox" name="hideOtherSymbol" aria-checked="false">隐藏其他合约</div>') + '</div>' +
+            '</div>' +
+            panel('positions', '<div>仓位</div>') +
+            panel('openOrders', '<div role="tablist">' + subTabs + '</div>' + ordersBody) +
+            panel('history', '<div>历史委托</div>') +
+            '<div class="flexlayout__layout_tab_stamps" aria-hidden="true" style="position:absolute;top:-9830px">' +
+              accountTabs.map(([, label]) => '<div class="bn-tab" role="tab" aria-selected="false">' + label + '</div>').join('') +
+            '</div>';
+        }
 
         accountWidget.querySelectorAll('[data-account-tab]').forEach((tab) => {
           tab.addEventListener('click', () => scheduleCommit(() => {
@@ -451,7 +479,7 @@ export function renderBinanceFuturesFixture(scenario) {
             renderAccountWidget();
           }));
         });
-        accountWidget.querySelector('[name="hideOtherSymbol"]')?.addEventListener('click', () => scheduleCommit(() => {
+        accountWidget.querySelector('[name="hideOtherSymbol"][data-open-orders-filter]')?.addEventListener('click', () => scheduleCommit(() => {
           state.hideOtherSymbols = !state.hideOtherSymbols;
           loadedOrderCount = scenario.host.orderRowsPageSize;
           record('hide-other-symbols', { value: state.hideOtherSymbols });
@@ -869,7 +897,7 @@ export function renderBinanceFuturesFixture(scenario) {
         setPositions(positions) {
           if (!Array.isArray(positions)) throw new Error('Native positions must be an array');
           state.positions = positions.map(position => ({ ...position }));
-          accountWidget.querySelector('[data-account-tab="positions"]').textContent = '仓位(' + state.positions.length + ')';
+          setAccountTabText('positions', '仓位(' + state.positions.length + ')');
           if (state.tradeMode === 'CLOSE') {
             document.querySelector('[data-testid="max-sell-amount"]').textContent = '可平 ' + currentPositionQuantity('LONG') + ' HYPE';
             document.querySelector('[data-testid="max-buy-amount"]').textContent = '可平 ' + currentPositionQuantity('SHORT') + ' HYPE';
@@ -882,7 +910,9 @@ export function renderBinanceFuturesFixture(scenario) {
           }
           state.orders = orders.map(order => ({ ...order }));
           loadedOrderCount = scenario.host.orderRowsPageSize;
-          accountWidget.querySelector('[data-account-tab="openOrders"]').textContent = '当前委托(' + state.orders.length + ')';
+          setAccountTabText('openOrders', '当前委托(' + state.orders.length + ')');
+          const allSubTab = accountWidget.querySelector('[data-open-orders-sub-tab="all"]');
+          if (allSubTab) allSubTab.textContent = '全部(' + state.orders.length + ')';
           accountWidget.querySelector('[data-open-orders-sub-tab="basic"]').textContent =
             '基础单(' + state.orders.filter(order => order.kind === 'basic').length + ')';
           accountWidget.querySelector('[data-open-orders-sub-tab="conditional"]').textContent =

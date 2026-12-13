@@ -186,6 +186,16 @@ export function formatPrecisionRefreshTooltip(tradeCount) {
 
 /** Each area is one hook into Binance or TradingView internals, with what breaks for the user. */
 const DEPENDENCY_AREAS = Object.freeze({
+  'account-orders': Object.freeze({
+    label: localizedText('当前委托面板', 'Open Orders panel'),
+    consequence: localizedText(
+      '阶梯下单前的挂单读取、撤单、挂单数量和自动账户再平衡都无法使用；请确认底部「当前委托」标签仍在页面布局中',
+      'reading orders before ladders, cancellation, open-order counts and automatic account rebalance cannot work; check that the bottom "Open Orders" tab is still in the page layout',
+    ),
+    reasons: Object.freeze({
+      'open-orders-tab': localizedText('底部当前委托标签结构', 'bottom Open Orders tab structure'),
+    }),
+  }),
   'cancel-dialog': Object.freeze({
     label: localizedText('撤单弹窗跟踪', 'Cancellation dialog tracking'),
     consequence: localizedText(

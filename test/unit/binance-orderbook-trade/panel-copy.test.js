@@ -194,3 +194,15 @@ test('user sees why the Legend link is missing in both languages', () => {
   assert.equal(formatLocalizedText(tooltip, UI_LOCALE_ZH_CN), 'Legend 跳转按钮失效（顶部导航栏结构）：顶部导航栏按钮区的「Legend ↗」按钮不会出现。细节：no header');
   assert.equal(formatLocalizedText(tooltip, UI_LOCALE_EN), 'Legend link broken (page header structure): the "Legend ↗" link in the page header button group does not appear. Details: no header');
 });
+
+test('user sees why ladders and cancellation stop when the Open Orders tab is missing, in both languages', () => {
+  // Given the bottom Open Orders tab contract broke
+  const entries = [{ area: 'account-orders', reason: 'open-orders-tab', detail: 'no tab' }];
+
+  // When the dependency alert tooltip is built
+  const tooltip = formatDependencyAlertTooltip(entries);
+
+  // Then it names the panel, the broken structure, and what stops working
+  assert.equal(formatLocalizedText(tooltip, UI_LOCALE_ZH_CN), '当前委托面板失效（底部当前委托标签结构）：阶梯下单前的挂单读取、撤单、挂单数量和自动账户再平衡都无法使用；请确认底部「当前委托」标签仍在页面布局中。细节：no tab');
+  assert.equal(formatLocalizedText(tooltip, UI_LOCALE_EN), 'Open Orders panel broken (bottom Open Orders tab structure): reading orders before ladders, cancellation, open-order counts and automatic account rebalance cannot work; check that the bottom "Open Orders" tab is still in the page layout. Details: no tab');
+});
