@@ -186,3 +186,33 @@ for (const direction of LADDER_DIRECTIONS) {
     expect(errors).toEqual([]);
   });
 }
+
+test('user frees only the excess from the farthest close-long order before a close ladder in the FlexLayout panel', async ({ page }) => {
+  // Given same-direction close-long orders at 83, 84 and 85 reserve 99.9 of a 100 long position in the FlexLayout panel
+  const direction = LADDER_DIRECTIONS.find(({ action }) => action === 'CLOSE_LONG');
+  const orders = replacementOrders(direction).map((order, index) => (index < 3 ? { ...order, quantity: '33.3' } : order));
+  const scenario = flexScenario({
+    positions: [{ symbol: CURRENT_SYMBOL, side: 'LONG', quantity: '100' }],
+    orders,
+    ui: { tradeMode: 'CLOSE', accountTab: 'history', openableQuantity: '10' },
+    host: { submitApiResponses: Array.from({ length: 5 }, () => ({ outcome: 'success', delivery: 'immediate' })) },
+  });
+  const { errors } = await openUserscriptScenario(page, scenario, { replacementStream: true });
+  const status = page.locator('#jh-binance-ladder-status');
+
+  // When the user starts a close-long ladder whose total no longer fits beside those orders
+  await page.locator('[data-ladder-action="CLOSE_LONG"]').click();
+  await expect(status).toContainText('已完成', { timeout: 12000 });
+
+  // Then the complete list is read, only the farthest order is cancelled before the first maker, and the view is restored
+  const state = await readFixtureState(page);
+  const types = state.events.map(({ type }) => type);
+  expect(types.lastIndexOf('row-cancel-cleared')).toBeLessThan(types.indexOf('order-submitted'));
+  expect(state.events.filter(({ type }) => type === 'row-cancel-cleared').map(({ orderId }) => orderId)).toEqual(['same-direction-extra']);
+  expect(state.events.filter(({ type }) => type === 'order-submitted')).toHaveLength(5);
+  await expect(status).toContainText('已挂 5/5');
+  expect({ accountTab: state.accountTab, openOrdersSubTab: state.openOrdersSubTab, hideOtherSymbols: state.hideOtherSymbols })
+    .toEqual({ accountTab: 'history', openOrdersSubTab: 'all', hideOtherSymbols: false });
+  expect(state.events.filter(({ type }) => type === 'cancel-requested' || type === 'dialog-opened')).toEqual([]);
+  expect(errors).toEqual([]);
+});

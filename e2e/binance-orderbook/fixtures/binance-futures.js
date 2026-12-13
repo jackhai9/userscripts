@@ -444,11 +444,12 @@ export function renderBinanceFuturesFixture(scenario) {
             '</div>';
         } else {
           // Binance's FlexLayout page (2026-12-13): outer tab buttons wrap bn-tabs, the selected tab's
-          // filter checkbox sits in the tab bar toolbar, each tab's content is a linked tabpanel, and
-          // aria-hidden stamps repeat every tab off screen.
+          // filter checkbox sits in the tab bar toolbar, each tab's content is a focusable linked tabpanel
+          // (so a row icon's nearest [tabindex] ancestor is the panel), and aria-hidden stamps repeat every
+          // tab off screen.
           const tabButton = ([key, label]) => '<div id="flexlayout-tabbutton-#' + key + '" class="flexlayout__tab_button" role="tab" data-account-tab="' + key + '" aria-selected="' + selected(state.accountTab, key) + '" aria-controls="flexlayout-tab-#' + key + '">' +
             '<div class="flexlayout__tab_button_content"><div class="bn-tab" role="tab" aria-selected="' + selected(state.accountTab, key) + '">' + label + '</div></div></div>';
-          const panel = (key, body) => '<div id="flexlayout-tab-#' + key + '" class="flexlayout__tab" role="tabpanel" aria-labelledby="flexlayout-tabbutton-#' + key + '" style="display:' + (state.accountTab === key ? 'block' : 'none') + '">' + body + '</div>';
+          const panel = (key, body) => '<div id="flexlayout-tab-#' + key + '" class="flexlayout__tab" role="tabpanel" tabindex="0" aria-labelledby="flexlayout-tabbutton-#' + key + '" style="display:' + (state.accountTab === key ? 'block' : 'none') + '">' + body + '</div>';
           accountWidget.innerHTML =
             '<div class="flexlayout__tabset_tabbar_outer">' +
               '<div class="flexlayout__tabset_tabbar_inner_tab_container" role="tablist">' + accountTabs.map(tabButton).join('') + '</div>' +
