@@ -67,8 +67,11 @@ function installTradingViewApi(frame, {
   frame.contentWindow.tradingViewApi = {
     activeChart: () => ({
       hasModel: () => true,
-      getAllPanesHeight: () => [height, 80, 120],
-      getPanes: () => [{ getMainSourcePriceScale: () => scale }],
+      getPanes: () => [
+        { getHeight: () => height, getMainSourcePriceScale: () => scale },
+        { getHeight: () => 80 },
+        { getHeight: () => 120 },
+      ],
     }),
   };
   return scale;
@@ -130,6 +133,30 @@ test("user maps prices through the active TradingView main-pane scale", () => {
   assert.equal(geometry.priceToCoordinate(111), null);
 });
 
+test("user keeps the depth profile on a maximized main pane whose stored layout heights are stale", () => {
+  // Given TradingView maximized the main pane: it renders 1194px tall, its price axis
+  // matches, and the stored layout still reports the pre-maximize pane heights
+  const dom = createChartDom();
+  const frame = dom.window.document.querySelector('iframe');
+  installTradingViewApi(frame, {
+    height: 1194,
+    coordinateToPrice: (coordinate) => 110 - coordinate / 100,
+  });
+  const chart = frame.contentWindow.tradingViewApi.activeChart();
+  chart.getAllPanesHeight = () => [963, 116, 115];
+  frame.contentWindow.tradingViewApi.activeChart = () => chart;
+
+  // When the depth geometry is resolved
+  const geometry = getTradingViewDepthProfileGeometry(frame);
+
+  // Then it spans the maximized pane and maps prices through its scale
+  assert.equal(geometry.height, 1194);
+  assert.equal(geometry.rightInset, 88);
+  assert.ok(Math.abs(geometry.maxPrice - 110) < 1e-9);
+  assert.ok(Math.abs(geometry.minPrice - 98.06) < 1e-9);
+  assert.ok(Math.abs(geometry.priceToCoordinate(104) - 600) < 0.2);
+});
+
 test("user maps prices correctly on logarithmic and inverted TradingView scales", () => {
   // Given the chart geometry and visible depth levels are available
   const logarithmic = createChartDom();
@@ -164,16 +191,10 @@ test("user waits for the native chart model before reading panes and recovers wh
   installTradingViewApi(frame);
   const chart = frame.contentWindow.tradingViewApi.activeChart();
   frame.contentWindow.tradingViewApi.activeChart = () => chart;
-  const readHeights = chart.getAllPanesHeight;
   const readPanes = chart.getPanes;
   let ready = false;
   let paneReads = 0;
   chart.hasModel = () => ready;
-  chart.getAllPanesHeight = () => {
-    paneReads += 1;
-    assert.equal(ready, true, 'pane height requires a ready model');
-    return readHeights();
-  };
   chart.getPanes = () => {
     paneReads += 1;
     assert.equal(ready, true, 'pane access requires a ready model');
@@ -184,11 +205,11 @@ test("user waits for the native chart model before reading panes and recovers wh
   assert.equal(paneReads, 0);
   ready = true;
   const geometry = getTradingViewDepthProfileGeometry(frame);
-  assert.equal(paneReads, 2);
+  assert.equal(paneReads, 1);
   assert.ok(Math.abs(geometry.priceToCoordinate(100) - 100) < 0.02);
   delete chart.hasModel;
   assert.equal(getTradingViewDepthProfileGeometry(frame), null);
-  assert.equal(paneReads, 2);
+  assert.equal(paneReads, 1);
 });
 
 for (const [scenarioIndex, variant] of ([

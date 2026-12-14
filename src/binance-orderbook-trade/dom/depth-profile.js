@@ -54,10 +54,11 @@ export function getTradingViewDepthProfileGeometry(frame) {
   if (!chart) return null;
   // Binance exposes the chart API before its model; pane access requires that model.
   if (typeof chart.hasModel !== 'function' || !chart.hasModel()) return null;
-  const paneHeights = chart.getAllPanesHeight?.();
   const panes = chart.getPanes?.();
-  if (!Array.isArray(paneHeights) || !Array.isArray(panes) || !panes.length) return null;
-  const height = Number(paneHeights[0]);
+  if (!Array.isArray(panes) || !panes.length) return null;
+  // getAllPanesHeight() reports the stored layout, which keeps the pre-maximize
+  // heights while a pane is maximized; the pane's own height is what it renders.
+  const height = Number(panes[0]?.getHeight?.());
   const scale = panes[0]?.getMainSourcePriceScale?.();
   if (!(height > 0) || !scale) return null;
   if (

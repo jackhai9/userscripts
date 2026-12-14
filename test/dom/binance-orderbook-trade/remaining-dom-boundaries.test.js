@@ -28,7 +28,7 @@ function openChart(t) {
   const { document } = dom.window;
   const frame = document.querySelector('iframe');
   const state = {
-    heights: [200],
+    height: 200,
     viewportWidth: 1000,
     axisWidth: 88,
     range: { from: 0, to: 20 },
@@ -42,10 +42,9 @@ function openChart(t) {
     getMode: () => state.mode,
     isInverted: () => state.inverted,
   };
-  state.panes = [{ getMainSourcePriceScale: () => scale }];
+  state.panes = [{ getHeight: () => state.height, getMainSourcePriceScale: () => scale }];
   const chart = {
     hasModel: () => true,
-    getAllPanesHeight: () => state.heights,
     getPanes: () => state.panes,
   };
   Object.defineProperty(frame.contentWindow, 'innerWidth', { get: () => state.viewportWidth, configurable: true });
@@ -142,7 +141,7 @@ test('user receives the declared native geometry and canvas recording contract',
 
   // Then the boundary preserves exact API values and records only the requested operations.
   assert.equal(chart, host.chart);
-  assert.deepEqual(chart.getAllPanesHeight(), [200]);
+  assert.equal(chart.getPanes()[0].getHeight(), 200);
   assert.equal(chart.getPanes()[0].getMainSourcePriceScale(), host.scale);
   assert.equal(host.scale.coordinateToPrice(0), 20);
   assert.equal(host.scale.coordinateToPrice(200), 0);
@@ -174,9 +173,9 @@ test('user cannot mount a depth profile on two visible native frames', t => {
 });
 
 for (const variant of [
-  { name: 'unpublished pane heights', configure: host => { host.state.heights = null; } },
+  { name: 'an unpublished main-pane height', configure: host => { host.state.height = undefined; } },
   { name: 'an empty pane collection', configure: host => { host.state.panes = []; } },
-  { name: 'a zero-height main pane', configure: host => { host.state.heights = [0]; } },
+  { name: 'a zero-height main pane', configure: host => { host.state.height = 0; } },
   { name: 'an incomplete price-scale API', configure: host => { host.scale.getMode = null; } },
   { name: 'a zero-width native viewport', configure: host => { host.state.viewportWidth = 0; } },
   { name: 'an unbounded native price axis', configure: host => { host.state.axisWidth = Infinity; } },

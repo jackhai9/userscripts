@@ -46,8 +46,7 @@ async function mountDepthChart(page, symbol) {
       ...chartApi,
       activeChart: () => ({
         hasModel: () => true,
-        getAllPanesHeight: () => [260],
-        getPanes: () => [{ getMainSourcePriceScale: () => scale }],
+        getPanes: () => [{ getHeight: () => 260, getMainSourcePriceScale: () => scale }],
       }),
     };
     window.dispatchEvent(new Event('resize'));
