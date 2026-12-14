@@ -12,16 +12,14 @@ test('user can qualify an initial or freshly active account episode', () => {
   assert.deepEqual(readAutomaticRebalanceEpisode(null), { version: 1, status: 'active' });
 });
 
-for (const status of ['in_flight', 'blocked', 'consumed']) {
-  test(`user retains ${status} protection across repeated flat observations`, () => {
-    // Given a persisted protected episode
-    const record = { version: 1, status };
-    // When a reload reads it and observes flat state
-    const next = observeAutomaticRebalanceActivity(readAutomaticRebalanceEpisode(JSON.stringify(record)), true);
-    // Then the protection remains durable
-    assert.deepEqual(next, record);
-  });
-}
+test('user retains consumed protection across repeated flat observations', () => {
+  // Given a persisted consumed episode
+  const record = { version: 1, status: 'consumed' };
+  // When a reload reads it and observes flat state
+  const next = observeAutomaticRebalanceActivity(readAutomaticRebalanceEpisode(JSON.stringify(record)), true);
+  // Then the protection remains durable
+  assert.deepEqual(next, record);
+});
 
 test('user retains automatic completion across reloads and flat observations', () => {
   // Given a persisted automatically completed episode
@@ -48,7 +46,7 @@ test('user clears automatic completion when a new active account episode starts'
   assert.deepEqual(next, { version: 1, status: 'active' });
 });
 
-for (const outcome of [null, '', 'null', 'undefined', 'manual_completed', false, 0, [], {}]) {
+for (const outcome of [null, '', 'null', 'undefined', 'manual_completed', 'reviewed_skipped', false, 0, [], {}]) {
   test(`user rejects ${JSON.stringify(outcome)} as a persisted automatic rebalance outcome`, () => {
     // Given a consumed episode with an unsupported explicit outcome
     const serialized = JSON.stringify({ version: 1, status: 'consumed', outcome });
@@ -59,25 +57,23 @@ for (const outcome of [null, '', 'null', 'undefined', 'manual_completed', false,
   });
 }
 
-for (const status of ['active', 'in_flight', 'blocked']) {
-  test(`user rejects automatic completion on a persisted ${status} episode`, () => {
-    // Given a completion outcome attached to an uncompleted episode
-    const serialized = JSON.stringify({ version: 1, status, outcome: 'automatic_completed' });
-    // When qualification reads the stored episode
-    const read = () => readAutomaticRebalanceEpisode(serialized);
-    // Then the conflicting outcome is surfaced without changing the episode
-    assert.throws(read, { message: 'Invalid automatic rebalance episode outcome' });
-  });
-}
+test('user rejects automatic completion on a persisted active episode', () => {
+  // Given a completion outcome attached to an uncompleted episode
+  const serialized = JSON.stringify({ version: 1, status: 'active', outcome: 'automatic_completed' });
+  // When qualification reads the stored episode
+  const read = () => readAutomaticRebalanceEpisode(serialized);
+  // Then the conflicting outcome is surfaced without changing the episode
+  assert.throws(read, { message: 'Invalid automatic rebalance episode outcome' });
+});
 
 for (const status of ['in_flight', 'blocked']) {
-  test(`user cannot clear ${status} transfer uncertainty by opening another position`, () => {
-    // Given an uncertain financial operation
-    const record = { version: 1, status };
-    // When authoritative nonflat activity arrives
-    const next = observeAutomaticRebalanceActivity(record, false);
-    // Then no new automatic attempt is armed
-    assert.deepEqual(next, record);
+  test(`user sees a stored ${status} episode reported as invalid`, () => {
+    // Given a status that no rebalance writes
+    const serialized = JSON.stringify({ version: 1, status });
+    // When qualification reads the stored episode
+    const read = () => readAutomaticRebalanceEpisode(serialized);
+    // Then the record is surfaced as invalid instead of gating transfers
+    assert.throws(read, { message: 'Invalid automatic rebalance episode' });
   });
 }
 
