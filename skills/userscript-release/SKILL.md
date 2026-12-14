@@ -83,9 +83,11 @@ readable, non-compressed, non-obfuscated, and preserve its `@updateURL` and
 
 ## Tampermonkey synchronization
 
-Each machine below has one sync path that needs at most one user action. Locate an
-installed script by its exact `@namespace`, update only scripts that are installed,
-and never create a script.
+A request to synchronize Tampermonkey covers every machine below: each released
+script must reach every machine on which it is installed, and the report names the
+installed version on each machine. Each machine has one sync path that needs at most
+one user action. Locate an installed script by its exact `@namespace`, update only
+scripts that are installed, and never create a script.
 
 ### This MacBook
 
@@ -144,6 +146,8 @@ automatic USDT rebalance after its two-second zero-counter window.
 - [ ] Relevant tests, builds, syntax checks, and `git diff --check` passed.
 - [ ] A remote release, if requested, has PR review/merge history rather than a
       direct `main` push.
+- [ ] Tampermonkey synchronization, if requested and authorized, reached every
+      machine that has the released script installed.
 - [ ] Tampermonkey/live validation, if requested and authorized, verified exact
       installed source and the affected page path.
 - [ ] The final report distinguishes verified, untested, and blocked paths.
