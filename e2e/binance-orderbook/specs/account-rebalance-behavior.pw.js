@@ -31,7 +31,7 @@ async function openRebalance(page, balances, options) {
   // Manual scenarios start after this empty episode has already been consumed.
   await page.evaluate(async () => {
     const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode('fixture-account'));
-    const accountKey = 'userscripts:automatic-usdt-rebalance:v1:'
+    const accountKey = 'userscripts:automatic-usdt-rebalance:v2:'
       + Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, '0')).join('');
     localStorage.setItem(accountKey, JSON.stringify({ version: 1, status: 'consumed' }));
   });

@@ -7,7 +7,7 @@ import {
   REBALANCE_RATIO, REBALANCE_TARGET, REBALANCE_TOTAL, allIn, shiftedFromTarget, transferBody,
 } from '../fixtures/usdt-allocation.js';
 
-const PREFIX = 'userscripts:automatic-usdt-rebalance:v1:';
+const PREFIX = 'userscripts:automatic-usdt-rebalance:v2:';
 /** All USDT in Futures always plans one Funding and one Spot withdrawal for any valid allocation. */
 const EXCESS = allIn('UMFUTURE');
 const EXCESS_TRANSFERS = [
@@ -22,9 +22,6 @@ const TARGET = REBALANCE_TARGET;
 const REPORTED_BALANCES = shiftedFromTarget({ FUNDING: '1.39319832', MAIN: '-1.39319832' });
 const REPORTED_TARGET = REBALANCE_TARGET;
 const transfers = api => api.snapshot().requests.filter(r => r.pathname === ACCOUNT_PATHS.transfer);
-
-const skipReviewButton = page => page.getByRole('button', { name: '已核实，跳过本轮', exact: true });
-const skippedStatus = '已核实，本轮已跳过自动再平衡';
 
 async function episodeRecords(page) {
   return page.evaluate(prefix => Object.keys(localStorage).filter(k => k.startsWith(prefix))
@@ -187,7 +184,7 @@ test('user sees automatic rebalance status through SPA locale changes without re
 
     // Then the progress text and tooltip use the Chinese page language.
     await expectAutomaticStatus(page, '自动再平衡中 · 1/2 笔');
-    expect(await episodes(page)).toEqual(['in_flight']);
+    expect(await episodes(page)).toEqual(['consumed']);
 
     // When the same SPA page switches to English during the pending transfer.
     await switchLocale(page, 'en');
@@ -251,7 +248,7 @@ for (const diagnostic of [
     await expectAutomaticStatus(page, `自动再平衡已停止：${diagnostic.zh}`, diagnostic.zh);
     expect(transfers(api)).toHaveLength(1);
     expect(api.snapshot().balances).toEqual(EXCESS);
-    expect(await episodes(page)).toEqual(['in_flight']);
+    expect(await episodes(page)).toEqual(['consumed']);
 
     // When the failed account page switches to English without another transfer attempt.
     await switchLocale(page, 'en');
@@ -263,10 +260,10 @@ for (const diagnostic of [
     // When the same failed operation returns to the Chinese route.
     await switchLocale(page, 'zh-CN');
 
-    // Then the original Chinese status returns without clearing the unresolved episode.
+    // Then the original Chinese status returns while the failed episode stays consumed.
     await expectAutomaticStatus(page, `自动再平衡已停止：${diagnostic.zh}`, diagnostic.zh);
     expect(transfers(api)).toHaveLength(1);
-    expect(await episodes(page)).toEqual(['in_flight']);
+    expect(await episodes(page)).toEqual(['consumed']);
   });
 }
 
@@ -361,11 +358,11 @@ test('user sees a localized timeout instead of the browser abort text when an au
     await expect.poll(() => held.length).toBe(1);
     await page.clock.runFor(5000);
 
-    // Then the stop reason is the localized timeout in both page languages, and the episode stays unresolved.
+    // Then the stop reason is the localized timeout in both page languages, and the episode stays consumed.
     await expectAutomaticStatus(page, '自动再平衡已停止：Binance 请求超时', 'Binance 请求超时');
     await switchLocale(page, 'en');
     await expectAutomaticStatus(page, 'Automatic USDT transfer stopped: Binance request timed out', 'Binance request timed out');
-    expect(await episodes(page)).toEqual(['in_flight']);
+    expect(await episodes(page)).toEqual(['consumed']);
     expect(held).toHaveLength(1);
     expect(errors).toEqual([]);
   } finally {
@@ -660,13 +657,13 @@ for (const episode of [
 }
 
 test('user sees a localized refusal for an invalid persisted completion outcome', async ({ page }) => {
-  // Given a stored completion marker conflicts with its in-flight protection.
+  // Given a stored completion marker conflicts with its active episode.
   const api = createAccountRebalanceApi(EXCESS);
   await openAutomatic(page, api);
   await page.evaluate(async prefix => {
     const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode('fixture-account'));
     const accountKey = prefix + Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, '0')).join('');
-    localStorage.setItem(accountKey, JSON.stringify({ version: 1, status: 'in_flight', outcome: 'automatic_completed' }));
+    localStorage.setItem(accountKey, JSON.stringify({ version: 1, status: 'active', outcome: 'automatic_completed' }));
   }, PREFIX);
 
   // When the script reads the conflicting record on the Chinese route.
@@ -675,7 +672,7 @@ test('user sees a localized refusal for an invalid persisted completion outcome'
   // Then the refusal explains the invalid result without moving funds or resetting the record.
   await expectAutomaticStatus(page, '自动再平衡已停止：自动再平衡结果记录无效', '自动再平衡结果记录无效');
   expect(await episodeRecords(page)).toEqual([
-    { version: 1, status: 'in_flight', outcome: 'automatic_completed' },
+    { version: 1, status: 'active', outcome: 'automatic_completed' },
   ]);
   expect(transfers(api)).toEqual([]);
 
@@ -731,7 +728,7 @@ test('user sees automatic completion only after the final transferred balance is
 
   // Then the result remains pending and cannot carry a completed marker.
   await expectAutomaticStatus(page, '自动再平衡中 · 1/1 笔');
-  expect(await episodeRecords(page)).toEqual([{ version: 1, status: 'in_flight', attemptId: expect.stringMatching(/^[a-f0-9-]{36}$/) }]);
+  expect(await episodeRecords(page)).toEqual([{ version: 1, status: 'consumed' }]);
   expect(api.snapshot().balances).toEqual(before);
 
   // When the authoritative balance publishes the accepted transfer.
@@ -1053,8 +1050,6 @@ async function settleAccountObservations(page) {
 for (const episode of [
   { name: 'no stored episode', account: null, value: null, requestsIdentity: false },
   { name: 'a stored active episode', account: 'fixture-account', value: '{"version":1,"status":"active"}', requestsIdentity: false },
-  { name: 'an unresolved transfer with an attempt ID', account: 'fixture-account',
-    value: '{"version":1,"status":"in_flight","attemptId":"0d138c51-c5c4-428e-b0c0-1b5120b05a69"}', requestsIdentity: false },
   { name: 'an unrecognized stored record', account: 'fixture-account', value: '{"version":1,"status":"active","note":true}', requestsIdentity: true },
   { name: 'a consumed episode of another account', account: 'other-account', value: '{"version":1,"status":"consumed"}', requestsIdentity: true },
 ]) {
@@ -1085,8 +1080,8 @@ for (const episode of [
   });
 }
 
-test('user never repeats a transfer with an unknown response after reloading', async ({ page }) => {
-  // Given the server commits a transfer but its response is lost.
+test('user rebalances from current balances after a transfer whose response was lost', async ({ page }) => {
+  // Given the server commits the first automatic transfer but its response is lost.
   const api = createAccountRebalanceApi(EXCESS);
   await openAutomatic(page, api);
   let interrupted = false;
@@ -1100,21 +1095,34 @@ test('user never repeats a transfer with an unknown response after reloading', a
   // When the first transfer response fails after the server has moved funds.
   await becomeFlat(page);
 
-  // Then the pending record survives and no second transfer is attempted.
-  await expect.poll(() => episodes(page)).toEqual(['in_flight']);
-  await expect(page.locator('[data-usdt-rebalance]')).toBeEnabled();
-  expect(transfers(api)).toHaveLength(1);
+  // Then the automatic run stops once for this episode without retrying the unknown transfer.
+  await expect.poll(() => transfers(api).length).toBe(1);
+  await expect(page.locator('#jh-binance-auto-rebalance-status')).toHaveText(/^自动再平衡已停止：/);
+  expect(await episodes(page)).toEqual(['consumed']);
   expect(api.snapshot().balances).toEqual(AFTER_FIRST_EXCESS_TRANSFER);
-  await expect(skipReviewButton(page)).toBeVisible();
 
-  // When the user reloads the page with the unresolved operation.
+  // When the user reloads the page in the same empty episode.
   await reloadPageWithCoverage(page);
   await becomeFlat(page);
-  await expectAutomaticStatus(page, '自动再平衡已阻止：请先核实上次划转结果');
 
-  // Then no automatic retry can duplicate the unknown transaction.
+  // Then no automatic transfer repeats and the manual action is available without any review step.
+  await expectAutomaticStatus(page, '本轮不再自动执行账户再平衡');
   expect(transfers(api)).toHaveLength(1);
-  expect(await episodes(page)).toEqual(['in_flight']);
+  await page.clock.runFor(32);
+  const action = page.locator('[data-usdt-rebalance]');
+  await expect(action).toBeEnabled();
+
+  // When the user confirms a manual rebalance.
+  await action.click();
+  const dialog = page.getByRole('dialog', { name: '账户再平衡' });
+  await expect(dialog).toBeVisible();
+  await dialog.getByRole('button', { name: '确认再平衡', exact: true }).click();
+
+  // Then the plan uses the current balances, so only the missing Spot transfer runs and the target is reached.
+  await expect(page.locator('#jh-binance-ladder-status')).toHaveText('账户再平衡已完成 · 1/1 笔');
+  expect(transfers(api).map(request => request.body)).toEqual(EXCESS_TRANSFERS);
+  expect(api.snapshot().balances).toEqual(TARGET);
+  expect(await episodes(page)).toEqual(['consumed']);
 });
 
 test('user keeps funds when the account identity indicates portfolio margin', async ({ page }) => {
@@ -1200,169 +1208,26 @@ test('user sees a paused automatic check when new orders invalidate a pending tr
   expect(api.snapshot().balances).toEqual(EXCESS);
 });
 
-test('user skips the reviewed transfer on both tabs and rebalances only after new activity', async ({ page, context }) => {
-  // Given two currency tabs show the same unresolved transfer from an earlier session.
+test('user cannot submit a manual preview after the stored episode becomes invalid', async ({ page }) => {
+  // Given the user has a manual preview open while automatic transfers are already consumed.
   const api = createAccountRebalanceApi(EXCESS);
   await openAutomatic(page, api);
-  await seedEpisode(page, { version: 1, status: 'in_flight' });
+  await seedEpisode(page, { version: 1, status: 'consumed' });
   await becomeFlat(page);
-  await expect(skipReviewButton(page)).toBeVisible();
-  await page.clock.resume();
-  const second = await context.newPage();
-  await openAutomatic(second, api);
-  await becomeFlat(second);
-  await expect(skipReviewButton(second)).toBeVisible();
-
-  // When the user acknowledges the reviewed episode in the first tab.
-  await skipReviewButton(page).click();
-
-  // Then both tabs show the skipped result without sending a transfer, even after reload.
-  for (const tab of [page, second]) {
-    await expectAutomaticStatus(tab, skippedStatus);
-    await expect(skipReviewButton(tab)).toBeHidden();
-  }
-  expect(await episodeRecords(page)).toEqual([{ version: 1, status: 'consumed',
-    outcome: 'reviewed_skipped', reviewId: expect.stringMatching(/^[a-f0-9-]{36}$/) }]);
-  await second.close();
-  await reloadPageWithCoverage(page);
-  await becomeFlat(page);
-  await expectAutomaticStatus(page, skippedStatus);
-  expect(transfers(api)).toEqual([]);
-
-  // When the account acquires a new open order and subsequently becomes flat again.
-  api.setOrders({ basic: [{ symbol: CURRENT_SYMBOL }], conditional: [] });
-  await page.evaluate(orders => window.__BINANCE_FIXTURE__.setOrders(orders), ORDER_SETS.current);
-  await page.clock.runFor(32);
-  await expect.poll(() => episodes(page)).toEqual(['active']);
-  api.setOrders({ basic: [], conditional: [] });
-  await becomeFlat(page);
-
-  // Then the new episode completes the allocation exactly once.
-  await expectAutomaticStatus(page, '已自动进行账户再平衡');
-  expect(transfers(api).map(r => r.body)).toEqual(EXCESS_TRANSFERS);
-});
-
-test('user cannot skip an unresolved transfer belonging to a different account', async ({ page }) => {
-  // Given a known blocked account and a second account awaiting its own review.
-  const api = createAccountRebalanceApi(EXCESS);
-  await openAutomatic(page, api);
-  const record = { version: 1, status: 'blocked' };
-  await seedEpisode(page, record);
-  await seedRawEpisode(page, 'other-account', JSON.stringify(record));
-  await becomeFlat(page);
-  await expect(skipReviewButton(page)).toBeVisible();
-
-  // When the account identity changes before the old button is clicked.
-  api.setIdentity({ userId: 'other-account', isExistFutureAccount: true, isPortfolioMarginRetailUser: false });
-  await skipReviewButton(page).click();
-
-  // Then the status reports the account change and both records remain unresolved.
-  await expect(page.locator('#jh-binance-auto-rebalance-status')).toContainText('账户身份已变化');
-  expect(await episodes(page)).toEqual(['blocked', 'blocked']);
-  expect(transfers(api)).toEqual([]);
-});
-
-test('user cannot use an old review to skip a newer attempt on the same account', async ({ page }) => {
-  // Given the review button is bound to an earlier unresolved transfer.
-  const api = createAccountRebalanceApi(EXCESS);
-  await openAutomatic(page, api);
-  await seedEpisode(page, { version: 1, status: 'in_flight', attemptId: '0d138c51-c5c4-428e-b0c0-1b5120b05a69' });
-  await becomeFlat(page);
-  await expect(skipReviewButton(page)).toBeVisible();
-
-  // When storage already contains a newer attempt before the old UI receives a notification.
-  const newer = { version: 1, status: 'in_flight', attemptId: '2aca63f7-699a-450b-8d29-1845ad9c2ddd' };
-  await seedEpisode(page, newer);
-  await skipReviewButton(page).click();
-
-  // Then the new attempt survives unchanged and the obsolete review button disappears.
-  await expectAutomaticStatus(page, '待核实的划转记录已变化');
-  await expect(skipReviewButton(page)).toBeHidden();
-  expect(await episodeRecords(page)).toEqual([newer]);
-  expect(transfers(api)).toEqual([]);
-});
-
-test('user can retry a reviewed skip after a busy account lock without queuing a transfer', async ({ page }) => {
-  // Given a blocked account with another operation holding the account lock.
-  const api = createAccountRebalanceApi(EXCESS);
-  await openAutomatic(page, api);
-  await seedEpisode(page, { version: 1, status: 'blocked' });
-  await becomeFlat(page);
-  await expect(skipReviewButton(page)).toBeVisible();
-  await page.evaluate(() => new Promise(ready => {
-    navigator.locks.request('userscripts:usdt-account-operation:v1', () => new Promise(release => {
-      window.__RELEASE_REVIEW_LOCK__ = release;
-      ready();
-    }));
-  }));
-
-  // When the user tries to skip before the other operation finishes.
-  await skipReviewButton(page).click();
-
-  // Then the account stays blocked until the user clicks again after the lock becomes free.
-  await expectAutomaticStatus(page, '账户操作进行中，请稍后再点击跳过');
-  expect(await episodes(page)).toEqual(['blocked']);
-  await page.evaluate(() => window.__RELEASE_REVIEW_LOCK__());
+  await expectAutomaticStatus(page, '本轮不再自动执行账户再平衡');
   await settleAccountObservations(page);
-  await skipReviewButton(page).click();
-  await expectAutomaticStatus(page, skippedStatus);
+  await page.clock.runFor(32);
+  await page.locator('[data-usdt-rebalance]').click();
+  const confirm = page.getByRole('button', { name: '确认再平衡', exact: true });
+  await expect(confirm).toBeVisible();
+
+  // When the stored record becomes invalid before the user confirms.
+  await seedRawEpisode(page, 'fixture-account', '{"version":1,"status":"unknown"}');
+  await confirm.click();
+
+  // Then the damaged record is reported and kept instead of being overwritten by a transfer.
+  await expect(page.locator('#jh-binance-ladder-status')).toHaveText('账户再平衡失败 · 自动再平衡记录无效');
   expect(transfers(api)).toEqual([]);
-});
-
-for (const [name, initial, record, expected] of [
-  ['an unresolved transfer', { version: 1, status: 'consumed' },
-    { version: 1, status: 'in_flight' }, '自动再平衡已阻止：请先核实上次划转结果'],
-  ['a reviewed skip', { version: 1, status: 'consumed' },
-    { version: 1, status: 'consumed', outcome: 'reviewed_skipped', reviewId: 'a1a11ea9-e21e-4e67-bca2-966629f4772a' }, skippedStatus],
-  ['a second reviewed skip', { version: 1, status: 'consumed', outcome: 'reviewed_skipped', reviewId: '81e31d78-e0dd-4643-abe6-0cd4e12dd243' },
-    { version: 1, status: 'consumed', outcome: 'reviewed_skipped', reviewId: 'a1a11ea9-e21e-4e67-bca2-966629f4772a' }, skippedStatus],
-]) {
-  test(`user cannot submit an old manual preview after another tab records ${name}`, async ({ page }) => {
-    // Given the user has a manual preview open while automatic transfers are already consumed.
-    const api = createAccountRebalanceApi(EXCESS);
-    await openAutomatic(page, api);
-    await seedEpisode(page, initial);
-    await becomeFlat(page);
-    await expectAutomaticStatus(page, initial.outcome ? skippedStatus : '本轮不再自动执行账户再平衡');
-    await settleAccountObservations(page);
-    await page.clock.runFor(32);
-    await page.locator('[data-usdt-rebalance]').click();
-    const confirm = page.getByRole('button', { name: '确认再平衡', exact: true });
-    await expect(confirm).toBeVisible();
-
-    // When the stored episode changes before the user confirms the original preview.
-    await seedEpisode(page, record);
-    await confirm.click();
-
-    // Then the stale preview never transfers funds; only an unresolved record offers review.
-    if (record.status === 'in_flight') {
-      await expectAutomaticStatus(page, expected);
-      await expect(skipReviewButton(page)).toBeVisible();
-    } else {
-      await expect(page.locator('#jh-binance-ladder-status')).toHaveText(expected);
-      await expectAutomaticStatus(page, expected);
-      await expect(skipReviewButton(page)).toBeHidden();
-    }
-    expect(transfers(api)).toEqual([]);
-    expect(await episodeRecords(page)).toEqual([record]);
-  });
-}
-
-test('user sees a damaged stored record and cannot skip it from an old review button', async ({ page }) => {
-  // Given a valid blocked record has already offered the review action.
-  const api = createAccountRebalanceApi(EXCESS);
-  await openAutomatic(page, api);
-  await seedEpisode(page, { version: 1, status: 'blocked' });
-  await becomeFlat(page);
-  await expect(skipReviewButton(page)).toBeVisible();
-
-  // When the stored record becomes unreadable before acknowledgement.
-  await seedRawEpisode(page, 'fixture-account', '{');
-  await skipReviewButton(page).click();
-
-  // Then the stale control disappears and the unreadable record remains intact.
-  await expectAutomaticStatus(page, '自动再平衡记录无效');
-  await expect(skipReviewButton(page)).toBeHidden();
-  expect(await page.evaluate(prefix => localStorage.getItem(Object.keys(localStorage).find(k => k.startsWith(prefix))), PREFIX)).toBe('{');
-  expect(transfers(api)).toEqual([]);
+  expect(await page.evaluate(prefix => localStorage.getItem(Object.keys(localStorage).find(k => k.startsWith(prefix))), PREFIX))
+    .toBe('{"version":1,"status":"unknown"}');
 });

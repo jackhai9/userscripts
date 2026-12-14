@@ -870,14 +870,14 @@ Inside the lock, the script reads `/bapi/accounts/v1/private/account/user/base-d
 with POST `{}` and requires code `000000`, a nonempty string user ID, an existing
 Futures account, and an explicit false portfolio-margin flag. It hashes the ID
 with SHA-256 and stores the versioned episode record under
-`userscripts:automatic-usdt-rebalance:v1:<digest>`. Missing state initially
+`userscripts:automatic-usdt-rebalance:v2:<digest>`. Missing state initially
 qualifies; `consumed` becomes `active` only after a new authoritative nonflat
 snapshot. That activity observation uses the same lock in shared mode so it can
 observe an ongoing script trade while remaining excluded by transfers. It starts
 only while a stored record could change: a `consumed` or completed record, or any
 unrecognized value, which keeps the validating path that reports it. Stored
-`active`, `in_flight` and `blocked` records alone never request account identity
-on account-counter changes during trading. Skipping those no-op observations leaves
+`active` records alone never request account identity on account-counter changes
+during trading. Skipping those no-op observations leaves
 persisted episodes and transfer decisions unchanged; it only removes the
 eligibility-window restart and shared-lock hold that each finished observation
 used to cause incidentally. A finished observation restarts the flat window only
@@ -895,29 +895,29 @@ not lose its trigger. A trigger that arrives while an observation runs requests 
 follow-up observation after it, made only while local counts are still nonflat (an
 activity that already ended cannot produce a nonflat snapshot). A trigger that meets an
 exclusive holder, in this or another tab, waits for the shared lock instead of being
-refused. A trigger that arrives while the record cannot be rearmed (an automatic or manual
-transfer marker, or a pending review) is recovered when that task or the
-“已核实，跳过本轮” action ends: the script then observes again if local counts are still
-nonflat. Earlier releases dropped all three, so an order placed in those windows and
-cancelled later left the next empty episode reporting `notRepeated`. Each new
-`in_flight` marker carries a unique attempt ID and is persisted before the transfer
-POST. Both `in_flight` and `blocked` survive reloads and later activity. After
-checking transfer history, the user can choose “已核实，跳过本轮”. Under the
-exclusive account lock, the action verifies the account identity and compares the
-pending record with the displayed attempt. It records `consumed` with outcome
-`reviewed_skipped` and a unique review ID, including for existing status-only
-pending records. The action
-makes no transfer. Tabs showing the same review update their status, and reload
-restores the skipped result. Only a subsequent verified nonflat episode rearms
-automatic rebalancing. There is no automatic retry or rollback. Missing
-Web Locks, digest support, storage, or identity contracts surface an error.
+refused. A trigger that arrives while an automatic or manual rebalance in this tab
+holds the account is recovered when that task ends: the script then observes again
+if local counts are still nonflat. Earlier releases dropped these triggers, so an
+order placed in that window and cancelled later left the next empty episode
+reporting `notRepeated`.
+
+The first transfer of a plan, from either path, records `consumed` immediately
+before its POST; a plan refused before its first transfer leaves the episode
+unchanged. No record tracks an individual transfer or its outcome. A failed,
+timed-out, or unconfirmed transfer stops the plan and is reported; the automatic
+path does not run again in that episode, and nothing asks the user to review the
+earlier transfer. The next rebalance, an explicit manual one or the automatic run
+of a later verified episode, plans from the balances it then reads, so a transfer
+that Binance applied without a readable response is accounted for once it appears
+in those balances. There is no automatic retry or rollback. Missing Web Locks,
+digest support, storage, or identity contracts surface an error.
 
 The optional `outcome: 'automatic_completed'` belongs only to a `consumed` record
 and is written after every automatic transfer and its expected balance are
 confirmed. It preserves the completed Chinese/English message across reloads and
-currency tabs. Status-only records, including deployed records, manual transfers,
-zero-transfer episodes, and interrupted plans, retain their existing protection
-without claiming automatic success. New authoritative activity removes the
+currency tabs. A `consumed` record without an outcome, written by manual transfers,
+zero-transfer episodes, and interrupted plans, keeps the episode consumed without
+claiming automatic success. New authoritative activity removes the
 completion marker together with the old episode; the marker never grants
 transfer eligibility.
 
@@ -940,7 +940,8 @@ marks a refused click. Ordinary
 USD-M symbol pages with no query parameters alone qualify. Any query, including
 the native copy-trading `cl=public` / `cl=private` modes, prevents automatic
 qualification before identity is requested.
-A manual preview opened before a reviewed skip cannot submit its old plan.
+A stored record that becomes invalid before confirmation stops the manual
+rebalance without a transfer and stays unchanged.
 The manual dialog opens before exclusive locking, and confirmed execution
 revalidates its original account identity and exact previewed balances.
 
