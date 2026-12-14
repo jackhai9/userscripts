@@ -167,8 +167,7 @@ export async function openDepthLabelScenario(page, {
       ...chartApi,
       activeChart: () => ({
         hasModel: () => window.__DEPTH_LABEL_FIXTURE__.chartReady,
-        getAllPanesHeight: () => [260],
-        getPanes: () => [{ getMainSourcePriceScale: () => scale }],
+        getPanes: () => [{ getHeight: () => 260, getMainSourcePriceScale: () => scale }],
       }),
     };
   }, { currentPrice, symbol: DEPTH_LABEL_SYMBOL });
