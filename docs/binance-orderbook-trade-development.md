@@ -663,10 +663,12 @@ again. The stored quantity multipliers and the direction are unchanged.
   switches contract, in either trade mode. A close ladder's own position reads also set the mark.
 - A read that times out, fails on the network, or still shows a position while the native
   counter is already zero is repeated once after 3 seconds. An HTTP error is not repeated.
+  The repeated read never resets the leverage, which the user may have set meanwhile.
 - Nothing is restored while a ladder, single-order or cancellation task runs, because an
   ordinary ladder stops when its options change. After the task the position is read
   again: an open ladder may have built a new position, and then its options are kept. A
-  tab whose options changed during that wait keeps all of them; the other tab restores.
+  tab whose options changed during that wait, or before an unusable read was repeated,
+  keeps all of them; the other tab restores. Visiting another contract keeps the wait.
 - Options, including taker, are saved per precision, so a precision without saved options
   shows the defaults even when another precision of the contract has saved ones. The
   quantity multiplier is also saved per precision: its stored values are untouched, but a

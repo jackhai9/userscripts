@@ -684,8 +684,8 @@ const hasCancellationAccountStream = installOrderSoundScope(
   const multiplierPressFeedbackTimers = new WeakMap();
   let orderbookPrecisionSelectionTask = null;
   let precisionPreferenceContext = null;
-  /** A restore waiting for a running task, with each tab's options as they were when the flat position was read. */
-  let ladderDefaultsPending = null;
+  /** Contracts whose restore is waiting, with each tab's options as they were when the position was gone. */
+  const ladderDefaultsPending = new Map();
   let pendingNativePrecisionChoice = null;
   let orderbookPrecisionOptionsLoadRequestedSymbol = null;
   let orderbookPrecisionOptionsLoadAttemptedSymbol = null;
@@ -8564,21 +8564,17 @@ const hasCancellationAccountStream = installOrderSoundScope(
     const seenKey = `${LOCAL_POSITION_SEEN_PREFIX}:${symbol}`;
     if (status === 'has_position') {
       localStorage.setItem(seenKey, '1');
-      ladderDefaultsPending = null;
+      ladderDefaultsPending.delete(symbol);
       return;
     }
     if (localStorage.getItem(seenKey) === null) return;
     // A running ladder stops when its options change, and an open ladder may already be building a position.
-    const pending = ladderDefaultsPending?.symbol === symbol ? ladderDefaultsPending : null;
     if (precisionRestoreBlocked()) {
-      ladderDefaultsPending = {
-        symbol, rechecking: false, saved: pending?.saved ?? {
-          OPEN: readSavedLadderOptions(symbol, 'OPEN'), CLOSE: readSavedLadderOptions(symbol, 'CLOSE'),
-        },
-      };
+      rememberPendingLadderDefaults(symbol).rechecking = false;
       return;
     }
-    ladderDefaultsPending = null;
+    const pending = ladderDefaultsPending.get(symbol);
+    ladderDefaultsPending.delete(symbol);
     localStorage.removeItem(seenKey);
     const context = currentPrecisionPreferenceContext();
     for (const mode of ['OPEN', 'CLOSE']) {
@@ -8591,6 +8587,17 @@ const hasCancellationAccountStream = installOrderSoundScope(
     scheduleRenderPanel();
   }
 
+  function rememberPendingLadderDefaults(symbol) {
+    if (!ladderDefaultsPending.has(symbol)) {
+      ladderDefaultsPending.set(symbol, {
+        // Set while a position read is already on its way, so that rendering does not start another.
+        rechecking: true,
+        saved: { OPEN: readSavedLadderOptions(symbol, 'OPEN'), CLOSE: readSavedLadderOptions(symbol, 'CLOSE') },
+      });
+    }
+    return ladderDefaultsPending.get(symbol);
+  }
+
   function readSavedLadderOptions(symbol, mode) {
     return JSON.stringify([
       localStorage.getItem(precisionPreferenceKey(symbol, mode)),
@@ -8600,18 +8607,15 @@ const hasCancellationAccountStream = installOrderSoundScope(
 
   /** The position is read again after the task, because the task itself may have opened one. */
   function resumePendingLadderDefaults() {
-    if (ladderDefaultsPending === null || ladderDefaultsPending.rechecking || precisionRestoreBlocked()) return;
-    if (ladderDefaultsPending.symbol !== getCurrentSymbol()) {
-      ladderDefaultsPending = null;
-      return;
-    }
+    const pending = ladderDefaultsPending.get(getCurrentSymbol());
+    if (!pending || pending.rechecking || precisionRestoreBlocked()) return;
     // Kept until a read succeeds, because it also tells which tabs the user changed meanwhile.
-    ladderDefaultsPending.rechecking = true;
+    pending.rechecking = true;
     queueAutoOpenLeveragePositionCheck('trading_task_finished');
   }
 
   /** Resolves to whether the read is settled; `false` asks for one later read. */
-  async function runAutoOpenLeveragePositionCheck(symbol, triggerSource, resetIfFlat) {
+  async function runAutoOpenLeveragePositionCheck(symbol, triggerSource, resetIfFlat, retried) {
     if (!await waitForBncHeaders(symbol)) {
       // Their arrival starts a new check.
       log('bapi header 尚未缓存，跳过持仓检查', symbol, triggerSource);
@@ -8621,12 +8625,14 @@ const hasCancellationAccountStream = installOrderSoundScope(
 
     const positionState = await fetchCurrentSymbolPositionState(symbol);
     if (!isCurrentObservedSymbol(symbol)) return true;
+    updateLadderDefaultsFromPosition(symbol, positionState.status);
+    // The user may have set the leverage since the first read, so a repeated one only restores the defaults.
+    if (retried) return true;
     const observation = observeAutoOpenLeveragePositionState(
       lastObservedAccountPositionState,
       { symbol, status: positionState.status }
     );
     lastObservedAccountPositionState = observation.state;
-    updateLadderDefaultsFromPosition(symbol, positionState.status);
     if (
       positionState.status === 'flat'
       && isStableOpenContext(symbol)
@@ -8638,12 +8644,18 @@ const hasCancellationAccountStream = installOrderSoundScope(
     return positionState.status === 'flat' || readAccountPositionCount() !== 0;
   }
 
+  /** Without a usable read, the native zero counter still dates the options that belonged to the position. */
+  function rememberClosedPositionOptions(symbol) {
+    if (!isCurrentObservedSymbol(symbol) || readAccountPositionCount() !== 0) return;
+    if (localStorage.getItem(`${LOCAL_POSITION_SEEN_PREFIX}:${symbol}`) !== null) rememberPendingLadderDefaults(symbol);
+  }
+
   /** One later read covers a timeout, a network failure or an API that lags behind the native counter. */
-  function retryPositionCheckOnce(symbol, resetIfFlat) {
+  function retryPositionCheckOnce(symbol) {
     window.setTimeout(() => {
       // A newer check already reads the current state.
       if (autoOpenLeveragePositionCheckTask || !isFuturesTradingPage() || !isCurrentObservedSymbol(symbol)) return;
-      queueAutoOpenLeveragePositionCheck('position_check_retry', { resetIfFlat, retried: true });
+      queueAutoOpenLeveragePositionCheck('position_check_retry', { retried: true });
     }, POSITION_CHECK_RETRY_MS);
   }
 
@@ -8651,7 +8663,8 @@ const hasCancellationAccountStream = installOrderSoundScope(
     const symbol = getCurrentSymbol();
     if (!isCurrentObservedSymbol(symbol)) return;
     const resetIfFlat = options.resetIfFlat === true;
-    const retryOnce = () => { if (options.retried !== true) retryPositionCheckOnce(symbol, resetIfFlat); };
+    const retried = options.retried === true;
+    const retryOnce = () => { if (!retried) retryPositionCheckOnce(symbol); };
     if (autoOpenLeveragePositionCheckTask) {
       const pending = pendingAutoOpenLeveragePositionCheck;
       pendingAutoOpenLeveragePositionCheck = {
@@ -8663,10 +8676,15 @@ const hasCancellationAccountStream = installOrderSoundScope(
     }
 
     let task = null;
-    task = runAutoOpenLeveragePositionCheck(symbol, triggerSource, resetIfFlat)
-      .then((settled) => { if (!settled) retryOnce(); })
+    task = runAutoOpenLeveragePositionCheck(symbol, triggerSource, resetIfFlat, retried)
+      .then((settled) => {
+        if (settled) return;
+        rememberClosedPositionOptions(symbol);
+        retryOnce();
+      })
       .catch((e) => {
         err('自动检查当前币种持仓失败:', e);
+        rememberClosedPositionOptions(symbol);
         // An HTTP status is Binance's answer, such as a rate limit, and is not asked again.
         if (e?.httpStatus === undefined && e?.name !== 'PositionPayloadContractError') retryOnce();
       })

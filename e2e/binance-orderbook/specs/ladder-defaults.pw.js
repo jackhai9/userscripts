@@ -255,3 +255,65 @@ test('user gets the close defaults back when the page sent its first signed requ
   await expectSelected(page, DEFAULTS);
   expect(errors).toEqual([]);
 });
+
+test('user keeps taker turned off after visiting another contract while the restore was waiting', async ({ page }) => {
+  // Given an open ladder running while the old position is confirmed closed.
+  const submitApiResponses = [{ outcome: 'success', delivery: 'manual' }];
+  const host = await openClose(page, [LONG], { submitApiResponses }, { tradeMode: 'OPEN', openableQuantity: '100' });
+  await expectSelected(page, OPEN_DEFAULTS);
+  const chosen = { taker: '20', percent: '10', levels: '3', step: '2', precision: '0.1' };
+  await choose(page, chosen);
+  await page.locator('[data-ladder-action="OPEN_LONG"]').click();
+  await expect.poll(() => host.pendingSubmitSequences()).toEqual([1]);
+  await publishPositions(page, host.scenario, []);
+
+  // When the user turns taker off, opens another contract, which ends the ladder, and comes back.
+  await page.locator('[data-ladder-group="taker"][data-ladder-value="0"]').click();
+  for (const symbol of [OTHER_SYMBOL, CURRENT_SYMBOL]) {
+    const checked = page.waitForResponse(response => response.url().includes(POSITION_PATH));
+    await page.evaluate(value => window.__BINANCE_FIXTURE__.replacePrecisionControl({
+      scope: 'root', symbol: value, options: ['0.001', '0.01', '0.1', '1'], value: '0.1',
+    }), symbol);
+    if (symbol === OTHER_SYMBOL) {
+      await host.releaseSubmitResponse(1);
+      await expect(page.locator('[data-ladder-stop]')).toHaveCount(0);
+    }
+    await checked;
+  }
+
+  // Then the open tab still holds every choice.
+  await expect.poll(() => page.evaluate(symbol =>
+    localStorage.getItem('jh_binance_position_seen:' + symbol), CURRENT_SYMBOL)).toBeNull();
+  await expectSelected(page, { ...chosen, taker: '0' });
+  expect(host.errors).toEqual([]);
+});
+
+test('user keeps options and leverage changed before a failed position read is repeated', async ({ page }) => {
+  // Given a held contract in the open tab, and a first read after closing that fails.
+  await installScenarioClock(page);
+  const { errors, scenario } = await openClose(page, [LONG], {}, { tradeMode: 'OPEN', leverage: 20 });
+  await expectSelected(page, OPEN_DEFAULTS);
+  const leverageRequests = [];
+  page.on('request', request => { if (request.url().includes('/adjustLeverage')) leverageRequests.push(request.url()); });
+  let reads = 0;
+  await page.route('**' + POSITION_PATH, route => {
+    reads += 1;
+    return reads === 1 ? route.abort() : route.fallback();
+  });
+  scenario.positions = [];
+  await page.evaluate(() => window.__BINANCE_FIXTURE__.setPositions([]));
+  await expect.poll(() => reads).toBe(1);
+
+  // When the user changes the options before the read is repeated.
+  const chosen = { taker: '0', percent: '10', levels: '3', step: '2', precision: '0.1' };
+  await choose(page, chosen);
+  await page.clock.runFor(3500);
+  await expect.poll(() => page.evaluate(symbol =>
+    localStorage.getItem('jh_binance_position_seen:' + symbol), CURRENT_SYMBOL)).toBeNull();
+
+  // Then the repeated read leaves the leverage alone and keeps the choices.
+  await page.clock.runFor(2000);
+  expect(leverageRequests).toEqual([]);
+  await expectSelected(page, chosen);
+  expect(errors).toEqual([]);
+});

@@ -8412,7 +8412,7 @@
     const multiplierPressFeedbackTimers = /* @__PURE__ */ new WeakMap();
     let orderbookPrecisionSelectionTask = null;
     let precisionPreferenceContext = null;
-    let ladderDefaultsPending = null;
+    const ladderDefaultsPending = /* @__PURE__ */ new Map();
     let pendingNativePrecisionChoice = null;
     let orderbookPrecisionOptionsLoadRequestedSymbol = null;
     let orderbookPrecisionOptionsLoadAttemptedSymbol = null;
@@ -15099,23 +15099,16 @@
       const seenKey = `${LOCAL_POSITION_SEEN_PREFIX}:${symbol}`;
       if (status === "has_position") {
         localStorage.setItem(seenKey, "1");
-        ladderDefaultsPending = null;
+        ladderDefaultsPending.delete(symbol);
         return;
       }
       if (localStorage.getItem(seenKey) === null) return;
-      const pending = ladderDefaultsPending?.symbol === symbol ? ladderDefaultsPending : null;
       if (precisionRestoreBlocked()) {
-        ladderDefaultsPending = {
-          symbol,
-          rechecking: false,
-          saved: pending?.saved ?? {
-            OPEN: readSavedLadderOptions(symbol, "OPEN"),
-            CLOSE: readSavedLadderOptions(symbol, "CLOSE")
-          }
-        };
+        rememberPendingLadderDefaults(symbol).rechecking = false;
         return;
       }
-      ladderDefaultsPending = null;
+      const pending = ladderDefaultsPending.get(symbol);
+      ladderDefaultsPending.delete(symbol);
       localStorage.removeItem(seenKey);
       const context = currentPrecisionPreferenceContext();
       for (const mode of ["OPEN", "CLOSE"]) {
@@ -15126,6 +15119,16 @@
       }
       scheduleRenderPanel();
     }
+    function rememberPendingLadderDefaults(symbol) {
+      if (!ladderDefaultsPending.has(symbol)) {
+        ladderDefaultsPending.set(symbol, {
+          // Set while a position read is already on its way, so that rendering does not start another.
+          rechecking: true,
+          saved: { OPEN: readSavedLadderOptions(symbol, "OPEN"), CLOSE: readSavedLadderOptions(symbol, "CLOSE") }
+        });
+      }
+      return ladderDefaultsPending.get(symbol);
+    }
     function readSavedLadderOptions(symbol, mode) {
       return JSON.stringify([
         localStorage.getItem(precisionPreferenceKey(symbol, mode)),
@@ -15133,15 +15136,12 @@
       ]);
     }
     function resumePendingLadderDefaults() {
-      if (ladderDefaultsPending === null || ladderDefaultsPending.rechecking || precisionRestoreBlocked()) return;
-      if (ladderDefaultsPending.symbol !== getCurrentSymbol()) {
-        ladderDefaultsPending = null;
-        return;
-      }
-      ladderDefaultsPending.rechecking = true;
+      const pending = ladderDefaultsPending.get(getCurrentSymbol());
+      if (!pending || pending.rechecking || precisionRestoreBlocked()) return;
+      pending.rechecking = true;
       queueAutoOpenLeveragePositionCheck("trading_task_finished");
     }
-    async function runAutoOpenLeveragePositionCheck(symbol, triggerSource, resetIfFlat) {
+    async function runAutoOpenLeveragePositionCheck(symbol, triggerSource, resetIfFlat, retried) {
       if (!await waitForBncHeaders(symbol)) {
         log("bapi header 尚未缓存，跳过持仓检查", symbol, triggerSource);
         return true;
@@ -15149,29 +15149,35 @@
       if (!isCurrentObservedSymbol(symbol)) return true;
       const positionState = await fetchCurrentSymbolPositionState(symbol);
       if (!isCurrentObservedSymbol(symbol)) return true;
+      updateLadderDefaultsFromPosition(symbol, positionState.status);
+      if (retried) return true;
       const observation = observeAutoOpenLeveragePositionState(
         lastObservedAccountPositionState,
         { symbol, status: positionState.status }
       );
       lastObservedAccountPositionState = observation.state;
-      updateLadderDefaultsFromPosition(symbol, positionState.status);
       if (positionState.status === "flat" && isStableOpenContext(symbol) && (observation.shouldReset || resetIfFlat)) {
         queueAutoOpenLeverageReset(triggerSource);
       }
       return positionState.status === "flat" || readAccountPositionCount() !== 0;
     }
-    function retryPositionCheckOnce(symbol, resetIfFlat) {
+    function rememberClosedPositionOptions(symbol) {
+      if (!isCurrentObservedSymbol(symbol) || readAccountPositionCount() !== 0) return;
+      if (localStorage.getItem(`${LOCAL_POSITION_SEEN_PREFIX}:${symbol}`) !== null) rememberPendingLadderDefaults(symbol);
+    }
+    function retryPositionCheckOnce(symbol) {
       window.setTimeout(() => {
         if (autoOpenLeveragePositionCheckTask || !isFuturesTradingPage() || !isCurrentObservedSymbol(symbol)) return;
-        queueAutoOpenLeveragePositionCheck("position_check_retry", { resetIfFlat, retried: true });
+        queueAutoOpenLeveragePositionCheck("position_check_retry", { retried: true });
       }, POSITION_CHECK_RETRY_MS);
     }
     function queueAutoOpenLeveragePositionCheck(triggerSource, options = {}) {
       const symbol = getCurrentSymbol();
       if (!isCurrentObservedSymbol(symbol)) return;
       const resetIfFlat = options.resetIfFlat === true;
+      const retried = options.retried === true;
       const retryOnce = () => {
-        if (options.retried !== true) retryPositionCheckOnce(symbol, resetIfFlat);
+        if (!retried) retryPositionCheckOnce(symbol);
       };
       if (autoOpenLeveragePositionCheckTask) {
         const pending = pendingAutoOpenLeveragePositionCheck;
@@ -15183,10 +15189,13 @@
         return;
       }
       let task = null;
-      task = runAutoOpenLeveragePositionCheck(symbol, triggerSource, resetIfFlat).then((settled) => {
-        if (!settled) retryOnce();
+      task = runAutoOpenLeveragePositionCheck(symbol, triggerSource, resetIfFlat, retried).then((settled) => {
+        if (settled) return;
+        rememberClosedPositionOptions(symbol);
+        retryOnce();
       }).catch((e) => {
         err("自动检查当前币种持仓失败:", e);
+        rememberClosedPositionOptions(symbol);
         if (e?.httpStatus === void 0 && e?.name !== "PositionPayloadContractError") retryOnce();
       }).finally(() => {
         if (autoOpenLeveragePositionCheckTask !== task) return;
