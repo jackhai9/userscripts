@@ -4,7 +4,7 @@ import { createTransferApi, installTransferDialogHost } from '../fixtures/transf
 import { REBALANCE_TARGET, allIn } from '../fixtures/usdt-allocation.js';
 import { createCancelScenario } from '../scenarios/cancel-current-symbol.js';
 import { openUserscriptScenario, readFixtureState } from '../helpers/userscript-page.js';
-import { installScenarioClock } from '../helpers/scenario-clock.js';
+import { advanceClockUntil, installScenarioClock } from '../helpers/scenario-clock.js';
 import { installSimulatedVisibility, setSimulatedVisibility } from '../helpers/simulated-visibility.js';
 
 const DIALOG_ENDPOINTS = ['balance', 'get-asset-residual-deposit', 'transfer'];
@@ -421,8 +421,8 @@ for (const [confirm, reason] of [
 
     // When the user clicks the transfer button and the grace period passes.
     await host.transfer();
-    await expect(host.dialog).toBeVisible();
-    await page.clock.runFor(6000);
+    await expect(host.available).toHaveText('10 USDT');
+    await advanceClockUntil(page, () => page.locator(ALERT).isVisible(), 'the changed confirm button is reported');
 
     // Then the changed part is named and nothing was sent.
     await expect(page.locator(ALERT)).toBeVisible();
