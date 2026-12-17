@@ -164,6 +164,8 @@ test('user starts new parts after the account rebalance moved the funds', async 
 const CLOSES = { dialog: { afterTransfer: 'close' } };
 const SPOT_PART = { asset: 'USDT', amount: '2', kindType: 'MAIN_FUTURE' };
 const STATUS = '#jh-binance-ladder-status';
+/** Account transfers report here, because a running ladder keeps replacing the trading status. */
+const TRANSFER_STATUS = '#jh-binance-auto-rebalance-status';
 
 test('user transfers one part per click without confirming', async ({ page }) => {
   // Given Spot holds 10 USDT and Binance closes the dialog after a transfer.
@@ -281,7 +283,7 @@ test('user confirms the next transfer by hand after one with an unknown result',
   const host = await openTransferPage(page, FUNDED);
   host.transfers.failNext('transfer', { status: 502, body: {} });
   await host.transfer();
-  await expect(page.locator(STATUS)).toHaveText('划转结果未知，请核对余额；下次打开划转不会自动确认');
+  await expect(page.locator(TRANSFER_STATUS)).toHaveText('划转结果未知，请核对余额；下次打开划转不会自动确认');
   await host.close();
 
   // When the user clicks the transfer button again.
@@ -298,6 +300,66 @@ test('user confirms the next transfer by hand after one with an unknown result',
 
   // Then transfers are confirmed automatically again.
   await expect.poll(() => host.sent().length).toBe(2);
+});
+
+test('user who reopens the dialog while a transfer is unanswered confirms by hand', async ({ page }) => {
+  // Given the first transfer was sent and Binance has not answered.
+  const host = await openTransferPage(page, FUNDED);
+  const release = host.transfers.hold('transfer');
+  await host.transfer();
+  await expect.poll(() => host.sent().length).toBe(1);
+
+  // When the user closes the dialog and clicks the transfer button again.
+  await host.close();
+  await host.transfer();
+  await expect(host.amount).toHaveValue('2');
+  await page.clock.runFor(6000);
+
+  // Then no second transfer is sent by itself.
+  expect(host.sent()).toHaveLength(1);
+
+  // When the first answer arrives and the user clicks once more.
+  const answered = page.waitForResponse((response) => response.url().endsWith('/wallet/transfer'));
+  release();
+  await (await answered).finished();
+  await host.close();
+  await host.transfer();
+
+  // Then transfers are confirmed automatically again.
+  await expect.poll(() => host.sent().length).toBe(2);
+  expect(host.errors).toEqual([]);
+});
+
+test('user can change the amount and confirm by hand after the automatic click had no effect', async ({ page }) => {
+  // Given Binance ignored the automatic click and the panel reported it.
+  const host = await openTransferPage(page, FUNDED, { dialog: { confirm: 'ignores-first-click' } });
+  await host.transfer();
+  await expect(host.amount).toHaveValue('2');
+  await page.clock.runFor(6000);
+  await expect(page.locator(ALERT)).toBeVisible();
+
+  // When the user enters another amount and confirms.
+  await host.amount.fill('1');
+  await host.dialog.locator('[data-confirm]').click();
+
+  // Then exactly that transfer is sent.
+  await expect.poll(host.sent).toEqual([{ ...SPOT_PART, amount: '1' }]);
+  expect(host.errors).toEqual([]);
+});
+
+test('user sees only the Binance error when the account may not transfer', async ({ page }) => {
+  // Given Binance shows a field error and keeps the confirm button inactive.
+  const host = await openTransferPage(page, FUNDED, { dialog: { confirm: 'restricted' } });
+
+  // When the user clicks the transfer button and the grace period passes.
+  await host.transfer();
+  await expect(host.amount).toHaveValue('2');
+  await page.clock.runFor(6000);
+
+  // Then the script neither sends a transfer nor reports a changed page.
+  expect(host.sent()).toEqual([]);
+  await expect(page.locator(ALERT)).toBeHidden();
+  expect(host.errors).toEqual([]);
 });
 
 for (const [confirm, reason] of [

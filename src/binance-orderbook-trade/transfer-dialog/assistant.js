@@ -77,7 +77,8 @@ export function createTransferDialogAssistant({
   let sessionCount = 0;
   /** The time of the click that permits the next session to confirm by itself. */
   let confirmRequestedAt = null;
-  let lastResultUnknown = false;
+  /** `pending` from the automatic click until Binance answers; `unknown` makes one more opening manual. */
+  let lastTransfer = 'settled';
 
   function report(reason, error) {
     if (reported.has(reason)) return;
@@ -130,17 +131,23 @@ export function createTransferDialogAssistant({
     const requestedAt = confirmRequestedAt;
     confirmRequestedAt = null;
     if (requestedAt === null || view.performance.now() - requestedAt > AUTO_CONFIRM_OPEN_MS) return null;
-    if (lastResultUnknown) {
-      lastResultUnknown = false;
+    if (lastTransfer !== 'settled') {
+      if (lastTransfer === 'unknown') lastTransfer = 'settled';
       return null;
     }
-    return { deadline: requestedAt + AUTO_CONFIRM_MAX_MS, source: null, amount: null, pending: false, clicked: false, finish: null };
+    return {
+      deadline: requestedAt + AUTO_CONFIRM_MAX_MS, source: null, amount: null,
+      pending: false, clicked: false, settled: false, finish: null,
+    };
   }
 
-  /** Any trusted input after the opening click hands the confirmation back, even outside the dialog's fields. */
+  /**
+   * Any trusted input after the opening click hands the confirmation back, even outside the dialog's fields.
+   * While the automatic click is unanswered its request stays checked; afterwards the user may send another amount.
+   */
   function releaseAutoConfirm() {
     confirmRequestedAt = null;
-    if (session?.auto && !session.auto.clicked) session.auto = null;
+    if (session?.auto && (!session.auto.clicked || session.auto.settled)) session.auto = null;
   }
 
   function readConfirmable(current, auto) {
@@ -163,8 +170,14 @@ export function createTransferDialogAssistant({
       const button = readConfirmable(current, auto);
       // The dialog may have changed while the lock was requested; its next change tries again.
       if (!button) return;
-      const result = new Promise((resolve) => { auto.finish = resolve; });
+      const result = new Promise((resolve) => {
+        auto.finish = (outcome) => {
+          auto.settled = true;
+          resolve(outcome);
+        };
+      });
       auto.clicked = true;
+      lastTransfer = 'pending';
       const requestTimer = view.setTimeout(() => {
         report('confirm-request', 'the confirm button sent no transfer request');
         auto.finish('unknown');
@@ -176,11 +189,9 @@ export function createTransferDialogAssistant({
       button.click();
       const outcome = await result;
       view.clearTimeout(requestTimer);
+      lastTransfer = outcome === 'unknown' ? 'unknown' : 'settled';
       if (outcome === 'success') onAutoConfirmed();
-      if (outcome === 'unknown') {
-        lastResultUnknown = true;
-        onUnknownTransfer();
-      }
+      if (outcome === 'unknown') onUnknownTransfer();
     }).then((result) => {
       // A busy lock already told the user why; the filled dialog stays for a manual confirmation.
       if (result?.status === 'not_started') current.auto = null;
@@ -258,7 +269,9 @@ export function createTransferDialogAssistant({
     view.setTimeout(() => {
       if (current.ended || current.auto !== auto || auto.clicked || auto.pending || !current.dialog.isConnected) return;
       current.auto = null;
-      if (readTransferDialog(current.dialog)?.confirmButton === null) {
+      const state = readTransferDialog(current.dialog);
+      // With a field error Binance refuses the transfer itself and says why.
+      if (state?.confirmButton === null && !state.hasError) {
         report('confirm-button', `the confirm button stayed unavailable for ${amount}`);
       }
     }, CONFIRM_READY_GRACE_MS);

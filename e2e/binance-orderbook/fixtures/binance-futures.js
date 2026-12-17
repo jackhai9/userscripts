@@ -771,6 +771,11 @@ export function renderBinanceFuturesFixture(scenario) {
           '<button type="button" data-dialog-action="cancel">取消</button>' +
           '<button type="button"' + primaryClass + ' data-dialog-action="confirm"><span>确认</span></button>' +
           extraAction + '</div>';
+        if (scenario.host.confirmEnableDelayMs > 0) {
+          const confirm = root.querySelector('[data-dialog-action="confirm"]');
+          confirm.setAttribute('aria-disabled', 'true');
+          setTimeout(() => confirm.removeAttribute('aria-disabled'), scenario.host.confirmEnableDelayMs);
+        }
         document.body.append(root);
         document.addEventListener('keydown', handleDialogKeydown);
         attachDialogHandlers(root, scope);

@@ -62,6 +62,7 @@ export function createCancelScenario(overrides = {}) {
       // 'counted' names the contract and its Basic orders; 'static' is the older question without a contract.
       cancelQuestion: 'static',
       dialogRevealDelayMs: 0,
+      confirmEnableDelayMs: 0,
       submitFeedbackDelayMs: 0,
       submitButtonBusyMs: 0,
       submitButtonBusyAttribute: 'data-loading',

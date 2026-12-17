@@ -2085,7 +2085,8 @@ const hasCancellationAccountStream = installOrderSoundScope(
     onContractBreak: reportDependencyBreak('transfer-dialog'),
     runTransfer: (operation) => withAccountOperationLock('shared', operation),
     onAutoConfirmed: ignoreOrderbookClicksAfterAutoConfirm,
-    onUnknownTransfer: () => setLadderStatus(localizedText(
+    // Not the trading status row: a running ladder would replace the warning with its next progress.
+    onUnknownTransfer: () => setAutomaticUsdtRebalanceStatus(localizedText(
       '划转结果未知，请核对余额；下次打开划转不会自动确认',
       'Transfer result unknown; check the balances. The next transfer will not be confirmed automatically',
     )),
@@ -6472,13 +6473,14 @@ const hasCancellationAccountStream = installOrderSoundScope(
       const contract = watcher.inspectDialog();
       if (contract) {
         watcher.seenDialog = true;
-        if (!reportedDialog) {
-          reportedDialog = true;
-          onDialogSeen(autoConfirm && contract.namesContract);
-        }
-        if (autoConfirm && contract.namesContract && !autoConfirmed && watcher.action === null
+        const confirming = autoConfirm && contract.namesContract && !autoConfirmed && watcher.action === null
           && !contract.confirmButton.disabled && contract.confirmButton.getAttribute('aria-disabled') !== 'true'
-          && isCurrentObservedSymbol(symbol)) {
+          && isCurrentObservedSymbol(symbol);
+        if (!reportedDialog || confirming) {
+          reportedDialog = true;
+          onDialogSeen(confirming);
+        }
+        if (confirming) {
           autoConfirmed = true;
           ignoreOrderbookClicksAfterAutoConfirm();
           contract.confirmButton.click();
@@ -8404,11 +8406,11 @@ const hasCancellationAccountStream = installOrderSoundScope(
     setLadderStatus(localizedText("正在读取账户再平衡计划", "Loading account rebalance plan"));
     let plan = null;
     try {
+      assertNoScriptTradingTask();
       return await withAccountOperationLock('exclusive', async () => {
         const accountKey = await readUsdtRebalanceAccountKey();
         // A damaged stored episode is reported instead of being overwritten by the transfer.
         readUsdtRebalanceEpisode(accountKey);
-        assertNoScriptTradingTask();
         await assertUsdtRebalanceTradingState({ allowHidden: true });
         plan = planUsdtRebalance(await readCurrentUsdtRebalanceBalances());
         if (plan.transfers.length === 0) {

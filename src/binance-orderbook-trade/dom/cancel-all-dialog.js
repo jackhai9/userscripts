@@ -119,7 +119,7 @@ export function createDialogMutationSignal(document) {
     subtree: true,
     childList: true,
     attributes: true,
-    attributeFilter: ['class', 'style', 'role', 'aria-hidden', 'hidden'],
+    attributeFilter: ['class', 'style', 'role', 'aria-hidden', 'hidden', 'disabled', 'aria-disabled'],
   });
 
   return {

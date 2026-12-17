@@ -90,6 +90,29 @@ test('user completes an account rebalance after the tab becomes hidden', async (
   expect(errors).toEqual([]);
 });
 
+test('user keeps a manual rebalance running when it refuses a ladder', async ({ page }) => {
+  // Given a ladder click arrives while the rebalance reads the account identity.
+  const { api, errors, action, status } = await openRebalance(page, FUNDED);
+  let clicked = false;
+  await page.route('https://www.binance.com' + ACCOUNT_PATHS.identity, async route => {
+    if (!clicked) {
+      clicked = true;
+      await page.getByRole('button', { name: '阶梯开多', exact: true }).evaluate(button => button.click());
+      await expect(status).toHaveText('账户操作已阻止：本页正在进行账户再平衡');
+    }
+    await route.fallback();
+  });
+
+  // When the user starts the rebalance.
+  await action.click();
+
+  // Then the refused ladder changes nothing and both transfers complete.
+  await expect(status).toHaveText('账户再平衡已完成 · 2/2 笔');
+  expect(api.snapshot().requests.filter(request => request.pathname === ACCOUNT_PATHS.transfer).map(request => request.body))
+    .toEqual(FUNDED_TRANSFERS);
+  expect(errors).toEqual([]);
+});
+
 test('user sees a translated manual rebalance refusal after account identity changes', async ({ page }) => {
   // Given the account is switched outside the script while the plan is being read.
   const { api, errors, action, status } = await openRebalance(page, FUNDED);

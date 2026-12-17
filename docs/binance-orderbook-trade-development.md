@@ -981,7 +981,7 @@ POST `/bapi/futures/v1/private/future/order/open-orders` with `{}`, and POST
 complete arrays, including other symbols. Each step rereads account identity and
 balances, then checks the route, eligibility epoch, and counters again
 synchronously immediately before persisting and submitting. Script tasks are checked
-before the exclusive lock (qualification and the manual preview); while a rebalance
+before the exclusive lock (qualification and the manual click); while a rebalance
 holds that lock no script trade can hold the shared one, so a task flag then only
 marks a refused click. Ordinary
 USD-M symbol pages with no query parameters alone qualify. Any query, including
@@ -1184,8 +1184,9 @@ target is USD-M Futures and the coin is USDT. Every other route stays native.
   active button proves only that the amount reached React's state. Any trusted pointer or key press since the click, or
   more than 20 seconds, leaves the filled dialog to the user. The click runs under the shared account lock, so a
   rebalance in any tab blocks it. The outgoing request must equal the filled transfer or it is refused. An HTTP or
-  network failure, an unreadable response or a missing request is an unknown result: the panel asks the user to check
-  the balances, and the next plain click opens a manual dialog. The script never retries and never closes the dialog;
+  network failure, an unreadable response or a missing request is an unknown result: the account-transfer status row asks the user to
+  check the balances, and the next plain click opens a manual dialog. So does every click while a confirmed transfer is
+  unanswered. Once the result is known, the user's next input lifts the request check. The script never retries and never closes the dialog;
   Binance closes it after a success (user report, 2026-12-17).
 - **Manual control.** A trusted use of an account, coin or amount control stops the automation for that
   opening. The amount is written at most once per opening and only after the displayed balance equals the

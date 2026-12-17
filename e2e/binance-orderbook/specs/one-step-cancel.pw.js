@@ -52,6 +52,27 @@ for (const [reason, hostOptions, click] of [
   });
 }
 
+test('user sees the dialog waiting until its confirm button becomes active', async ({ page }) => {
+  // Given Binance keeps the confirm button inactive for three seconds.
+  await installScenarioClock(page);
+  const host = await openCancel(page, { cancelQuestion: 'counted', confirmEnableDelayMs: 3000 });
+
+  // When the user clicks cancel once.
+  await page.locator(CANCEL).click();
+
+  // Then the panel does not claim to be cancelling yet.
+  await expect(page.locator(STATUS)).toHaveText('撤单确认弹窗已打开');
+  expect(await host.requests()).toEqual([]);
+
+  // When the button becomes active.
+  await page.clock.runFor(3000);
+
+  // Then the orders are cancelled without another click.
+  await expect(page.locator(STATUS)).toHaveText('撤单已完成');
+  expect(await host.requests()).toHaveLength(1);
+  expect(host.errors).toEqual([]);
+});
+
 test('user who still clicks where the confirm button was does not place an order', async ({ page }) => {
   // Given a cancellation that was confirmed automatically and has just completed.
   await installScenarioClock(page);

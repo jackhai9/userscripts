@@ -6038,7 +6038,7 @@
       subtree: true,
       childList: true,
       attributes: true,
-      attributeFilter: ["class", "style", "role", "aria-hidden", "hidden"]
+      attributeFilter: ["class", "style", "role", "aria-hidden", "hidden", "disabled", "aria-disabled"]
     });
     return {
       get version() {
@@ -7491,7 +7491,7 @@
     let session = null;
     let sessionCount = 0;
     let confirmRequestedAt = null;
-    let lastResultUnknown = false;
+    let lastTransfer = "settled";
     function report(reason, error) {
       if (reported.has(reason)) return;
       reported.add(reason);
@@ -7545,15 +7545,23 @@
       const requestedAt = confirmRequestedAt;
       confirmRequestedAt = null;
       if (requestedAt === null || view.performance.now() - requestedAt > AUTO_CONFIRM_OPEN_MS) return null;
-      if (lastResultUnknown) {
-        lastResultUnknown = false;
+      if (lastTransfer !== "settled") {
+        if (lastTransfer === "unknown") lastTransfer = "settled";
         return null;
       }
-      return { deadline: requestedAt + AUTO_CONFIRM_MAX_MS, source: null, amount: null, pending: false, clicked: false, finish: null };
+      return {
+        deadline: requestedAt + AUTO_CONFIRM_MAX_MS,
+        source: null,
+        amount: null,
+        pending: false,
+        clicked: false,
+        settled: false,
+        finish: null
+      };
     }
     function releaseAutoConfirm() {
       confirmRequestedAt = null;
-      if (session?.auto && !session.auto.clicked) session.auto = null;
+      if (session?.auto && (!session.auto.clicked || session.auto.settled)) session.auto = null;
     }
     function readConfirmable(current, auto) {
       if (current.ended || current.auto !== auto || current.manual || view.performance.now() > auto.deadline) return null;
@@ -7570,9 +7578,13 @@
         const button = readConfirmable(current, auto);
         if (!button) return;
         const result = new Promise((resolve) => {
-          auto.finish = resolve;
+          auto.finish = (outcome2) => {
+            auto.settled = true;
+            resolve(outcome2);
+          };
         });
         auto.clicked = true;
+        lastTransfer = "pending";
         const requestTimer = view.setTimeout(() => {
           report("confirm-request", "the confirm button sent no transfer request");
           auto.finish("unknown");
@@ -7584,11 +7596,9 @@
         button.click();
         const outcome = await result;
         view.clearTimeout(requestTimer);
+        lastTransfer = outcome === "unknown" ? "unknown" : "settled";
         if (outcome === "success") onAutoConfirmed();
-        if (outcome === "unknown") {
-          lastResultUnknown = true;
-          onUnknownTransfer();
-        }
+        if (outcome === "unknown") onUnknownTransfer();
       }).then((result) => {
         if (result?.status === "not_started") current.auto = null;
       }).catch(onError);
@@ -7671,7 +7681,8 @@
       view.setTimeout(() => {
         if (current.ended || current.auto !== auto || auto.clicked || auto.pending || !current.dialog.isConnected) return;
         current.auto = null;
-        if (readTransferDialog(current.dialog)?.confirmButton === null) {
+        const state = readTransferDialog(current.dialog);
+        if (state?.confirmButton === null && !state.hasError) {
           report("confirm-button", `the confirm button stayed unavailable for ${amount}`);
         }
       }, CONFIRM_READY_GRACE_MS);
@@ -9457,7 +9468,8 @@
       onContractBreak: reportDependencyBreak("transfer-dialog"),
       runTransfer: (operation) => withAccountOperationLock("shared", operation),
       onAutoConfirmed: ignoreOrderbookClicksAfterAutoConfirm,
-      onUnknownTransfer: () => setLadderStatus(localizedText(
+      // Not the trading status row: a running ladder would replace the warning with its next progress.
+      onUnknownTransfer: () => setAutomaticUsdtRebalanceStatus(localizedText(
         "划转结果未知，请核对余额；下次打开划转不会自动确认",
         "Transfer result unknown; check the balances. The next transfer will not be confirmed automatically"
       )),
@@ -13187,11 +13199,12 @@
         const contract = watcher.inspectDialog();
         if (contract) {
           watcher.seenDialog = true;
-          if (!reportedDialog) {
+          const confirming = autoConfirm && contract.namesContract && !autoConfirmed && watcher.action === null && !contract.confirmButton.disabled && contract.confirmButton.getAttribute("aria-disabled") !== "true" && isCurrentObservedSymbol(symbol);
+          if (!reportedDialog || confirming) {
             reportedDialog = true;
-            onDialogSeen(autoConfirm && contract.namesContract);
+            onDialogSeen(confirming);
           }
-          if (autoConfirm && contract.namesContract && !autoConfirmed && watcher.action === null && !contract.confirmButton.disabled && contract.confirmButton.getAttribute("aria-disabled") !== "true" && isCurrentObservedSymbol(symbol)) {
+          if (confirming) {
             autoConfirmed = true;
             ignoreOrderbookClicksAfterAutoConfirm();
             contract.confirmButton.click();
@@ -14818,10 +14831,10 @@
       setLadderStatus(localizedText("正在读取账户再平衡计划", "Loading account rebalance plan"));
       let plan = null;
       try {
+        assertNoScriptTradingTask();
         return await withAccountOperationLock("exclusive", async () => {
           const accountKey = await readUsdtRebalanceAccountKey();
           readUsdtRebalanceEpisode(accountKey);
-          assertNoScriptTradingTask();
           await assertUsdtRebalanceTradingState({ allowHidden: true });
           plan = planUsdtRebalance(await readCurrentUsdtRebalanceBalances());
           if (plan.transfers.length === 0) {
