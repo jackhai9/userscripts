@@ -55,10 +55,19 @@ export function readTransferDialog(dialog) {
  * Binance keeps the options of both account selects mounted, with the same names in each, so the
  * lookup is limited to the first (source) list.
  */
-export function selectTransferDialogSource(dialog, code) {
+function findSelectableSources(dialog, code) {
   const list = dialog.querySelector('.transfer-wallet_content__select [role="listbox"]');
-  const options = Array.from(list?.querySelectorAll('[role="option"]') ?? [])
+  return Array.from(list?.querySelectorAll('[role="option"]') ?? [])
     .filter((option) => readAccountCode(option) === code && option.getAttribute('aria-disabled') !== 'true');
+}
+
+/** On the first opening after a page load every account is disabled until Binance has rendered the balances. */
+export function isTransferDialogSourceSelectable(dialog, code) {
+  return findSelectableSources(dialog, code).length > 0;
+}
+
+export function selectTransferDialogSource(dialog, code) {
+  const options = findSelectableSources(dialog, code);
   if (options.length !== 1) throw new Error(`${options.length} source options for ${code}`);
   options[0].click();
 }

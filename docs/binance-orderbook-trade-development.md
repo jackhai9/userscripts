@@ -1156,7 +1156,10 @@ target is USD-M Futures and the coin is USDT. It never confirms a transfer; ever
   openings near 2 s in both; the wallet response itself is not made faster.
 - **Source.** If the opened source holds less than `TRANSFER_MIN_SOURCE_USDT`, the first funded account of
   Spot (`MAIN`), Funding (`CARD`), Options (`TOPTION`) is selected. A missing or inactive account is unknown,
-  not empty. Selecting a source also updates Binance's own `transfer-<key>-from` storage entry.
+  not empty. Selecting a source also updates Binance's own `transfer-<key>-from` storage entry. On the first
+  opening after a page load every account is disabled and labeled as not activated until Binance renders the
+  wallet response, 4-6 ms after the script has read it (2026-12-17), so the switch waits for a selectable
+  option, up to 5 seconds, before it counts as a mismatch.
 - **Amount.** The prefill is the batch's initial balance divided by `TRANSFER_PREFILL_SPLITS` in `config.js`,
   capped by the available amount. A remainder below the minimum joins the last part.
 - **Batch.** `userscripts:transfer-batch:v1:<account digest>` keeps one initial balance per source, without
@@ -1172,7 +1175,8 @@ Binance first renders the dialog inline and about 10 ms later replaces it with a
 one wallet request serves both, so responses belong to the opening and not to the element. On the
 first opening after a page load the coin field is empty until Binance's asset list arrives (about 1.4 s on
 2026-12-17), so an empty field waits under the loading label for up to 20 seconds, while a filled field without a recognized coin
-is a structure mismatch. A click before Binance connects the button opens nothing and is not reported. The
+is a structure mismatch. A click before Binance connects the button opens nothing and is not reported; neither
+is a repeated click on an observed dialog, nor a dialog that has been open for less than a full grace period. The
 script's own account requests are marked and bypass the assistant. Structure, label, request or balance mismatches raise
 the `transfer-dialog` dependency alert and leave the native dialog usable.
 
