@@ -17,6 +17,13 @@ export const BINANCE_PAGE_TEXT = Object.freeze({
   // Ticker labels observed on zh-CN and en futures pages on 2026-11-11.
   markPrice: freezeLabels(['标记价格', 'Mark']),
   submitBusy: freezeLabels(['提交中', 'Placing', 'Loading']),
+  /** Account names from Binance's public `asset-transfer` copy (zh-CN and en), keyed by account code. */
+  transferAccount: Object.freeze({
+    MAIN: freezeLabels(['现货', 'Spot']),
+    CARD: freezeLabels(['资金账户', 'Funding']),
+    TOPTION: freezeLabels(['期权账户', 'Options']),
+    FUTURE: freezeLabels(['U本位合约账户', 'USDⓈ-M Futures']),
+  }),
   openableQuantity: freezeLabels(['可开']),
   closeableQuantity: freezeLabels(['可平']),
   /** Current actionAllMsg/actionAllBasicMsg branches; do not accept conditional-order prompts. */

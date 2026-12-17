@@ -272,6 +272,27 @@ const DEPENDENCY_AREAS = Object.freeze({
       'sound-asset': localizedText('提示音文件', 'trade sound file'),
     }),
   }),
+  'transfer-dialog': Object.freeze({
+    label: localizedText('划转弹窗辅助', 'Transfer dialog assistant'),
+    consequence: localizedText(
+      '不会自动选择账户和填写金额，币安原生划转仍可手动使用；划转前请核对账户和金额',
+      "the source account and amount are not filled in; Binance's own transfer dialog still works by hand. Check the account and amount before transferring",
+    ),
+    reasons: Object.freeze({
+      'dialog-request': localizedText('弹窗余额请求', 'dialog balance request'),
+      'dialog-structure': localizedText('弹窗结构', 'dialog structure'),
+      'wallet-response': localizedText('账户余额格式', 'wallet balance format'),
+      'available-balance': localizedText('可用资产显示', 'available balance display'),
+      'source-select': localizedText('转出账户选择', 'source account selection'),
+      'amount-input': localizedText('金额输入框', 'amount input'),
+    }),
+  }),
+});
+
+/** Replaces the native `0`, which Binance also shows while the balance is still loading. */
+export const TRANSFER_DIALOG_COPY = Object.freeze({
+  loading: localizedText('加载中…', 'Loading…'),
+  failed: localizedText('余额读取失败，请重新打开', 'Balance unavailable; reopen this dialog'),
 });
 
 export const DEPENDENCY_ALERT = localizedText(

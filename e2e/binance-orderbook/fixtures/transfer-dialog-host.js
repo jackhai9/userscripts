@@ -1,0 +1,162 @@
+/**
+ * Models Binance's transfer dialog (common-widget 1.6.86, read and observed live on 2026-12-17).
+ * Self-contained so it can run both in jsdom and through `page.evaluate`.
+ *
+ * Modeled behavior: the available balance starts at `0` and is min(free, deposit limit), recomputed
+ * after each wallet read and source change with only the latest computation applied; every
+ * computation asks for the limit again once the Futures wallet lists USDT; a failed limit counts as
+ * zero; switching the source keeps the typed amount; a successful transfer clears the amount first
+ * and refreshes the wallets 1.5 s later. The dialog first renders inline; about 10 ms later Binance
+ * removes it and mounts another one under `<body>`. Each computes on its own, and one wallet request
+ * serves both.
+ */
+export function installTransferDialogHost(view, { labels = 'zh', to = 'FUTURE', structure = 'current' } = {}) {
+  const { document } = view;
+  const NAMES = {
+    zh: { SAVING: '理财账户', MAIN: '现货', CARD: '资金账户', TOPTION: '期权账户', FUTURE: 'U本位合约账户' },
+    en: { SAVING: 'Earn', MAIN: 'Spot', CARD: 'Funding', TOPTION: 'Options', FUTURE: 'USDⓈ-M Futures' },
+  }[labels];
+  const WALLETS = '/bapi/asset/v2/private/asset-service/wallet/balance?quoteAsset=USDT&needBalanceDetail=true&needEuFuture=true&includeOption=true';
+  const LIMIT = '/bapi/futures/v1/private/future/user-data/get-asset-residual-deposit';
+  const TRANSFER = '/bapi/asset/v1/private/asset-service/wallet/transfer';
+  const headers = { 'content-type': 'application/json', csrftoken: 'fixture-token', 'bnc-uuid': 'fixture-uuid', lang: 'zh-CN' };
+  let wallets = null;
+
+  const post = async (path, body) => {
+    const response = await view.fetch(path, { method: 'POST', headers, body: JSON.stringify(body) });
+    const payload = await response.json();
+    if (!response.ok || payload.success !== true) throw new Error('request failed');
+    return payload.data;
+  };
+  const select = (code, codes) => `
+    <div class="bn-select"><div class="bn-select-field" role="combobox"><div class="bn-select-field-input"><span class="t-subtitle1">${NAMES[code]}</span></div></div>
+    <div class="bn-bubble"><div class="bn-select-overlay-options" role="listbox">${codes.map((item) => `<div role="option" aria-disabled="false" data-code="${item}" class="bn-select-option"><div>${NAMES[item]}</div></div>`).join('')}</div></div></div>`;
+
+  function open() {
+    let shared = null;
+    const walletRead = () => { shared ??= readWallets(); return shared; };
+    const inline = document.querySelector('[data-inline-dialogs]');
+    const first = mount(walletRead, inline);
+    const replacement = new MessageChannel();
+    replacement.port1.onmessage = () => {
+      replacement.port1.close();
+      first.remove();
+      mount(walletRead, document.body);
+    };
+    replacement.port2.postMessage(null);
+  }
+
+  async function readWallets() {
+    const response = await view.fetch(WALLETS, { method: 'GET', headers });
+    const payload = response.ok ? await response.json() : { data: [] };
+    wallets = payload.data ?? [];
+  }
+
+  function mount(walletRead, parent) {
+    const dialog = document.createElement('div');
+    dialog.className = 'bn-trans data-show bn-mask bn-modal common-widget-css_wrap transfer-warp';
+    let from = 'MAIN';
+    let sequence = 0;
+    dialog.innerHTML = `<div role="dialog" class="bn-modal-wrap"><div class="bn-modal-header"><button type="button" data-close>×</button></div>
+      <div class="bn-modal-content transfer-content">
+        <div class="transfer-wallet_content"><div class="transfer-wallet_content__select"><div>${select(from, ['SAVING', 'MAIN', 'CARD', 'TOPTION'])}</div><div>${select(to, ['SAVING', 'CARD', 'FUTURE', 'TOPTION'])}</div></div></div>
+        <div class="transfer-coin_choice"><span class="typography-subtitle1">USDT</span><span>USDT</span></div>
+        <div class="${structure === 'current' ? 'transfer-amount-input' : 'renamed-amount'} bn-textField"><input class="bn-textField-input" value=""><button type="button" data-max>最大</button></div>
+        <div class="flex-align typography-body3 mt-8"><div class="transfer-available-tooltips-wrap"><span class="transfer-available-label">可用资产</span></div><span class="color-t_primary" data-available>0 USDT</span></div>
+      </div><div class="bn-modal-footer"><button type="button" data-confirm aria-disabled="true">确认</button></div></div>`;
+    const wrapper = document.createElement('div');
+    wrapper.className = '_CWC';
+    wrapper.append(dialog);
+    parent.append(wrapper);
+    const input = dialog.querySelector('input');
+    const confirm = dialog.querySelector('[data-confirm]');
+    const available = dialog.querySelector('[data-available]').firstChild;
+    const syncConfirm = () => confirm.setAttribute('aria-disabled', String(!(Number(input.value) > 0)));
+
+    async function compute() {
+      const current = ++sequence;
+      const usdt = (code) => wallets?.find((wallet) => wallet.accountType === code)?.assetBalances.find((asset) => asset.asset === 'USDT');
+      const read = async () => {
+        if (!usdt('FUTURE')) return Number.MAX_SAFE_INTEGER;
+        try {
+          return (await post(LIMIT, { asset: 'USDT' })).residualDeposit;
+        } catch {
+          return 0;
+        }
+      };
+      const limit = Number(await read());
+      const free = usdt(from)?.free ?? '0';
+      if (current !== sequence) return;
+      available.data = `${limit === -1 || limit >= Number(free) ? free : limit} USDT`;
+    }
+
+    dialog.querySelector('[role="listbox"]').addEventListener('click', (event) => {
+      const code = event.target.closest('[role="option"]')?.dataset.code;
+      if (!code) return;
+      from = code;
+      dialog.querySelector('[role="combobox"] span').firstChild.data = NAMES[code];
+      void compute();
+    });
+    input.addEventListener('input', syncConfirm);
+    dialog.querySelector('[data-close]').addEventListener('click', () => wrapper.remove());
+    confirm.addEventListener('click', async () => {
+      if (confirm.getAttribute('aria-disabled') === 'true') return;
+      await post(TRANSFER, { asset: 'USDT', amount: input.value, kindType: `${from}_${to}` });
+      input.value = '';
+      syncConfirm();
+      view.setTimeout(() => readWallets().then(compute), 1500);
+    });
+    void walletRead().then(compute);
+    void compute();
+    return wrapper;
+  }
+
+  const button = document.createElement('button');
+  button.type = 'button';
+  button.dataset.testid = 'orderform-transfer-button';
+  button.textContent = '划转';
+  button.style.cssText = 'position:fixed;left:0;top:0;z-index:99999';
+  button.addEventListener('click', open);
+  const inline = document.createElement('div');
+  inline.dataset.inlineDialogs = '';
+  document.body.append(button, inline);
+}
+
+/** Answers the dialog's requests from explicit balances; `hold`, `fail` and `requests` control and record them. */
+export function createTransferApi({ balances, residual = '-1', inactive = [] }) {
+  const state = { balances: { ...balances }, residual, requests: [], failures: new Map(), holds: new Map() };
+  const name = (pathname) => pathname.split('/').at(-1);
+  return {
+    state,
+    failNext(endpoint, response) { state.failures.set(endpoint, [...(state.failures.get(endpoint) ?? []), response]); },
+    hold(endpoint) {
+      const gate = Promise.withResolvers();
+      state.holds.set(endpoint, gate.promise);
+      return () => { state.holds.delete(endpoint); gate.resolve(); };
+    },
+    count: (endpoint) => state.requests.filter((request) => request.endpoint === endpoint).length,
+    async handle({ pathname, body }) {
+      const endpoint = name(pathname);
+      state.requests.push({ endpoint, body });
+      await state.holds.get(endpoint);
+      const failure = state.failures.get(endpoint)?.shift();
+      if (failure) return failure;
+      if (endpoint === 'balance') {
+        return { status: 200, body: { success: true, data: Object.entries(state.balances).map(([accountType, free]) => ({
+          accountType, activate: !inactive.includes(accountType),
+          assetBalances: free === null ? [] : [{ asset: 'USDT', free, locked: '0', freeze: '0', withdrawing: '0' }],
+        })) } };
+      }
+      if (endpoint === 'get-asset-residual-deposit') return { status: 200, body: { success: true, data: { residualDeposit: state.residual } } };
+      if (endpoint === 'transfer') {
+        const [from, to] = body.kindType.split('_');
+        const units = (value) => BigInt(Math.round(Number(value ?? 0) * 1e8));
+        const text = (value) => String(Number(value) / 1e8);
+        state.balances[from] = text(units(state.balances[from]) - units(body.amount));
+        state.balances[to] = text(units(state.balances[to]) + units(body.amount));
+        return { status: 200, body: { success: true } };
+      }
+      throw new Error(`Undeclared transfer dialog request: ${endpoint}`);
+    },
+  };
+}

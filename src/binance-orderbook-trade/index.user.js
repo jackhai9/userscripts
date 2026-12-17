@@ -3,7 +3,7 @@
 // @namespace    binance.orderbook.trade
 // @icon         data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2064%2064%22%3E%3Crect%20width%3D%2264%22%20height%3D%2264%22%20rx%3D%2214%22%20fill%3D%22%23f0b90b%22%2F%3E%3Ctext%20x%3D%2232%22%20y%3D%2249%22%20text-anchor%3D%22middle%22%20font-family%3D%22Arial%2C%20sans-serif%22%20font-size%3D%2242%22%20font-weight%3D%22800%22%20fill%3D%22%23111827%22%3EJ%3C%2Ftext%3E%3C%2Fsvg%3E
 // @icon64       data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2064%2064%22%3E%3Crect%20width%3D%2264%22%20height%3D%2264%22%20rx%3D%2214%22%20fill%3D%22%23f0b90b%22%2F%3E%3Ctext%20x%3D%2232%22%20y%3D%2249%22%20text-anchor%3D%22middle%22%20font-family%3D%22Arial%2C%20sans-serif%22%20font-size%3D%2242%22%20font-weight%3D%22800%22%20fill%3D%22%23111827%22%3EJ%3C%2Ftext%3E%3C%2Fsvg%3E
-// @version      2.7.306
+// @version      2.7.307
 // @author       jackhai9
 // @description  单击订单簿价格，按当前开仓/平仓 tab 自动填数量并执行下单，内置数量倍率面板
 // @match        https://www.binance.com/*/futures/*
@@ -46,6 +46,7 @@ import {
 import {
   DEPENDENCY_ALERT,
   PANEL_COPY,
+  TRANSFER_DIALOG_COPY,
   formatDependencyAlertTooltip,
   formatPrecisionRefreshTooltip,
   formatUsdtRebalanceAllocatedStatus,
@@ -79,7 +80,11 @@ import {
   resolveAllFuturesPositionStatus,
   withFuturesTransferableBalance,
 } from './core/usdt-rebalance.js';
-import { USDT_REBALANCE_TARGET_PERCENTS } from './config.js';
+import {
+  TRANSFER_MIN_SOURCE_USDT,
+  TRANSFER_PREFILL_SPLITS,
+  USDT_REBALANCE_TARGET_PERCENTS,
+} from './config.js';
 import {
   addDecimalStrings,
   ceilQtyByNotional,
@@ -304,6 +309,7 @@ import { createPanelPlacementObserver } from './dom/panel-placement-observer.js'
 import { installChartWriteFilter } from './chart-storage/install.js';
 import { installOrderSoundScope } from './order-sound/install.js';
 import { installBinanceI18nUsageBlock } from './i18n-usage/install.js';
+import { createTransferDialogAssistant } from './transfer-dialog/assistant.js';
 
 let activeCancelReceipts = null;
 /** Set by the trading runtime: market-order evidence and taker statistics read the same trusted frames. */
@@ -507,6 +513,7 @@ const hasCancellationAccountStream = installOrderSoundScope(
   const USDT_REBALANCE_REQUEST_TIMEOUT_MS = 5000;
   const USDT_REBALANCE_BALANCE_POLL_MS = 1000;
   const AUTOMATIC_USDT_REBALANCE_EPISODE_PREFIX = 'userscripts:automatic-usdt-rebalance:v2:';
+  const TRANSFER_BATCH_PREFIX = 'userscripts:transfer-batch:v1:';
   // The exact record of the only episode state that new account activity never changes.
   const UNREARMABLE_AUTOMATIC_USDT_REBALANCE_EPISODE = JSON.stringify({ version: 1, status: 'active' });
   // An invalid allocation stops the script at load instead of at the first transfer.
@@ -2037,6 +2044,44 @@ const hasCancellationAccountStream = installOrderSoundScope(
   /** Exact bodies refused by the order check; each stays refused briefly in case the page retries it. */
   const blockedPlaceOrderBodies = new Map();
 
+  /** Request options of the script's own account calls, which the dialog assistant must not treat as Binance's. */
+  const scriptAccountRequests = new WeakSet();
+  let transferBatchKey = null;
+  /** A login change reloads the page, so one identity read serves every opening; a failed read is retried. */
+  function readTransferBatchKey() {
+    transferBatchKey ??= readUsdtRebalanceAccountKey().then(getTransferBatchKey).catch((error) => {
+      transferBatchKey = null;
+      throw error;
+    });
+    return transferBatchKey;
+  }
+
+  function getTransferBatchKey(accountKey) {
+    return TRANSFER_BATCH_PREFIX + accountKey.slice(AUTOMATIC_USDT_REBALANCE_EPISODE_PREFIX.length);
+  }
+
+  const transferDialogAssistant = createTransferDialogAssistant({
+    view: window,
+    storage: localStorage,
+    splits: TRANSFER_PREFILL_SPLITS,
+    minimum: TRANSFER_MIN_SOURCE_USDT,
+    readStorageKey: readTransferBatchKey,
+    copy: {
+      loading: () => ui(TRANSFER_DIALOG_COPY.loading),
+      failed: () => ui(TRANSFER_DIALOG_COPY.failed),
+    },
+    onContractBreak: reportDependencyBreak('transfer-dialog'),
+    onError: (error) => {
+      err('划转金额未自动填写:', error);
+      // A running trade keeps its own status row; the reason stays in DevTools.
+      if (ladderTask || continuousLadderTask || singleOrderTask || cancelCurrentSymbolOpenOrdersTask) return;
+      const message = error?.name === 'AbortError' ? 'Binance 请求超时' : (error?.message || String(error));
+      setLadderStatus(combineLocalizedText([
+        localizedText('划转金额未自动填写', 'Transfer amount not filled'), localizeKnownUiStatus(message),
+      ], ' · '), message);
+    },
+  });
+
   (function installFetchInterceptor() {
     const originalFetch = window.fetch;
     window.fetch = function (...args) {
@@ -2078,7 +2123,10 @@ const hasCancellationAccountStream = installOrderSoundScope(
           capture.clientOrderId = check.clientOrderId;
         }
       }
-      const request = originalFetch.apply(this, args);
+      const send = () => originalFetch.apply(this, args);
+      const request = scriptAccountRequests.has(args[1]) ? send() : transferDialogAssistant.request({
+        url: requestUrl, method: getFetchRequestMethod(args), body: requestBody, send,
+      });
       if (activeCancelReceipts && getFetchRequestMethod(args) === 'POST') {
         const url = new URL(requestUrl, window.location.href);
         if (url.origin === window.location.origin && url.pathname === '/bapi/futures/v1/private/future/order/cancel-order') {
@@ -7984,6 +8032,7 @@ const hasCancellationAccountStream = installOrderSoundScope(
         signal: controller.signal,
       };
       if (Object.hasOwn(options, 'body')) request.body = JSON.stringify(options.body);
+      scriptAccountRequests.add(request);
       const response = await fetch(`${window.location.origin}${path}`, request);
       if (response.status === 401) throw new Error('Binance 登录态已失效');
       if (!response.ok) throw new Error(`${options.label || 'Binance 接口'}异常：HTTP ${response.status}`);
@@ -8188,7 +8237,10 @@ const hasCancellationAccountStream = installOrderSoundScope(
             `Account rebalance · ${completed + 1}/${plan.transfers.length} transfers`,
           ));
         }
+        // Reset before the request too: a transfer whose response is lost may still have moved the funds.
+        transferDialogAssistant.resetAfterRebalance(getTransferBatchKey(accountKey));
         await submitUsdtRebalanceTransfer(transfer);
+        transferDialogAssistant.resetAfterRebalance(getTransferBatchKey(accountKey));
         completed += 1;
         expectedBalances = applyUsdtTransferToBalances(expectedBalances, transfer);
         await waitForUsdtRebalanceBalances(expectedBalances);

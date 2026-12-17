@@ -3,7 +3,7 @@
 // @namespace    binance.orderbook.trade
 // @icon         data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2064%2064%22%3E%3Crect%20width%3D%2264%22%20height%3D%2264%22%20rx%3D%2214%22%20fill%3D%22%23f0b90b%22%2F%3E%3Ctext%20x%3D%2232%22%20y%3D%2249%22%20text-anchor%3D%22middle%22%20font-family%3D%22Arial%2C%20sans-serif%22%20font-size%3D%2242%22%20font-weight%3D%22800%22%20fill%3D%22%23111827%22%3EJ%3C%2Ftext%3E%3C%2Fsvg%3E
 // @icon64       data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2064%2064%22%3E%3Crect%20width%3D%2264%22%20height%3D%2264%22%20rx%3D%2214%22%20fill%3D%22%23f0b90b%22%2F%3E%3Ctext%20x%3D%2232%22%20y%3D%2249%22%20text-anchor%3D%22middle%22%20font-family%3D%22Arial%2C%20sans-serif%22%20font-size%3D%2242%22%20font-weight%3D%22800%22%20fill%3D%22%23111827%22%3EJ%3C%2Ftext%3E%3C%2Fsvg%3E
-// @version      2.7.306
+// @version      2.7.307
 // @author       jackhai9
 // @description  单击订单簿价格，按当前开仓/平仓 tab 自动填数量并执行下单，内置数量倍率面板
 // @match        https://www.binance.com/*/futures/*
@@ -36,6 +36,13 @@
     // Ticker labels observed on zh-CN and en futures pages on 2026-11-11.
     markPrice: freezeLabels(["标记价格", "Mark"]),
     submitBusy: freezeLabels(["提交中", "Placing", "Loading"]),
+    /** Account names from Binance's public `asset-transfer` copy (zh-CN and en), keyed by account code. */
+    transferAccount: Object.freeze({
+      MAIN: freezeLabels(["现货", "Spot"]),
+      CARD: freezeLabels(["资金账户", "Funding"]),
+      TOPTION: freezeLabels(["期权账户", "Options"]),
+      FUTURE: freezeLabels(["U本位合约账户", "USDⓈ-M Futures"])
+    }),
     openableQuantity: freezeLabels(["可开"]),
     closeableQuantity: freezeLabels(["可平"]),
     /** Current actionAllMsg/actionAllBasicMsg branches; do not accept conditional-order prompts. */
@@ -441,7 +448,26 @@
         "sound-stream": localizedText("账户订单推送", "account order stream"),
         "sound-asset": localizedText("提示音文件", "trade sound file")
       })
+    }),
+    "transfer-dialog": Object.freeze({
+      label: localizedText("划转弹窗辅助", "Transfer dialog assistant"),
+      consequence: localizedText(
+        "不会自动选择账户和填写金额，币安原生划转仍可手动使用；划转前请核对账户和金额",
+        "the source account and amount are not filled in; Binance's own transfer dialog still works by hand. Check the account and amount before transferring"
+      ),
+      reasons: Object.freeze({
+        "dialog-request": localizedText("弹窗余额请求", "dialog balance request"),
+        "dialog-structure": localizedText("弹窗结构", "dialog structure"),
+        "wallet-response": localizedText("账户余额格式", "wallet balance format"),
+        "available-balance": localizedText("可用资产显示", "available balance display"),
+        "source-select": localizedText("转出账户选择", "source account selection"),
+        "amount-input": localizedText("金额输入框", "amount input")
+      })
     })
+  });
+  var TRANSFER_DIALOG_COPY = Object.freeze({
+    loading: localizedText("加载中…", "Loading…"),
+    failed: localizedText("余额读取失败，请重新打开", "Balance unavailable; reopen this dialog")
   });
   var DEPENDENCY_ALERT = localizedText(
     "⚠ 币安依赖检查异常，可能需更新脚本",
@@ -779,6 +805,10 @@
     const parsed = parseDecimalString(value);
     return !!parsed && parsed.digits > 0n;
   }
+  function isDecimalAtLeast(value, minimum) {
+    const cmp = compareDecimalStrings(value, minimum);
+    return cmp != null && cmp >= 0;
+  }
 
   // src/binance-orderbook-trade/core/auto-open-leverage.js
   var POSITION_STATUSES = /* @__PURE__ */ new Set(["unknown", "has_position", "flat"]);
@@ -1104,6 +1134,12 @@
     MAIN: 20,
     UMFUTURE: 10
   });
+  var TRANSFER_PREFILL_SPLITS = Object.freeze({
+    MAIN: 5,
+    CARD: 10,
+    TOPTION: 3
+  });
+  var TRANSFER_MIN_SOURCE_USDT = "0.01";
 
   // src/binance-orderbook-trade/core/precision.js
   function getOrderbookPrecisionShortcutOptions(options, limit = 4) {
@@ -7516,6 +7552,509 @@
     Object.defineProperty(self, "__BINANCE_I18N_USAGE__", { value: block, configurable: true });
   }
 
+  // src/binance-orderbook-trade/core/transfer-batch.js
+  var TRANSFER_SOURCE_ORDER = Object.freeze(["MAIN", "CARD", "TOPTION"]);
+  var USDT_STEP = "0.00000001";
+  var USDT_SCALE2 = 8;
+  function requireDecimal2(value, name) {
+    const normalized = normalizeDecimalString(value);
+    if (normalized === null) throw new Error(`${name} is not a decimal: ${String(value)}`);
+    return normalized;
+  }
+  function smaller(left, right) {
+    return compareDecimalStrings(left, right) <= 0 ? left : right;
+  }
+  function parseTransferWallets(payload) {
+    if (payload?.success !== true || !Array.isArray(payload.data)) {
+      throw new Error("Transfer wallet response is invalid");
+    }
+    const readAssets = (code) => {
+      const wallets = payload.data.filter((wallet) => wallet?.accountType === code && wallet.activate === true);
+      if (wallets.length > 1) throw new Error(`Transfer wallet ${code} is duplicated`);
+      if (wallets.length === 0) return null;
+      if (!Array.isArray(wallets[0].assetBalances)) throw new Error(`Transfer wallet ${code} has no asset list`);
+      return wallets[0].assetBalances.filter((asset) => asset?.asset === "USDT");
+    };
+    const balances = {};
+    for (const code of TRANSFER_SOURCE_ORDER) {
+      const assets = readAssets(code);
+      if (assets?.length > 1) throw new Error(`Transfer wallet ${code} lists USDT twice`);
+      balances[code] = assets === null ? null : requireDecimal2(assets.length === 0 ? "0" : assets[0].free, `${code} free balance`);
+    }
+    return {
+      balances,
+      // Binance asks for the Futures deposit limit only when that wallet already lists USDT.
+      depositLimited: (readAssets("FUTURE")?.length ?? 0) > 0
+    };
+  }
+  function parseResidualDeposit(payload) {
+    const value = payload?.data?.residualDeposit;
+    if (value === void 0 || value === null) return "0";
+    if (Number(value) === -1) return null;
+    return requireDecimal2(value, "Futures deposit limit");
+  }
+  function resolveTransferAvailable(free, residualDeposit) {
+    return floorDecimalToStep(residualDeposit === null ? free : smaller(free, residualDeposit), USDT_STEP);
+  }
+  function selectTransferSource(balances, currentCode, minimum) {
+    if (!TRANSFER_SOURCE_ORDER.includes(currentCode)) throw new Error(`Unknown transfer source: ${currentCode}`);
+    const funded = (code) => balances[code] !== null && isDecimalAtLeast(balances[code], minimum);
+    if (balances[currentCode] === null || funded(currentCode)) return currentCode;
+    return TRANSFER_SOURCE_ORDER.find(funded) ?? null;
+  }
+  function readTransferBatch(serialized) {
+    if (serialized === null) return { version: 1, baselines: {} };
+    const record = JSON.parse(serialized);
+    const entries = Object.entries(record?.baselines ?? { invalid: null });
+    if (record?.version !== 1 || !entries.every(([code, value]) => TRANSFER_SOURCE_ORDER.includes(code) && isPositiveDecimalString(value))) {
+      throw new Error("Invalid transfer batch record");
+    }
+    return record;
+  }
+  function advanceTransferBatch(record, balances, minimum) {
+    const baselines = { ...record.baselines };
+    for (const code of TRANSFER_SOURCE_ORDER) {
+      const balance = balances[code];
+      if (balance === null) continue;
+      if (!isDecimalAtLeast(balance, minimum)) delete baselines[code];
+      else if (!baselines[code] || compareDecimalStrings(balance, baselines[code]) > 0) baselines[code] = balance;
+    }
+    return { version: 1, baselines };
+  }
+  function settleTransferBatch(record, { source, balance, amount, minimum }) {
+    const remaining = subtractDecimalStrings(balance, amount);
+    if (remaining !== null && isDecimalAtLeast(remaining, minimum)) return record;
+    const baselines = { ...record.baselines };
+    delete baselines[source];
+    return { version: 1, baselines };
+  }
+  function dropTransferBaselines(record, sources) {
+    return {
+      version: 1,
+      baselines: Object.fromEntries(Object.entries(record.baselines).filter(([code]) => !sources.includes(code)))
+    };
+  }
+  function resolveTransferSlice({ baseline, splits, available, minimum }) {
+    if (!Number.isSafeInteger(splits) || splits < 1) throw new Error(`Invalid transfer split: ${splits}`);
+    if (!isPositiveDecimalString(available)) return null;
+    const parsed = parseDecimalString(floorDecimalToStep(baseline, USDT_STEP));
+    if (parsed === null) throw new Error(`Invalid transfer baseline: ${String(baseline)}`);
+    const units = parsed.digits * 10n ** BigInt(USDT_SCALE2 - parsed.scale);
+    const slice = formatDecimalParts(units / BigInt(splits), USDT_SCALE2);
+    const remaining = subtractDecimalStrings(available, slice);
+    return isPositiveDecimalString(slice) && remaining !== null && isDecimalAtLeast(remaining, minimum) ? slice : available;
+  }
+
+  // src/binance-orderbook-trade/dom/transfer-dialog.js
+  var TRANSFER_DIALOG_SELECTOR = ".bn-modal.transfer-warp";
+  var TRANSFER_BUTTON_SELECTOR = '[data-testid="orderform-transfer-button"]';
+  var TRANSFER_NOTICE_ATTRIBUTE = "data-jh-transfer-notice";
+  var NOTICE_STYLE_ID = "jh-transfer-notice-style";
+  var MANUAL_CONTROL_SELECTOR = '[role="combobox"], [role="option"], button, .transfer-wallet_convert-icon';
+  function readAccountCode(element) {
+    const text = element?.textContent ?? "";
+    return Object.keys(BINANCE_PAGE_TEXT.transferAccount).find((code) => matchesBinancePageText(text, BINANCE_PAGE_TEXT.transferAccount[code])) ?? null;
+  }
+  function findTransferDialog(document2) {
+    return document2.querySelector(TRANSFER_DIALOG_SELECTOR);
+  }
+  function readTransferDialog(dialog) {
+    const content = dialog.querySelector(".transfer-content");
+    if (!content) return null;
+    const selects = content.querySelectorAll('.transfer-wallet_content__select [role="combobox"]');
+    if (selects.length > 2) return { managed: false };
+    const coin = content.querySelector(".transfer-coin_choice .typography-subtitle1");
+    const amountInput = content.querySelector(".transfer-amount-input input");
+    const available = content.querySelector(".transfer-available-label")?.closest(".flex-align")?.lastElementChild ?? null;
+    const missing = [
+      [selects.length === 2, "account selects"],
+      [coin, "coin"],
+      [amountInput, "amount input"],
+      [available && !available.querySelector(".transfer-available-label"), "available balance"]
+    ].filter(([found]) => !found).map(([, name]) => name);
+    if (missing.length > 0) throw new Error(`transfer dialog lacks: ${missing.join(", ")}`);
+    return {
+      managed: true,
+      from: readAccountCode(selects[0]),
+      to: readAccountCode(selects[1]),
+      coin: coin.textContent.trim(),
+      amountInput,
+      available,
+      availableText: available.textContent.replace(/\s*USDT\s*$/, "").trim()
+    };
+  }
+  function selectTransferDialogSource(dialog, code) {
+    const list = dialog.querySelector('.transfer-wallet_content__select [role="listbox"]');
+    const options = Array.from(list?.querySelectorAll('[role="option"]') ?? []).filter((option) => readAccountCode(option) === code && option.getAttribute("aria-disabled") !== "true");
+    if (options.length !== 1) throw new Error(`${options.length} source options for ${code}`);
+    options[0].click();
+  }
+  function setTransferDialogAmount(input, amount) {
+    const view = input.ownerDocument.defaultView;
+    Object.getOwnPropertyDescriptor(view.HTMLInputElement.prototype, "value").set.call(input, amount);
+    input.dispatchEvent(new view.Event("input", { bubbles: true }));
+  }
+  function isManualTransferControl(event, dialog) {
+    if (!event.isTrusted || !dialog.contains(event.target)) return false;
+    if (event.type === "input") return true;
+    const control = event.target.closest?.(MANUAL_CONTROL_SELECTOR);
+    return !!control && dialog.querySelector(".transfer-content")?.contains(control) === true;
+  }
+  function ensureNoticeStyle(document2) {
+    if (document2.getElementById(NOTICE_STYLE_ID)) return;
+    const style = document2.createElement("style");
+    style.id = NOTICE_STYLE_ID;
+    style.textContent = `
+    [${TRANSFER_NOTICE_ATTRIBUTE}] { font-size: 0 !important; }
+    [${TRANSFER_NOTICE_ATTRIBUTE}]::after { content: attr(${TRANSFER_NOTICE_ATTRIBUTE}); font-size: 14px; }
+  `;
+    document2.head.appendChild(style);
+  }
+  function setTransferDialogNotice(available, text) {
+    if (text === null) {
+      available.removeAttribute(TRANSFER_NOTICE_ATTRIBUTE);
+      return;
+    }
+    ensureNoticeStyle(available.ownerDocument);
+    if (available.getAttribute(TRANSFER_NOTICE_ATTRIBUTE) !== text) {
+      available.setAttribute(TRANSFER_NOTICE_ATTRIBUTE, text);
+    }
+  }
+
+  // src/binance-orderbook-trade/transfer-dialog/assistant.js
+  var WALLET_PATH = "/bapi/asset/v2/private/asset-service/wallet/balance";
+  var RESIDUAL_PATH = "/bapi/futures/v1/private/future/user-data/get-asset-residual-deposit";
+  var TRANSFER_PATH = "/bapi/asset/v1/private/asset-service/wallet/transfer";
+  var PATHS = [WALLET_PATH, RESIDUAL_PATH, TRANSFER_PATH];
+  var RESIDUAL_REUSE_MS = 1e4;
+  var AVAILABLE_SETTLE_MS = 5e3;
+  var DIALOG_REQUEST_GRACE_MS = 5e3;
+  var SOURCE_SWITCH_GRACE_MS = 1e3;
+  var DIALOG_REPLACE_MS = 2e3;
+  var WALLET_REQUEST_GRACE_MS = 3e3;
+  async function readPayload(response) {
+    if (!response.ok) throw new Error(`HTTP ${response.status}`);
+    const payload = await response.json();
+    if (payload?.success !== true) throw new Error(payload?.message || "Binance rejected the request");
+    return payload;
+  }
+  function createTransferDialogAssistant({
+    view,
+    storage,
+    splits,
+    minimum,
+    readStorageKey,
+    copy,
+    onContractBreak,
+    onError
+  }) {
+    const { document: document2 } = view;
+    const reported = /* @__PURE__ */ new Set();
+    let session = null;
+    let sessionCount = 0;
+    function report(reason, error) {
+      if (reported.has(reason)) return;
+      reported.add(reason);
+      onContractBreak({ reason, detail: String(error?.message || error) });
+    }
+    function endSession(current) {
+      if (current.ended) return;
+      current.ended = true;
+      current.observer.disconnect();
+      view.clearTimeout(current.settleTimer);
+      view.clearTimeout(current.walletTimer);
+      document2.removeEventListener("click", current.onManual, true);
+      document2.removeEventListener("input", current.onManual, true);
+      if (current.available) setTransferDialogNotice(current.available, null);
+    }
+    function attachDialog(current, dialog) {
+      current.observer.disconnect();
+      view.clearTimeout(current.settleTimer);
+      Object.assign(current, {
+        dialog,
+        manual: false,
+        sourceDecided: false,
+        filled: false,
+        settledSource: null,
+        settleTimer: null,
+        available: null
+      });
+      current.observer.observe(dialog, { subtree: true, childList: true, characterData: true });
+      current.observer.observe(document2.body, { childList: true });
+    }
+    function followDialog(current, dialog) {
+      if (current.ended || current.dialog === dialog) return current.dialog === dialog;
+      if (dialog && view.performance.now() - current.startedAt < DIALOG_REPLACE_MS) {
+        attachDialog(current, dialog);
+        return true;
+      }
+      endSession(current);
+      return false;
+    }
+    function ensureSession() {
+      const dialog = findTransferDialog(document2);
+      if (!dialog) return null;
+      if (session && followDialog(session, dialog)) return session;
+      const current = {
+        ended: false,
+        startedAt: view.performance.now(),
+        wallets: null,
+        walletFailed: false,
+        walletTimer: null,
+        residual: void 0,
+        shared: null,
+        batch: null,
+        batchRequested: false
+      };
+      current.onManual = (event) => {
+        if (!current.dialog.isConnected) endSession(current);
+        else if (isManualTransferControl(event, current.dialog)) current.manual = true;
+      };
+      current.observer = new view.MutationObserver(() => render(current));
+      attachDialog(current, dialog);
+      current.walletTimer = view.setTimeout(() => {
+        endSession(current);
+        report("dialog-request", "the dialog sent no wallet balance request");
+      }, WALLET_REQUEST_GRACE_MS);
+      document2.addEventListener("click", current.onManual, true);
+      document2.addEventListener("input", current.onManual, true);
+      session = current;
+      sessionCount += 1;
+      return current;
+    }
+    function loadBatch(current) {
+      if (current.batchRequested) return;
+      current.batchRequested = true;
+      readStorageKey().then((key) => {
+        if (current.ended) return;
+        const record = advanceTransferBatch(readTransferBatch(storage.getItem(key)), current.wallets.balances, minimum);
+        storage.setItem(key, JSON.stringify(record));
+        current.batch = record;
+        render(current);
+      }).catch(onError);
+    }
+    function fillAmount(current, state) {
+      if (current.manual || current.filled || current.batch === null || state.amountInput.value !== "") return;
+      const baseline = current.batch.baselines[state.from];
+      if (!baseline) return;
+      const amount = resolveTransferSlice({
+        baseline,
+        splits: splits[state.from],
+        available: normalizeDecimalString(state.availableText),
+        minimum
+      });
+      if (amount === null) return;
+      current.filled = true;
+      setTransferDialogAmount(state.amountInput, amount);
+      view.setTimeout(() => {
+        if (!current.ended && !current.manual && compareDecimalStrings(state.amountInput.value, amount) !== 0) {
+          report("amount-input", `wrote ${amount}, dialog kept "${state.amountInput.value}"`);
+        }
+      }, 0);
+    }
+    function awaitAvailable(current, source, expected) {
+      if (current.settleTimer !== null) return;
+      current.settleTimer = view.setTimeout(() => {
+        current.settleTimer = null;
+        if (current.ended) return;
+        const state = current.dialog.isConnected ? readTransferDialog(current.dialog) : null;
+        if (!state?.managed || state.from !== source) {
+          render(current);
+          return;
+        }
+        current.settledSource = source;
+        current.filled = true;
+        setTransferDialogNotice(state.available, null);
+        if (!isPositiveDecimalString(state.availableText)) {
+          report("available-balance", `expected ${expected}, dialog shows "${state.availableText}"`);
+        }
+      }, AVAILABLE_SETTLE_MS);
+    }
+    function switchSource(current, target) {
+      try {
+        selectTransferDialogSource(current.dialog, target);
+      } catch (error) {
+        current.manual = true;
+        report("source-select", error);
+        return;
+      }
+      view.setTimeout(() => {
+        if (current.ended || current.manual || !current.dialog.isConnected) return;
+        const state = readTransferDialog(current.dialog);
+        if (state?.from === target && state.to === "FUTURE") return;
+        current.manual = true;
+        report("source-select", `selected ${target}, dialog shows ${state?.from} to ${state?.to}`);
+      }, SOURCE_SWITCH_GRACE_MS);
+    }
+    function renderState(current, state) {
+      current.available = state.available;
+      const show = (text) => setTransferDialogNotice(state.available, text);
+      if (state.to !== "FUTURE" || state.coin !== "USDT" || !TRANSFER_SOURCE_ORDER.includes(state.from)) {
+        show(null);
+        return;
+      }
+      if (current.walletFailed) {
+        show(copy.failed());
+        return;
+      }
+      if (current.wallets === null) {
+        show(copy.loading());
+        return;
+      }
+      loadBatch(current);
+      const { balances, depositLimited } = current.wallets;
+      if (!current.sourceDecided) {
+        current.sourceDecided = true;
+        const target = current.manual ? null : selectTransferSource(balances, state.from, minimum);
+        if (target !== null && target !== state.from) {
+          show(copy.loading());
+          switchSource(current, target);
+          renderSoon(current);
+          return;
+        }
+      }
+      if (current.settledSource === state.from) {
+        show(null);
+        fillAmount(current, state);
+        return;
+      }
+      if (balances[state.from] === null) {
+        show(null);
+        return;
+      }
+      if (depositLimited && current.residual === void 0) {
+        show(copy.loading());
+        return;
+      }
+      const expected = resolveTransferAvailable(balances[state.from], depositLimited ? current.residual : null);
+      if (compareDecimalStrings(state.availableText, expected) !== 0) {
+        show(copy.loading());
+        awaitAvailable(current, state.from, expected);
+        return;
+      }
+      view.clearTimeout(current.settleTimer);
+      current.settleTimer = null;
+      current.settledSource = state.from;
+      show(null);
+      fillAmount(current, state);
+    }
+    function render(current) {
+      if (current.ended) return;
+      if (!current.dialog.isConnected && !followDialog(current, findTransferDialog(document2))) return;
+      let state;
+      try {
+        state = readTransferDialog(current.dialog);
+      } catch (error) {
+        endSession(current);
+        report("dialog-structure", error);
+        return;
+      }
+      if (state?.managed) renderState(current, state);
+      else if (state && current.available) setTransferDialogNotice(current.available, null);
+    }
+    function renderSoon(current) {
+      queueMicrotask(() => render(current));
+    }
+    function observeWallet(current, response) {
+      view.clearTimeout(current.walletTimer);
+      response.then(readPayload).then((payload) => {
+        if (current.ended) return;
+        try {
+          current.wallets = parseTransferWallets(payload);
+        } catch (error) {
+          endSession(current);
+          report("wallet-response", error);
+          return;
+        }
+        current.walletFailed = false;
+        render(current);
+      }, () => {
+        current.walletFailed = current.wallets === null;
+        render(current);
+      });
+    }
+    function requestResidual(current, body, send) {
+      const reuse = current.shared;
+      if (reuse && reuse.body === body && view.performance.now() - reuse.at < RESIDUAL_REUSE_MS) {
+        return reuse.accepted.then((response) => response.clone(), () => sendResidual(current, body, send));
+      }
+      return sendResidual(current, body, send);
+    }
+    function sendResidual(current, body, send) {
+      const request = send();
+      const copyOf = request.then((response) => response.clone());
+      const payload = copyOf.then((response) => readPayload(response.clone()));
+      const accepted = Promise.all([copyOf, payload]).then(([response]) => response);
+      accepted.catch(() => {
+      });
+      const entry = { body, at: view.performance.now(), accepted };
+      current.shared = entry;
+      payload.then(parseResidualDeposit).then((residual) => {
+        current.residual = residual;
+      }, () => {
+        if (current.shared === entry) current.shared = null;
+        current.residual = "0";
+      }).then(() => render(current));
+      return request;
+    }
+    function observeTransfer(current, body, response) {
+      const balances = current.wallets?.balances ?? {};
+      endSession(current);
+      response.then(readPayload).then(async () => {
+        const { asset, amount, kindType } = JSON.parse(body);
+        const source = kindType.split("_")[0];
+        const balance = balances[source] ?? null;
+        if (asset !== "USDT" || balance === null) return;
+        const key = await readStorageKey();
+        const record = readTransferBatch(storage.getItem(key));
+        storage.setItem(key, JSON.stringify(settleTransferBatch(record, { source, balance, amount, minimum })));
+      }).catch(onError);
+    }
+    document2.addEventListener("click", (event) => {
+      if (!event.target.closest?.(TRANSFER_BUTTON_SELECTOR)) return;
+      const before = sessionCount;
+      view.setTimeout(() => {
+        if (sessionCount === before) report("dialog-request", "the transfer button opened no recognized dialog request");
+      }, DIALOG_REQUEST_GRACE_MS);
+    }, true);
+    return {
+      /** Sends one page request, sharing or observing it when it belongs to the open dialog. */
+      request({ url, method, body, send }) {
+        if (!PATHS.some((path) => url.includes(path))) return send();
+        const { origin, pathname } = new URL(url, view.location.href);
+        if (origin !== view.location.origin || !PATHS.includes(pathname)) return send();
+        const current = ensureSession();
+        if (!current || current.ended) return send();
+        if (pathname === RESIDUAL_PATH && method === "POST" && body === '{"asset":"USDT"}') {
+          renderSoon(current);
+          return requestResidual(current, body, send);
+        }
+        const request = send();
+        const observe = () => request.then((response) => response.clone());
+        if (pathname === WALLET_PATH && method === "GET") {
+          observeWallet(current, observe());
+          renderSoon(current);
+        } else if (pathname === TRANSFER_PATH && method === "POST") {
+          observeTransfer(current, body, observe());
+        }
+        return request;
+      },
+      /**
+       * The script's own rebalance moves Spot and Funding, which starts a new batch for both. A damaged
+       * record is reported instead of stopping a rebalance whose transfers may be half done.
+       */
+      resetAfterRebalance(storageKey) {
+        if (session) endSession(session);
+        try {
+          const record = readTransferBatch(storage.getItem(storageKey));
+          storage.setItem(storageKey, JSON.stringify(dropTransferBaselines(record, ["MAIN", "CARD"])));
+        } catch (error) {
+          onError(error);
+        }
+      }
+    };
+  }
+
   // src/binance-orderbook-trade/index.user.js
   var activeCancelReceipts = null;
   var observeTakerOrderUpdate = null;
@@ -7695,6 +8234,7 @@
     const USDT_REBALANCE_REQUEST_TIMEOUT_MS = 5e3;
     const USDT_REBALANCE_BALANCE_POLL_MS = 1e3;
     const AUTOMATIC_USDT_REBALANCE_EPISODE_PREFIX = "userscripts:automatic-usdt-rebalance:v2:";
+    const TRANSFER_BATCH_PREFIX = "userscripts:transfer-batch:v1:";
     const UNREARMABLE_AUTOMATIC_USDT_REBALANCE_EPISODE = JSON.stringify({ version: 1, status: "active" });
     const USDT_REBALANCE_RATIO = formatUsdtRebalanceRatio(USDT_REBALANCE_TARGET_PERCENTS);
     const USDT_REBALANCE_COPY = Object.freeze({
@@ -9003,6 +9543,39 @@
     }
     const BLOCKED_PLACE_ORDER_RETENTION_MS = 6e4;
     const blockedPlaceOrderBodies = /* @__PURE__ */ new Map();
+    const scriptAccountRequests = /* @__PURE__ */ new WeakSet();
+    let transferBatchKey = null;
+    function readTransferBatchKey() {
+      transferBatchKey ?? (transferBatchKey = readUsdtRebalanceAccountKey().then(getTransferBatchKey).catch((error) => {
+        transferBatchKey = null;
+        throw error;
+      }));
+      return transferBatchKey;
+    }
+    function getTransferBatchKey(accountKey) {
+      return TRANSFER_BATCH_PREFIX + accountKey.slice(AUTOMATIC_USDT_REBALANCE_EPISODE_PREFIX.length);
+    }
+    const transferDialogAssistant = createTransferDialogAssistant({
+      view: window,
+      storage: localStorage,
+      splits: TRANSFER_PREFILL_SPLITS,
+      minimum: TRANSFER_MIN_SOURCE_USDT,
+      readStorageKey: readTransferBatchKey,
+      copy: {
+        loading: () => ui(TRANSFER_DIALOG_COPY.loading),
+        failed: () => ui(TRANSFER_DIALOG_COPY.failed)
+      },
+      onContractBreak: reportDependencyBreak("transfer-dialog"),
+      onError: (error) => {
+        err("划转金额未自动填写:", error);
+        if (ladderTask || continuousLadderTask || singleOrderTask || cancelCurrentSymbolOpenOrdersTask) return;
+        const message = error?.name === "AbortError" ? "Binance 请求超时" : error?.message || String(error);
+        setLadderStatus(combineLocalizedText([
+          localizedText("划转金额未自动填写", "Transfer amount not filled"),
+          localizeKnownUiStatus(message)
+        ], " · "), message);
+      }
+    });
     (function installFetchInterceptor() {
       const originalFetch = window.fetch;
       window.fetch = function(...args) {
@@ -9034,7 +9607,13 @@
             capture.clientOrderId = check.clientOrderId;
           }
         }
-        const request = originalFetch.apply(this, args);
+        const send = () => originalFetch.apply(this, args);
+        const request = scriptAccountRequests.has(args[1]) ? send() : transferDialogAssistant.request({
+          url: requestUrl,
+          method: getFetchRequestMethod(args),
+          body: requestBody,
+          send
+        });
         if (activeCancelReceipts && getFetchRequestMethod(args) === "POST") {
           const url = new URL(requestUrl, window.location.href);
           if (url.origin === window.location.origin && url.pathname === "/bapi/futures/v1/private/future/order/cancel-order") {
@@ -14060,6 +14639,7 @@
           signal: controller.signal
         };
         if (Object.hasOwn(options, "body")) request.body = JSON.stringify(options.body);
+        scriptAccountRequests.add(request);
         const response = await fetch(`${window.location.origin}${path}`, request);
         if (response.status === 401) throw new Error("Binance 登录态已失效");
         if (!response.ok) throw new Error(`${options.label || "Binance 接口"}异常：HTTP ${response.status}`);
@@ -14221,7 +14801,9 @@
               `Account rebalance · ${completed + 1}/${plan.transfers.length} transfers`
             ));
           }
+          transferDialogAssistant.resetAfterRebalance(getTransferBatchKey(accountKey));
           await submitUsdtRebalanceTransfer(transfer);
+          transferDialogAssistant.resetAfterRebalance(getTransferBatchKey(accountKey));
           completed += 1;
           expectedBalances = applyUsdtTransferToBalances(expectedBalances, transfer);
           await waitForUsdtRebalanceBalances(expectedBalances);
