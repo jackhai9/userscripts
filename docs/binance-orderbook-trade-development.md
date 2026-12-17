@@ -1107,6 +1107,37 @@ Closed-dropdown precision interaction, Tampermonkey source activation, live test
 scope, and state-based browser evidence are specified in
 `docs/binance-orderbook-trade-ui-automation.md`.
 
+## Native Transfer Dialog Assistant
+
+`transfer-dialog/assistant.js` assists Binance's own transfer dialog (`.bn-modal.transfer-warp`) when the
+target is USD-M Futures and the coin is USDT. It never confirms a transfer; every other route stays native.
+
+- **Balance text.** The native text starts at `0` and stays there until the dialog's requests settle, so a
+  loading label covers it through a data attribute and CSS. The React-owned text is never edited.
+- **Shared deposit limit.** Available is `min(source free, residualDeposit)`, and the dialog requests that
+  limit again for every recomputation. Identical requests of one opening share one successful response for up
+  to 10 seconds. A failed one is not shared: each later caller sends its own. In eight alternating openings
+  on 2026-12-17 the median time to a visible balance was 542 ms without and 439 ms with it, with single
+  openings near 2 s in both; the wallet response itself is not made faster.
+- **Source.** If the opened source holds less than `TRANSFER_MIN_SOURCE_USDT`, the first funded account of
+  Spot (`MAIN`), Funding (`CARD`), Options (`TOPTION`) is selected. A missing or inactive account is unknown,
+  not empty. Selecting a source also updates Binance's own `transfer-<key>-from` storage entry.
+- **Amount.** The prefill is the batch's initial balance divided by `TRANSFER_PREFILL_SPLITS` in `config.js`,
+  capped by the available amount. A remainder below the minimum joins the last part.
+- **Batch.** `userscripts:transfer-batch:v1:<account digest>` keeps one initial balance per source, without
+  expiry and shared by all tabs. It restarts when the account was emptied (read as empty, or emptied by a
+  confirmed native transfer) or when its balance exceeds the initial one. The script's own rebalance drops
+  the Spot and Funding entries before and after each of its transfers; Options is not part of a rebalance.
+- **Manual control.** A trusted use of an account, coin or amount control stops the automation for that
+  opening. The amount is written at most once per opening and only after the displayed balance equals the
+  value computed from the responses, because the previous source's number stays visible after a switch.
+
+The session starts at the dialog's first request, so nothing observes the page while the dialog is closed.
+Binance first renders the dialog inline and about 10 ms later replaces it with another element under `<body>`;
+one wallet request serves both, so responses belong to the opening and not to the element. The script's own
+account requests are marked and bypass the assistant. Structure, label, request or balance mismatches raise
+the `transfer-dialog` dependency alert and leave the native dialog usable.
+
 ## Manual Test Matrix
 
 Run manual checks when behavior touches trading flow, DOM selectors, account orders, or Binance rules:
@@ -1130,6 +1161,7 @@ Run manual checks when behavior touches trading flow, DOM selectors, account ord
 - hide the page after confirming current-symbol cancellation or a reviewed USDT rebalance; verify the original scope, manual confirmation, per-step account checks, final balance, and temporary UI restoration
 - repeat one background scenario in an actual Chrome/Tampermonkey tab and after minimizing Chrome; record the installed userscript version, hidden/frozen/discarded state, elapsed time, request count, exact exchange response, and refreshed authoritative order/account state
 - Option/Alt-click a close ladder button, confirm the next round starts only after the prior round is complete, the native close action is ready, and one full second has elapsed; change ratio, levels, row span, and precision during the wait and confirm the next plan uses the updated profile
+- open the native transfer dialog with Spot funded, then with Spot empty: verify the loading label, the selected source and the prefilled part without confirming; type an amount or pick an account while it loads and confirm nothing is overwritten
 - during a continuous close cooldown, make the native close action temporarily unavailable and confirm the cooldown restarts only after readiness returns; confirm Stop also aborts the cooldown immediately
 - complete multiple continuous close rounds, then stop both during a round and during cooldown; confirm every active-round status starts with `连续阶梯平多` or `连续阶梯平空` and shows completed/started rounds, live-round order ratio, cumulative confirmed submissions, and no zero-cancellation segment
 - confirm continuous close keeps the direction-specific stop button between rounds, places `等待按钮恢复` or `1s 后继续` before the progress counters, and never exposes a start button during the cooldown

@@ -1,0 +1,99 @@
+import { BINANCE_PAGE_TEXT, matchesBinancePageText } from '../contracts/binance-page-text.js';
+
+export const TRANSFER_DIALOG_SELECTOR = '.bn-modal.transfer-warp';
+export const TRANSFER_BUTTON_SELECTOR = '[data-testid="orderform-transfer-button"]';
+export const TRANSFER_NOTICE_ATTRIBUTE = 'data-jh-transfer-notice';
+const NOTICE_STYLE_ID = 'jh-transfer-notice-style';
+/** Controls whose use means the person took over this opening. */
+const MANUAL_CONTROL_SELECTOR = '[role="combobox"], [role="option"], button, .transfer-wallet_convert-icon';
+
+function readAccountCode(element) {
+  const text = element?.textContent ?? '';
+  return Object.keys(BINANCE_PAGE_TEXT.transferAccount)
+    .find((code) => matchesBinancePageText(text, BINANCE_PAGE_TEXT.transferAccount[code])) ?? null;
+}
+
+export function findTransferDialog(document) {
+  return document.querySelector(TRANSFER_DIALOG_SELECTOR);
+}
+
+/**
+ * Reads the mounted dialog, or returns `null` while its content is still being built. Accounts other
+ * than the known ones read as `null`; the caller leaves those routes alone.
+ */
+export function readTransferDialog(dialog) {
+  const content = dialog.querySelector('.transfer-content');
+  if (!content) return null;
+  const selects = content.querySelectorAll('.transfer-wallet_content__select [role="combobox"]');
+  // Isolated Margin adds a trading-pair select beside the account, and that route is not managed.
+  if (selects.length > 2) return { managed: false };
+  const coin = content.querySelector('.transfer-coin_choice .typography-subtitle1');
+  const amountInput = content.querySelector('.transfer-amount-input input');
+  const available = content.querySelector('.transfer-available-label')
+    ?.closest('.flex-align')?.lastElementChild ?? null;
+  const missing = [
+    [selects.length === 2, 'account selects'],
+    [coin, 'coin'],
+    [amountInput, 'amount input'],
+    [available && !available.querySelector('.transfer-available-label'), 'available balance'],
+  ].filter(([found]) => !found).map(([, name]) => name);
+  if (missing.length > 0) throw new Error(`transfer dialog lacks: ${missing.join(', ')}`);
+  return {
+    managed: true,
+    from: readAccountCode(selects[0]),
+    to: readAccountCode(selects[1]),
+    coin: coin.textContent.trim(),
+    amountInput,
+    available,
+    availableText: available.textContent.replace(/\s*USDT\s*$/, '').trim(),
+  };
+}
+
+/**
+ * Binance keeps the options of both account selects mounted, with the same names in each, so the
+ * lookup is limited to the first (source) list.
+ */
+export function selectTransferDialogSource(dialog, code) {
+  const list = dialog.querySelector('.transfer-wallet_content__select [role="listbox"]');
+  const options = Array.from(list?.querySelectorAll('[role="option"]') ?? [])
+    .filter((option) => readAccountCode(option) === code && option.getAttribute('aria-disabled') !== 'true');
+  if (options.length !== 1) throw new Error(`${options.length} source options for ${code}`);
+  options[0].click();
+}
+
+/** Writes through the native setter so React's controlled input accepts the value. */
+export function setTransferDialogAmount(input, amount) {
+  const view = input.ownerDocument.defaultView;
+  Object.getOwnPropertyDescriptor(view.HTMLInputElement.prototype, 'value').set.call(input, amount);
+  input.dispatchEvent(new view.Event('input', { bubbles: true }));
+}
+
+export function isManualTransferControl(event, dialog) {
+  if (!event.isTrusted || !dialog.contains(event.target)) return false;
+  if (event.type === 'input') return true;
+  const control = event.target.closest?.(MANUAL_CONTROL_SELECTOR);
+  return !!control && dialog.querySelector('.transfer-content')?.contains(control) === true;
+}
+
+function ensureNoticeStyle(document) {
+  if (document.getElementById(NOTICE_STYLE_ID)) return;
+  const style = document.createElement('style');
+  style.id = NOTICE_STYLE_ID;
+  // The React-owned text stays untouched; only its presentation is replaced.
+  style.textContent = `
+    [${TRANSFER_NOTICE_ATTRIBUTE}] { font-size: 0 !important; }
+    [${TRANSFER_NOTICE_ATTRIBUTE}]::after { content: attr(${TRANSFER_NOTICE_ATTRIBUTE}); font-size: 14px; }
+  `;
+  document.head.appendChild(style);
+}
+
+export function setTransferDialogNotice(available, text) {
+  if (text === null) {
+    available.removeAttribute(TRANSFER_NOTICE_ATTRIBUTE);
+    return;
+  }
+  ensureNoticeStyle(available.ownerDocument);
+  if (available.getAttribute(TRANSFER_NOTICE_ATTRIBUTE) !== text) {
+    available.setAttribute(TRANSFER_NOTICE_ATTRIBUTE, text);
+  }
+}
