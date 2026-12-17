@@ -640,12 +640,38 @@ recovery too, so a later `90802025` cannot trigger a separate batch of cancellat
 Ordinary single-round clicks and OPEN ladders retain their existing replacement
 contract. No additional API or DOM cancellation path is introduced.
 
+## Ladder Defaults
+
+A contract without saved ladder options starts on these defaults, each tab on its own:
+
+| Tab | Taker | Ratio | Orders | Gap | Precision |
+| --- | --- | --- | --- | --- | --- |
+| Open | 20% | 2% | 5 | 7 | second native option |
+| Close | 50% | 0.3% | 5 | 7 | second native option |
+
+Changes made while the contract has a position are saved as usual. Once the position
+API reports the contract flat in both directions, its saved ladder options at every
+precision and its saved precision are removed for both tabs, so the defaults apply
+again. The quantity multiplier and the direction are unchanged.
+
+- `jh_binance_position_seen:<SYMBOL>` records that the contract had a position. The flat
+  check that restores the defaults removes it, so options changed while flat are kept
+  until another position has closed. Because the mark is stored, a position closed
+  during a reload, on another contract's page or on another device restores the
+  defaults at the next check of that contract on this browser.
+- The check runs when the account position count is first read or changes and when the page
+  switches contract, in either trade mode. A close ladder's own position reads also set the mark.
+- Nothing is restored while a ladder, single-order or cancellation task runs, because an
+  ordinary ladder stops when its options change. After the task the position is read
+  again: an open ladder may have built a new position, and then its options are kept.
+
 ## Ladder Taker Orders
 
 The ladder title row reads `阶梯下单 · 吃单` and is followed by `关 / 20% / 50% / 80%`.
 The selection is stored per mode, symbol and precision like the other ladder options
-(`jh_binance_ladder_{open,close}_taker:<SYMBOL>:<precision>`) and defaults to `关`,
-which keeps every ladder order Post Only. It is read once when a round starts and
+(`jh_binance_ladder_{open,close}_taker:<SYMBOL>:<precision>`). It defaults to 20% for
+opening and 50% for closing (see *Ladder Defaults*); `关` keeps every ladder order
+Post Only. It is read once when a round starts and
 is not part of the option context, so changing it never interrupts the running round
 and applies from the next one.
 
@@ -1089,11 +1115,11 @@ SVG action controls need separate treatment from normal buttons. A visible Binan
 
 When orderbook depth is missing, infer missing maker prices from the current displayed orderbook step, not from exchange `tickSize`.
 
-Orderbook precision recommendations must remain non-invasive and on demand. The script may sample latest-trade price movement once when a symbol is first seen, and once again when the user clicks refresh, but it must not keep a background sampling loop alive. Each completed sample round replaces the current symbol's stored sample snapshot; do not merge old sample rounds into a new recommendation. The sample window starts only after latest-trade rows are visible. It must not override Binance's remembered precision or change precision during ladder or single-order submission. Do not use the current visible orderbook display step as recommendation fallback: that value is already affected by the user's selected Binance precision and can turn a deliberately coarse test setting such as `1` into a false recommendation. Do not pick the smallest observed move directly; map moves to precision buckets and choose the dominant supported bucket. Applying a recommended precision requires an explicit user click.
+Orderbook precision recommendations must remain non-invasive and on demand. The script may sample latest-trade price movement once when a symbol is first seen, and once again when the user clicks refresh, but it must not keep a background sampling loop alive. Each completed sample round replaces the current symbol's stored sample snapshot; do not merge old sample rounds into a new recommendation. The sample window starts only after latest-trade rows are visible. It must not change precision during ladder or single-order submission. Do not use the current visible orderbook display step as recommendation fallback: that value is already affected by the user's selected Binance precision and can turn a deliberately coarse test setting such as `1` into a false recommendation. Do not pick the smallest observed move directly; map moves to precision buckets and choose the dominant supported bucket. Applying a recommended precision requires an explicit user click.
 
-The last explicitly selected orderbook precision is stored per contract and trade mode. Both the panel shortcuts and the native precision menu save a choice once the native field confirms it. Entering a contract or switching between OPEN and CLOSE restores that mode’s saved precision if Binance still offers it, including native values outside the shortcut row. A first visit with no saved choice keeps the displayed precision. Automatic restoration waits for active order tasks to finish.
+The last explicitly selected orderbook precision is stored per contract and trade mode. Both the panel shortcuts and the native precision menu save a choice once the native field confirms it. Entering a contract or switching between OPEN and CLOSE restores that mode’s saved precision if Binance still offers it, including native values outside the shortcut row. With no saved choice, the second native precision is selected. Automatic restoration waits for active order tasks to finish.
 
-Maker ladders offer row gaps of 1, 2, 3, 5, and 7 (default 5). A missing row is projected from the last visible row using the smallest observed adjacent price increment. Asks increase and bids decrease. Refreshes and replacement plans within a round price new makers beyond the outermost acknowledged maker the round still has open; a market fill or rejected request does not establish a maker price. A maker the round's own replacement or capacity recovery confirmed cancelled, matched by its client order ID, no longer counts, so a replacement that cancelled every maker of the round starts from the current book instead of beyond prices that are now empty (observed live on BTCUSDT: three cancelled makers pushed the rebuilt ladder 1,500 USDT away). A filled maker still counts. A new round starts from the current book.
+Maker ladders offer row gaps of 1, 2, 3, 5, and 7 (default 7). A missing row is projected from the last visible row using the smallest observed adjacent price increment. Asks increase and bids decrease. Refreshes and replacement plans within a round price new makers beyond the outermost acknowledged maker the round still has open; a market fill or rejected request does not establish a maker price. A maker the round's own replacement or capacity recovery confirmed cancelled, matched by its client order ID, no longer counts, so a replacement that cancelled every maker of the round starts from the current book instead of beyond prices that are now empty (observed live on BTCUSDT: three cancelled makers pushed the rebuilt ladder 1,500 USDT away). A filled maker still counts. A new round starts from the current book.
 
 Numeric panel profiles are scoped by current symbol, Binance orderbook precision, and trade mode (`OPEN` or `CLOSE`). Quantity multiplier, ladder percentage, level count, and row span must restore independently for each profile. Direction remains symbol-and-mode scoped, while panel expansion and precision samples keep their existing scopes. An unrecognized precision is not a default profile: disable numeric editing and reject single-order or ladder execution until the live `.orderbook-tickSize` value is available. Ladder planning, repricing, and open-order replacement must retain the captured precision and stop if it changes.
 
@@ -1134,8 +1160,11 @@ target is USD-M Futures and the coin is USDT. It never confirms a transfer; ever
 
 The session starts at the dialog's first request, so nothing observes the page while the dialog is closed.
 Binance first renders the dialog inline and about 10 ms later replaces it with another element under `<body>`;
-one wallet request serves both, so responses belong to the opening and not to the element. The script's own
-account requests are marked and bypass the assistant. Structure, label, request or balance mismatches raise
+one wallet request serves both, so responses belong to the opening and not to the element. On the
+first opening after a page load the coin field is empty until Binance's asset list arrives (about 1.4 s on
+2026-12-17), so an empty field waits under the loading label, while a filled field without a recognized coin
+is a structure mismatch. A click before Binance connects the button opens nothing and is not reported. The
+script's own account requests are marked and bypass the assistant. Structure, label, request or balance mismatches raise
 the `transfer-dialog` dependency alert and leave the native dialog usable.
 
 ## Manual Test Matrix
@@ -1161,7 +1190,8 @@ Run manual checks when behavior touches trading flow, DOM selectors, account ord
 - hide the page after confirming current-symbol cancellation or a reviewed USDT rebalance; verify the original scope, manual confirmation, per-step account checks, final balance, and temporary UI restoration
 - repeat one background scenario in an actual Chrome/Tampermonkey tab and after minimizing Chrome; record the installed userscript version, hidden/frozen/discarded state, elapsed time, request count, exact exchange response, and refreshed authoritative order/account state
 - Option/Alt-click a close ladder button, confirm the next round starts only after the prior round is complete, the native close action is ready, and one full second has elapsed; change ratio, levels, row span, and precision during the wait and confirm the next plan uses the updated profile
-- open the native transfer dialog with Spot funded, then with Spot empty: verify the loading label, the selected source and the prefilled part without confirming; type an amount or pick an account while it loads and confirm nothing is overwritten
+- change every ladder option in both tabs while holding a position, close it completely, and verify both tabs return to the values in *Ladder Defaults*
+- open the native transfer dialog for the first time after a page load, while its coin field is still empty, and verify the prefilled part without an alert; then repeat with Spot funded, then with Spot empty: verify the loading label, the selected source and the prefilled part without confirming; type an amount or pick an account while it loads and confirm nothing is overwritten
 - during a continuous close cooldown, make the native close action temporarily unavailable and confirm the cooldown restarts only after readiness returns; confirm Stop also aborts the cooldown immediately
 - complete multiple continuous close rounds, then stop both during a round and during cooldown; confirm every active-round status starts with `连续阶梯平多` or `连续阶梯平空` and shows completed/started rounds, live-round order ratio, cumulative confirmed submissions, and no zero-cancellation segment
 - confirm continuous close keeps the direction-specific stop button between rounds, places `等待按钮恢复` or `1s 后继续` before the progress counters, and never exposes a start button during the cooldown

@@ -197,7 +197,8 @@ export function createTransferDialogAssistant({
   function renderState(current, state) {
     current.available = state.available;
     const show = (text) => setTransferDialogNotice(state.available, text);
-    if (state.to !== 'FUTURE' || state.coin !== 'USDT' || !TRANSFER_SOURCE_ORDER.includes(state.from)) {
+    const { to, coin, from } = state;
+    if (to !== 'FUTURE' || (coin !== null && coin !== 'USDT') || !TRANSFER_SOURCE_ORDER.includes(from)) {
       show(null);
       return;
     }
@@ -205,7 +206,7 @@ export function createTransferDialogAssistant({
       show(copy.failed());
       return;
     }
-    if (current.wallets === null) {
+    if (current.wallets === null || coin === null) {
       show(copy.loading());
       return;
     }
@@ -331,12 +332,13 @@ export function createTransferDialogAssistant({
     }).catch(onError);
   }
 
-  // Without this check a renamed dialog or request would silently turn the assistant off.
+  // Without this check a renamed dialog or request would silently turn the assistant off. A click that opened
+  // nothing is not a break: Binance shows the button before it responds to clicks.
   document.addEventListener('click', (event) => {
     if (!event.target.closest?.(TRANSFER_BUTTON_SELECTOR)) return;
     const before = sessionCount;
     view.setTimeout(() => {
-      if (sessionCount === before) report('dialog-request', 'the transfer button opened no recognized dialog request');
+      if (sessionCount === before && document.querySelector('.bn-modal [role="dialog"]')) report('dialog-request', 'the transfer button opened no recognized dialog request');
     }, DIALOG_REQUEST_GRACE_MS);
   }, true);
 

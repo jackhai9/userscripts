@@ -155,13 +155,13 @@ test('user receives the initial mode-specific plan options without saving defaul
 
   // Then each plan receives its initial percentage, order count, and gap without a storage write
   assert.deepEqual(JSON.parse(JSON.stringify(defaults)), [
-    { percent: 2, levels: 5, ladderStep: 5 },
-    { percent: 0.3, levels: 5, ladderStep: 5 },
+    { percent: 2, levels: 5, ladderStep: 7 },
+    { percent: 0.3, levels: 5, ladderStep: 7 },
   ]);
   assert.equal(f.storage.length, 0);
 });
 
-test("user sees that new symbols default open and close ladder step to five without replacing saved values", () => {
+test("user sees that new symbols receive the supplied default gap without replacing saved values", () => {
   // Given the symbol mode precision and saved ladder preferences are available
   const storage = createStorage();
   const options = [1, 2, 3, 4, 5];
@@ -169,7 +169,7 @@ test("user sees that new symbols default open and close ladder step to five with
   // When the ladder preference contract is evaluated
   const observed = loadModeSymbolPrecisionNumberOption(storage, STEP_KEYS, 'OPEN', 'ETHUSDT', '0.01', options, 5);
 
-  // Then sees that new symbols default open and close ladder step to five without replacing saved values
+  // Then new symbols receive the supplied default while saved values stay
   assert.equal(observed, 5);
   assert.equal(loadModeSymbolPrecisionNumberOption(storage, STEP_KEYS, 'CLOSE', 'ETHUSDT', '0.01', options, 5), 5);
 
@@ -309,7 +309,7 @@ test("user keeps a captured symbol mode and precision when native page context c
   assert.deepEqual(JSON.parse(JSON.stringify(captured)), { symbol: 'BTCUSDT', mode: 'OPEN', precision: '0.01' });
   assert.deepEqual(JSON.parse(JSON.stringify(options)), { percent: 30, levels: 7, ladderStep: 2 });
   assert.deepEqual(JSON.parse(JSON.stringify(current)), { symbol: 'ETHUSDT', mode: 'CLOSE', precision: '0.1' });
-  assert.deepEqual(JSON.parse(JSON.stringify(otherOptions)), { percent: 0.3, levels: 5, ladderStep: 5 });
+  assert.deepEqual(JSON.parse(JSON.stringify(otherOptions)), { percent: 0.3, levels: 5, ladderStep: 7 });
   assert.equal(f.storage.getItem('jh_binance_ladder_open_levels:BTCUSDT:0.01'), '9');
   assert.equal(f.storage.getItem('jh_binance_ladder_close_levels:ETHUSDT:0.1'), null);
 });

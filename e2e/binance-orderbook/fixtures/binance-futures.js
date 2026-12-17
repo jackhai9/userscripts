@@ -303,6 +303,7 @@ export function renderBinanceFuturesFixture(scenario) {
         });
       }
 
+      const shownSymbols = new Set([scenario.currentSymbol]);
       let precisionControlSequence = 0;
       let precisionControl;
 
@@ -391,6 +392,11 @@ export function renderBinanceFuturesFixture(scenario) {
           previousControl.root.replaceWith(root);
         }
         root.querySelector('.tick-content').textContent = value;
+        // A contract shown for the first time has its own displayed precision saved, like the initial one.
+        if (scenario.host.savedLadderOptions && !shownSymbols.has(symbol)) {
+          for (const mode of ['OPEN', 'CLOSE']) localStorage.setItem('jh_binance_orderbook_precision:' + symbol + ':' + mode, value);
+        }
+        shownSymbols.add(symbol);
         if (scenario.currentSymbol !== symbol) {
           scenario.currentSymbol = symbol;
           history.pushState({}, '', '/zh-CN/futures/' + symbol);
@@ -398,6 +404,20 @@ export function renderBinanceFuturesFixture(scenario) {
         precisionControl = bindPrecisionControl(root);
         record('precision-control-replaced', { scope, symbol, listboxId: precisionControl.listboxId });
         return { previousListboxId: previousControl.listboxId, listboxId: precisionControl.listboxId };
+      }
+
+      // Seeded once per tab, so a reload keeps what the userscript stored or removed since.
+      if (scenario.host.savedLadderOptions && !sessionStorage.getItem('fixture:ladder-options-seeded')) {
+        sessionStorage.setItem('fixture:ladder-options-seeded', '1');
+        for (const symbol of new Set([scenario.currentSymbol, 'HYPEUSDT', 'BTCUSDT'])) {
+          for (const mode of ['open', 'close']) {
+            localStorage.setItem('jh_binance_orderbook_precision:' + symbol + ':' + mode.toUpperCase(), scenario.ui.orderbookPrecision);
+            for (const precision of scenario.host.precisionOptions) {
+              localStorage.setItem('jh_binance_ladder_' + mode + '_taker:' + symbol + ':' + precision, '0');
+              localStorage.setItem('jh_binance_ladder_' + mode + '_step:' + symbol + ':' + precision, '5');
+            }
+          }
+        }
       }
 
       localStorage.setItem('jh_binance_orderbook_precision_samples_v3:' + scenario.currentSymbol, '["81.0","81.01","81.02","81.03","81.04","81.05"]');

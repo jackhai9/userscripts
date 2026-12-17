@@ -101,6 +101,17 @@ export function saveModeSymbolPrecisionNumberOption(
   return true;
 }
 
+/** Removes one contract's saved options at every precision, so each reads its default again. */
+export function removeSymbolOptions(storage, baseKeys, symbol) {
+  const normalizedSymbol = String(symbol || '').toUpperCase();
+  if (!normalizedSymbol) throw new Error('缺少交易对，无法恢复默认选项');
+  const prefixes = baseKeys.map(baseKey => `${baseKey}:${normalizedSymbol}:`);
+  const keys = Array.from({ length: storage.length }, (_, index) => storage.key(index));
+  for (const key of keys) {
+    if (prefixes.some(prefix => key.startsWith(prefix))) storage.removeItem(key);
+  }
+}
+
 export function isModeSymbolOptionStorageKey(key, baseKeys) {
   if (!key) return false;
   return baseKeys.some((baseKey) => {

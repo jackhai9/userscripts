@@ -3,7 +3,7 @@
 // @namespace    binance.orderbook.trade
 // @icon         data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2064%2064%22%3E%3Crect%20width%3D%2264%22%20height%3D%2264%22%20rx%3D%2214%22%20fill%3D%22%23f0b90b%22%2F%3E%3Ctext%20x%3D%2232%22%20y%3D%2249%22%20text-anchor%3D%22middle%22%20font-family%3D%22Arial%2C%20sans-serif%22%20font-size%3D%2242%22%20font-weight%3D%22800%22%20fill%3D%22%23111827%22%3EJ%3C%2Ftext%3E%3C%2Fsvg%3E
 // @icon64       data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2064%2064%22%3E%3Crect%20width%3D%2264%22%20height%3D%2264%22%20rx%3D%2214%22%20fill%3D%22%23f0b90b%22%2F%3E%3Ctext%20x%3D%2232%22%20y%3D%2249%22%20text-anchor%3D%22middle%22%20font-family%3D%22Arial%2C%20sans-serif%22%20font-size%3D%2242%22%20font-weight%3D%22800%22%20fill%3D%22%23111827%22%3EJ%3C%2Ftext%3E%3C%2Fsvg%3E
-// @version      2.7.307
+// @version      2.7.308
 // @author       jackhai9
 // @description  单击订单簿价格，按当前开仓/平仓 tab 自动填数量并执行下单，内置数量倍率面板
 // @match        https://www.binance.com/*/futures/*
@@ -2228,7 +2228,7 @@
 
   // src/binance-orderbook-trade/core/ladder-taker.js
   var LADDER_TAKER_PERCENTS = Object.freeze([0, 20, 50, 80]);
-  var DEFAULT_LADDER_TAKER_PERCENT = 0;
+  var DEFAULT_LADDER_TAKER_PERCENTS = Object.freeze({ OPEN: 20, CLOSE: 50 });
   var TAKER_SAMPLE_HORIZONS_SECONDS = Object.freeze([5, 30]);
   function assertTakerPercent(percent) {
     if (!LADDER_TAKER_PERCENTS.includes(percent)) throw new Error(`Invalid taker percent: ${percent}`);
@@ -3802,6 +3802,15 @@
     if (!storageKey) return false;
     storage.setItem(storageKey, String(numericValue));
     return true;
+  }
+  function removeSymbolOptions(storage, baseKeys, symbol) {
+    const normalizedSymbol = String(symbol || "").toUpperCase();
+    if (!normalizedSymbol) throw new Error("缺少交易对，无法恢复默认选项");
+    const prefixes = baseKeys.map((baseKey) => `${baseKey}:${normalizedSymbol}:`);
+    const keys = Array.from({ length: storage.length }, (_, index) => storage.key(index));
+    for (const key of keys) {
+      if (prefixes.some((prefix) => key.startsWith(prefix))) storage.removeItem(key);
+    }
   }
   function isModeSymbolOptionStorageKey(key, baseKeys) {
     if (!key) return false;
@@ -7663,12 +7672,13 @@
     if (!content) return null;
     const selects = content.querySelectorAll('.transfer-wallet_content__select [role="combobox"]');
     if (selects.length > 2) return { managed: false };
-    const coin = content.querySelector(".transfer-coin_choice .typography-subtitle1");
+    const coinField = content.querySelector(".transfer-coin_single-formItem .bn-select-field-input");
+    const coin = coinField?.querySelector(".transfer-coin_choice .typography-subtitle1") ?? null;
     const amountInput = content.querySelector(".transfer-amount-input input");
     const available = content.querySelector(".transfer-available-label")?.closest(".flex-align")?.lastElementChild ?? null;
     const missing = [
       [selects.length === 2, "account selects"],
-      [coin, "coin"],
+      [coin || coinField?.textContent.trim() === "", "coin"],
       [amountInput, "amount input"],
       [available && !available.querySelector(".transfer-available-label"), "available balance"]
     ].filter(([found]) => !found).map(([, name]) => name);
@@ -7677,7 +7687,7 @@
       managed: true,
       from: readAccountCode(selects[0]),
       to: readAccountCode(selects[1]),
-      coin: coin.textContent.trim(),
+      coin: coin && coin.textContent.trim(),
       amountInput,
       available,
       availableText: available.textContent.replace(/\s*USDT\s*$/, "").trim()
@@ -7889,7 +7899,8 @@
     function renderState(current, state) {
       current.available = state.available;
       const show = (text) => setTransferDialogNotice(state.available, text);
-      if (state.to !== "FUTURE" || state.coin !== "USDT" || !TRANSFER_SOURCE_ORDER.includes(state.from)) {
+      const { to, coin, from } = state;
+      if (to !== "FUTURE" || coin !== null && coin !== "USDT" || !TRANSFER_SOURCE_ORDER.includes(from)) {
         show(null);
         return;
       }
@@ -7897,7 +7908,7 @@
         show(copy.failed());
         return;
       }
-      if (current.wallets === null) {
+      if (current.wallets === null || coin === null) {
         show(copy.loading());
         return;
       }
@@ -8014,7 +8025,7 @@
       if (!event.target.closest?.(TRANSFER_BUTTON_SELECTOR)) return;
       const before = sessionCount;
       view.setTimeout(() => {
-        if (sessionCount === before) report("dialog-request", "the transfer button opened no recognized dialog request");
+        if (sessionCount === before && document2.querySelector('.bn-modal [role="dialog"]')) report("dialog-request", "the transfer button opened no recognized dialog request");
       }, DIALOG_REQUEST_GRACE_MS);
     }, true);
     return {
@@ -8163,7 +8174,7 @@
     const DEFAULT_LADDER_OPEN_PERCENT = 2;
     const DEFAULT_LADDER_CLOSE_PERCENT = 0.3;
     const DEFAULT_LADDER_LEVELS = 5;
-    const DEFAULT_LADDER_STEP = 5;
+    const DEFAULT_LADDER_STEP = 7;
     const LADDER_OPEN_PERCENTS = [2, 10, 30, 50, 70];
     const LADDER_CLOSE_PERCENTS = [0.3, 1, 5, 10, 30];
     const LADDER_LEVEL_OPTIONS = [3, 5, 7, 9];
@@ -8200,6 +8211,7 @@
       LOCAL_LADDER_OPEN_STEP_KEY,
       LOCAL_LADDER_CLOSE_STEP_KEY
     ];
+    const LOCAL_POSITION_SEEN_PREFIX = "jh_binance_position_seen";
     const LADDER_SUBMIT_START_TIMEOUT_MS = 3500;
     const LADDER_SUBMIT_RESPONSE_TIMEOUT_MS = 12e3;
     const CANCEL_FILL_EVIDENCE_TIMEOUT_MS = 3e3;
@@ -8383,6 +8395,7 @@
     const multiplierPressFeedbackTimers = /* @__PURE__ */ new WeakMap();
     let orderbookPrecisionSelectionTask = null;
     let precisionPreferenceContext = null;
+    let ladderDefaultsPendingSymbol = null;
     let pendingNativePrecisionChoice = null;
     let orderbookPrecisionOptionsLoadRequestedSymbol = null;
     let orderbookPrecisionOptionsLoadAttemptedSymbol = null;
@@ -8698,7 +8711,7 @@
         symbol,
         precision,
         LADDER_TAKER_PERCENTS,
-        DEFAULT_LADDER_TAKER_PERCENT
+        DEFAULT_LADDER_TAKER_PERCENTS[mode]
       );
     }
     function setLadderTakerPercent(value, mode = getActiveTradeMode(), symbol = getCurrentSymbol(), precision = readCurrentOrderbookPrecisionValue()) {
@@ -9760,6 +9773,9 @@
     function readCurrentOrderbookPrecisionValue() {
       return findOrderbookPrecisionTrigger()?.value || null;
     }
+    function precisionPreferenceKey(symbol, mode) {
+      return `jh_binance_orderbook_precision:${symbol}:${mode}`;
+    }
     function currentPrecisionPreferenceContext() {
       const symbol = getCurrentSymbol();
       const mode = getActiveTradeMode();
@@ -9769,7 +9785,7 @@
         precisionPreferenceContext = {
           symbol,
           mode,
-          key: `jh_binance_orderbook_precision:${symbol}:${mode}`,
+          key: precisionPreferenceKey(symbol, mode),
           restorePending: true
         };
       }
@@ -9781,14 +9797,16 @@
     function restoreModePrecision() {
       const context = currentPrecisionPreferenceContext();
       if (!context?.restorePending || document.hidden || orderbookPrecisionSelectionTask || pendingNativePrecisionChoice || precisionRestoreBlocked()) return;
-      const value = localStorage.getItem(context.key);
-      if (value) {
-        if (!findOrderbookPrecisionTrigger()) return;
-        if (orderbookPrecisionState.symbol !== context.symbol || !orderbookPrecisionState.nativeOptions.length) {
-          queueOrderbookPrecisionOptionsLoad(context.symbol);
-          return;
-        }
+      let value = localStorage.getItem(context.key);
+      if (!findOrderbookPrecisionTrigger()) return;
+      if (orderbookPrecisionState.symbol !== context.symbol || !orderbookPrecisionState.nativeOptions.length) {
+        queueOrderbookPrecisionOptionsLoad(context.symbol);
+        return;
       }
+      value ?? (value = getOrderbookPrecisionShortcutOptions(
+        orderbookPrecisionState.nativeOptions,
+        ORDERBOOK_PRECISION_SHORTCUT_LIMIT
+      )[1]);
       context.restorePending = false;
       if (value && readCurrentOrderbookPrecisionValue() !== value) {
         void runOrderbookPrecisionSelectionTask(() => runSelectOrderbookPrecision(value, context, true));
@@ -10474,6 +10492,7 @@
         throw new Error("确认平仓结果时下单模式已变化");
       }
       if (state.status === "flat") throw createClosePositionCompletedError();
+      updateLadderDefaultsFromPosition(context.symbol, state.status);
       return state;
     }
     async function buildLadderPlan(actionType, expectedContext = null, abortSignal = null) {
@@ -15059,6 +15078,30 @@
       });
       autoOpenLeverageTask = task;
     }
+    function updateLadderDefaultsFromPosition(symbol, status) {
+      const seenKey = `${LOCAL_POSITION_SEEN_PREFIX}:${symbol}`;
+      if (status === "has_position") {
+        localStorage.setItem(seenKey, "1");
+        return;
+      }
+      if (localStorage.getItem(seenKey) === null) return;
+      if (precisionRestoreBlocked()) {
+        ladderDefaultsPendingSymbol = symbol;
+        return;
+      }
+      removeSymbolOptions(localStorage, LADDER_OPTION_STORAGE_KEYS, symbol);
+      for (const mode of ["OPEN", "CLOSE"]) localStorage.removeItem(precisionPreferenceKey(symbol, mode));
+      localStorage.removeItem(seenKey);
+      const context = currentPrecisionPreferenceContext();
+      if (context?.symbol === symbol) context.restorePending = true;
+      scheduleRenderPanel();
+    }
+    function resumePendingLadderDefaults() {
+      if (ladderDefaultsPendingSymbol === null || precisionRestoreBlocked()) return;
+      const symbol = ladderDefaultsPendingSymbol;
+      ladderDefaultsPendingSymbol = null;
+      if (symbol === getCurrentSymbol()) queueAutoOpenLeveragePositionCheck("trading_task_finished");
+    }
     async function runAutoOpenLeveragePositionCheck(symbol, triggerSource, resetIfFlat) {
       if (!await waitForBncHeaders(symbol)) {
         log("bapi header 尚未缓存，跳过持仓检查", symbol, triggerSource);
@@ -15072,6 +15115,7 @@
         { symbol, status: positionState.status }
       );
       lastObservedAccountPositionState = observation.state;
+      updateLadderDefaultsFromPosition(symbol, positionState.status);
       if (positionState.status === "flat" && isStableOpenContext(symbol) && (observation.shouldReset || resetIfFlat)) {
         queueAutoOpenLeverageReset(triggerSource);
       }
@@ -16396,6 +16440,7 @@
       ensureTradeModeTabObserver();
       ensureAccountPositionObserver();
       ensureOrderbookPrecisionObserver();
+      resumePendingLadderDefaults();
       restoreModePrecision();
       const panel = ensurePanel();
       const input = panel.querySelector(`#${INPUT_ID}`);
@@ -16848,9 +16893,7 @@
       lastObservedSymbol = symbol;
       clearSymbolOwnedRuntimeState(symbol);
       scheduleRenderPanel();
-      if (getActiveTradeMode() === "OPEN") {
-        queueAutoOpenLeveragePositionCheck("symbol_change");
-      }
+      queueAutoOpenLeveragePositionCheck("symbol_change");
     }
     const LEGEND_LINK_HEADER_GRACE_MS = 6e4;
     const reportLegendLinkBreak = reportDependencyBreak("legend-link");

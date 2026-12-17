@@ -44,10 +44,10 @@ function openPage(options = {}) {
   window.fetch = (url, init = {}) => assistant.request({
     url, method: init.method ?? 'GET', body: init.body, send: () => deliver(url, init),
   });
-  installTransferDialogHost(window, host);
+  const { loadCoins } = installTransferDialogHost(window, host);
   const query = (selector) => window.document.querySelector(`.transfer-warp ${selector}`);
   return {
-    api, assistant, breaks, errors, window,
+    api, assistant, breaks, errors, loadCoins, window,
     open: () => window.document.querySelector('[data-testid="orderform-transfer-button"]').click(),
     close: () => query('[data-close]').click(),
     confirm: () => query('[data-confirm]').click(),
@@ -236,7 +236,7 @@ test('user transferring to another account keeps the native dialog unchanged', a
 
 test('user keeps a usable dialog and sees one alert when Binance renames its structure', async () => {
   // Given a dialog whose amount field was renamed
-  const page = openPage({ balances: FUNDED, host: { structure: 'renamed' } });
+  const page = openPage({ balances: FUNDED, host: { structure: 'renamed-amount' } });
 
   // When it opens twice
   page.open();
@@ -258,8 +258,7 @@ test('user sees an alert when a wallet, source, balance or request no longer mat
   const source = openPage({ balances: { ...FUNDED, MAIN: '0' } });
   const balance = openPage({ balances: FUNDED });
   const releases = [source, balance].map((page) => page.api.hold('balance'));
-  const request = openPage({ balances: FUNDED });
-  request.window.document.querySelector('[data-testid]').addEventListener('click', (event) => event.stopImmediatePropagation(), true);
+  const request = openPage({ balances: FUNDED, host: { structure: 'renamed-dialog' } });
 
   // When each dialog is opened and its grace period passes
   wallet.open();
@@ -355,4 +354,55 @@ test('user closing the dialog while it loads sees no later alert', async () => {
   // Then nothing is reported or stored
   assert.deepEqual([page.breaks, page.errors], [[], []]);
   assert.equal(page.window.localStorage.getItem(KEY), null);
+});
+
+test('user gets the amount on the first opening, whose coin field is still empty at first', async () => {
+  // Given a freshly loaded page where the asset list arrives after both balance responses
+  const page = openPage({ balances: FUNDED, host: { coins: 'pending' } });
+  page.open();
+  await settle();
+  const loading = page.view();
+
+  // When the asset list arrives
+  page.loadCoins();
+  await settle();
+
+  // Then the wait was shown as loading, the part is filled in, and nothing is reported
+  assert.deepEqual(loading, { from: '现货', available: '10 USDT', notice: '加载中…', amount: '' });
+  assert.deepEqual(page.view(), { from: '现货', available: '10 USDT', notice: null, amount: '2' });
+  assert.deepEqual([page.breaks, page.errors], [[], []]);
+});
+
+test('user sees an alert when the coin field has content without a recognizable coin', async () => {
+  // Given a dialog whose coin markup was renamed
+  const page = openPage({ balances: FUNDED, host: { coins: 'pending' } });
+  page.open();
+  await settle();
+
+  // When the renamed coin appears
+  page.loadCoins('<div class="renamed-coin">USDT</div>');
+  await settle();
+
+  // Then the break names the coin and no amount is filled
+  assert.deepEqual(page.breaks, [{ reason: 'dialog-structure', detail: 'transfer dialog lacks: coin' }]);
+  assert.deepEqual([page.view().amount, page.view().notice], ['', null]);
+});
+
+test('user whose click came before Binance was ready sees no alert and can click again', async () => {
+  // Given a transfer button that Binance has not connected yet
+  const page = openPage({ balances: FUNDED });
+  const button = page.window.document.querySelector('[data-testid]');
+  const ignore = (event) => event.stopImmediatePropagation();
+  button.addEventListener('click', ignore, true);
+
+  // When the first click opens nothing and a later click works
+  page.open();
+  await page.advance(5000);
+  button.removeEventListener('click', ignore, true);
+  page.open();
+  await settle();
+
+  // Then the amount is filled in without an alert
+  assert.equal(page.view().amount, '2');
+  assert.deepEqual([page.breaks, page.errors], [[], []]);
 });

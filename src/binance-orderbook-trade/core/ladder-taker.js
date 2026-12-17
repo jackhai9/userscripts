@@ -4,7 +4,7 @@ import {
 import { formatLocalizedText } from '../../shared/ui-locale.js';
 
 export const LADDER_TAKER_PERCENTS = Object.freeze([0, 20, 50, 80]);
-export const DEFAULT_LADDER_TAKER_PERCENT = 0;
+export const DEFAULT_LADDER_TAKER_PERCENTS = Object.freeze({ OPEN: 20, CLOSE: 50 });
 export const TAKER_SAMPLE_HORIZONS_SECONDS = Object.freeze([5, 30]);
 
 function assertTakerPercent(percent) {
