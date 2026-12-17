@@ -35,7 +35,8 @@ function scenarioFor(direction, overrides = {}) {
       ...overrides.ui,
     },
     host: {
-      openableQuantityAfterRowCancel: '10',
+      // The first cancellation is not enough for an opening ladder, the second is.
+      openableQuantityAfterRowCancel: direction.mode === 'OPEN' ? ['0.2', '10', '10'] : '10',
       submitApiResponses: [
         ...(direction.mode === 'CLOSE' ? [{
           outcome: 'rejected', delivery: 'immediate', code: '90802022', message: 'Reduce only order rejected',
@@ -274,7 +275,7 @@ test('user requires a trusted account event even after the exchange confirms and
 test('user can cancel the second selected order while its predecessor remains visible after both receipts', async ({ page }) => {
   // Given the native list lags its confirmed cancellations and each HTTP response is held separately.
   await installScenarioClock(page);
-  const scenario = scenarioFor(ACTIONS[0], { host: { rowCancelDelayMs: 3000 } });
+  const scenario = scenarioFor(ACTIONS[0], { host: { rowCancelDelayMs: 3000, openableQuantityUpdatesOnReceipt: true } });
   const host = await openUserscriptScenario(page, scenario, {
     replacementStream: true, holdRowCancelResponses: true, holdTerminalUpdates: true,
   });
@@ -636,7 +637,7 @@ test('user stops an ordinary replacement on an unconfirmed cancellation even whe
 
 test('user retains a newly selected Conditional tab while the cancelled batch is clearing', async ({ page }) => {
   // Given both native cancellations are accepted but their rows remain on the current Basic tab.
-  const scenario = scenarioFor(ACTIONS[0], { host: { rowCancelDelayMs: 5000 } });
+  const scenario = scenarioFor(ACTIONS[0], { host: { rowCancelDelayMs: 5000, openableQuantityUpdatesOnReceipt: true } });
   const host = await openUserscriptScenario(page, scenario, { replacementStream: true });
   await page.locator('[data-ladder-action="OPEN_LONG"]').click();
   await expect.poll(async () => (await readFixtureState(page)).events.filter(({ type }) =>
@@ -883,5 +884,133 @@ test('user sees a close ladder stopped when Stop arrives during the position che
   await expect(status).not.toContainText('失败');
   expect((await readFixtureState(page)).events.filter(({ type }) => type === 'order-submitted')).toEqual([]);
   await Promise.all(held.map(route => route.abort()));
+  expect(host.errors).toEqual([]);
+});
+
+test('user loses only one open order when its cancellation frees no openable quantity', async ({ page }) => {
+  // Given the margin freed by a cancelled order only covers a deficit, so the openable quantity stays too small.
+  const direction = ACTIONS[0];
+  const scenario = scenarioFor(direction, { host: { openableQuantityAfterRowCancel: '0.05' } });
+  const { errors } = await openUserscriptScenario(page, scenario, { replacementStream: true });
+
+  // When the user opens a ladder that needs more than is openable.
+  await page.locator('[data-ladder-action="OPEN_LONG"]').click();
+
+  // Then the first cancellation is the last one, nothing is placed, and the reason names the margin.
+  await expect(page.locator('#jh-binance-ladder-status')).toHaveText(
+    '阶梯开多失败：已撤 1 笔 · 撤单后可开数量未恢复，可用保证金不足', { timeout: 15_000 },
+  );
+  const state = await readFixtureState(page);
+  expect(state.events.filter(({ type }) => type === 'row-cancel-requested').map(({ orderId }) => orderId)).toEqual(['target-1']);
+  expect(state.events.filter(({ type }) => type === 'order-submitted')).toEqual([]);
+  expect(errors).toEqual([]);
+});
+
+test('user keeps the remaining open orders once the openable quantity suffices', async ({ page }) => {
+  // Given the first cancellation already frees enough for the whole ladder.
+  const direction = ACTIONS[1];
+  const scenario = scenarioFor(direction, { host: { openableQuantityAfterRowCancel: ['10'] } });
+  const { errors } = await openUserscriptScenario(page, scenario, { replacementStream: true });
+
+  // When the user opens the ladder.
+  await page.locator('[data-ladder-action="OPEN_SHORT"]').click();
+
+  // Then one order was replaced and the ladder completes.
+  await expect(page.locator('#jh-binance-ladder-status')).toContainText('已挂 5/5', { timeout: 15_000 });
+  const state = await readFixtureState(page);
+  expect(state.events.filter(({ type }) => type === 'row-cancel-requested').map(({ orderId }) => orderId)).toEqual(['target-1']);
+  expect(errors).toEqual([]);
+});
+
+test('user gets the ladder although Binance shows the freed quantity after the order left the list', async ({ page }) => {
+  // Given the form shows each freed quantity 1.2 seconds late and both orders are needed.
+  const direction = ACTIONS[0];
+  const scenario = scenarioFor(direction, {
+    host: { openableQuantityAfterRowCancel: ['0.2', '10'], openableQuantityUpdateDelayMs: 1200 },
+  });
+  const { errors } = await openUserscriptScenario(page, scenario, { replacementStream: true });
+
+  // When the user opens the ladder.
+  await page.locator('[data-ladder-action="OPEN_LONG"]').click();
+
+  // Then each step waits for the new quantity and the ladder completes.
+  await expect(page.locator('#jh-binance-ladder-status')).toContainText('已挂 5/5', { timeout: 15_000 });
+  const types = ['row-cancel-requested', 'openable-quantity-updated', 'order-submitted'];
+  const state = await readFixtureState(page);
+  expect(state.events.filter(({ type }) => types.includes(type)).slice(0, 5).map(({ type }) => type))
+    .toEqual([types[0], types[1], types[0], types[1], types[2]]);
+  expect(errors).toEqual([]);
+});
+
+test('user keeps every open order when the openable quantity recovers before the first cancellation', async ({ page }) => {
+  // Given the openable quantity is too small for the ladder until its order list opens.
+  const scenario = scenarioFor(ACTIONS[0], { host: { openableQuantityAfterRowCancel: [] } });
+  const { errors } = await openUserscriptScenario(page, scenario, { replacementStream: true });
+  await page.evaluate(() => {
+    const status = document.querySelector('#jh-binance-ladder-status');
+    new MutationObserver(() => {
+      if (!status.textContent.includes('查找当前委托')) return;
+      document.querySelectorAll('.order-entry [data-testid^="max-"]').forEach((element) => {
+        if (element.textContent !== '可开 10 HYPE') element.textContent = '可开 10 HYPE';
+      });
+    }).observe(status, { childList: true, subtree: true, characterData: true });
+  });
+
+  // When the user opens the ladder.
+  await page.locator('[data-ladder-action="OPEN_LONG"]').click();
+
+  // Then the ladder completes and nothing was cancelled.
+  await expect(page.locator('#jh-binance-ladder-status')).toContainText('已挂 5/5', { timeout: 15_000 });
+  const state = await readFixtureState(page);
+  expect(state.events.filter(({ type }) => type === 'row-cancel-requested')).toEqual([]);
+  expect(errors).toEqual([]);
+});
+
+test('user gets the refused opening ladder again after orders of its quantity were replaced', async ({ page }) => {
+  // Given the form shows enough openable quantity, the exchange refuses for margin, and the form does not change.
+  const scenario = scenarioFor(ACTIONS[0], {
+    ui: { openableQuantity: '10' },
+    host: {
+      openableQuantityAfterRowCancel: null,
+      submitFailureFeedback: '可用保证金不足，请取消挂单后重试',
+      submitApiResponses: [
+        { outcome: 'rejected', delivery: 'immediate', code: '90802019', message: 'Margin is insufficient' },
+        ...Array.from({ length: 5 }, () => ({ outcome: 'success', delivery: 'immediate' })),
+      ],
+    },
+  });
+  const { errors } = await openUserscriptScenario(page, scenario, { replacementStream: true });
+
+  // When the user opens the ladder.
+  await page.locator('[data-ladder-action="OPEN_LONG"]').click();
+
+  // Then the unchanged form does not stop the replacement and the second attempt completes.
+  await expect(page.locator('#jh-binance-ladder-status')).toContainText('已挂 5/5', { timeout: 15_000 });
+  const state = await readFixtureState(page);
+  expect(state.events.filter(({ type }) => type === 'row-cancel-requested').map(({ orderId }) => orderId)).toEqual(['target-1', 'target-2']);
+  expect(errors).toEqual([]);
+});
+
+test('user gets the ladder when the last replaced order filled partly and the openable quantity still suffices', async ({ page }) => {
+  // Given both selected orders are needed and the second one fills partly while it is being cancelled.
+  const scenario = scenarioFor(ACTIONS[0]);
+  const host = await openUserscriptScenario(page, scenario, {
+    replacementStream: true, holdRowCancelResponses: true, holdTerminalUpdates: true,
+  });
+  await page.locator('[data-ladder-action="OPEN_LONG"]').click();
+  const [first, second] = scenario.orders;
+  await expect.poll(host.pendingCancelOrderIds).toEqual([first.orderId]);
+  host.publishTerminalUpdate(terminalFor(first, '0'));
+  host.releaseCancelResponse(first.orderId);
+  await expect.poll(host.pendingCancelOrderIds).toEqual([second.orderId]);
+
+  // When the cancellations free less than planned but the form shows enough openable quantity.
+  host.publishTerminalUpdate(terminalFor(second, '0.1'));
+  host.releaseCancelResponse(second.orderId);
+
+  // Then the ladder is placed instead of reporting a shortage.
+  await expect(page.locator('#jh-binance-ladder-status')).toContainText('已挂 5/5', { timeout: 15_000 });
+  expect((await readFixtureState(page)).events.filter(({ type }) => type === 'row-cancel-requested')
+    .map(({ orderId }) => orderId)).toEqual([first.id, second.id]);
   expect(host.errors).toEqual([]);
 });

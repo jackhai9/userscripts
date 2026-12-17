@@ -64,6 +64,8 @@ export function createCancelScenario(overrides = {}) {
       dialogRevealDelayMs: 0,
       confirmEnableDelayMs: 0,
       submitFeedbackDelayMs: 0,
+      // null shows the generic failure toast.
+      submitFailureFeedback: null,
       submitButtonBusyMs: 0,
       submitButtonBusyAttribute: 'data-loading',
       submitButtonClearsInputsWhenReady: false,
@@ -76,7 +78,12 @@ export function createCancelScenario(overrides = {}) {
       accountLayout: 'grid',
       // true models a loading Basic list that shows the empty text and no Cancel All until rows mount.
       loadingRendersEmptyState: false,
+      // One value for every row cancellation, or a list consumed in cancellation order.
       openableQuantityAfterRowCancel: null,
+      // The form shows the new quantity this long after the order left the list.
+      openableQuantityUpdateDelayMs: 0,
+      // true updates it with the accepted cancellation, while the row can still be listed.
+      openableQuantityUpdatesOnReceipt: false,
       submitApiResponses: Array.from({ length: 5 }, () => ({
         outcome: 'success', delivery: 'immediate',
       })),
@@ -120,7 +127,7 @@ export function createCancelScenario(overrides = {}) {
     throw new Error('Leverage must be a positive integer');
   }
   const quantities = [scenario.ui.openableQuantity];
-  if (scenario.host.openableQuantityAfterRowCancel !== null) quantities.push(scenario.host.openableQuantityAfterRowCancel);
+  if (scenario.host.openableQuantityAfterRowCancel !== null) quantities.push(...[scenario.host.openableQuantityAfterRowCancel].flat());
   for (const quantity of quantities) {
     if (typeof quantity !== 'string' || !/^\d+(?:\.\d+)?$/.test(quantity)) {
       throw new Error('Openable quantity must be an explicit non-negative decimal string');

@@ -3,7 +3,7 @@
 // @namespace    binance.orderbook.trade
 // @icon         data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2064%2064%22%3E%3Crect%20width%3D%2264%22%20height%3D%2264%22%20rx%3D%2214%22%20fill%3D%22%23f0b90b%22%2F%3E%3Ctext%20x%3D%2232%22%20y%3D%2249%22%20text-anchor%3D%22middle%22%20font-family%3D%22Arial%2C%20sans-serif%22%20font-size%3D%2242%22%20font-weight%3D%22800%22%20fill%3D%22%23111827%22%3EJ%3C%2Ftext%3E%3C%2Fsvg%3E
 // @icon64       data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2064%2064%22%3E%3Crect%20width%3D%2264%22%20height%3D%2264%22%20rx%3D%2214%22%20fill%3D%22%23f0b90b%22%2F%3E%3Ctext%20x%3D%2232%22%20y%3D%2249%22%20text-anchor%3D%22middle%22%20font-family%3D%22Arial%2C%20sans-serif%22%20font-size%3D%2242%22%20font-weight%3D%22800%22%20fill%3D%22%23111827%22%3EJ%3C%2Ftext%3E%3C%2Fsvg%3E
-// @version      2.7.311
+// @version      2.7.312
 // @author       jackhai9
 // @description  单击订单簿价格，按当前开仓/平仓 tab 自动填数量并执行下单，内置数量倍率面板
 // @match        https://www.binance.com/*/futures/*
@@ -491,6 +491,9 @@ const hasCancellationAccountStream = installOrderSoundScope(
   // Once the exact fetch is observed, keep waiting for that response instead of
   // treating the original UI-start deadline as the response deadline too.
   const LADDER_SUBMIT_RESPONSE_TIMEOUT_MS = 12000;
+  /** Binance recalculates the openable quantity separately from the order list. */
+  const OPENABLE_QTY_RECOVERY_TIMEOUT_MS = 5000;
+  const OPENABLE_QTY_RECOVERY_POLL_MS = 100;
   /** An accepted order reaches Binance's order list through the account stream, after its own response. */
   const SUBMITTED_ORDER_LISTING_TIMEOUT_MS = 2000;
   /**
@@ -1262,6 +1265,9 @@ const hasCancellationAccountStream = installOrderSoundScope(
     ['原挂单未完成替换，已停止重新挂单', 'Previous orders were not fully replaced; replacement stopped'],
     ['撤销待替换挂单前交易对已变化', 'Symbol changed before cancelling replacement orders'],
     ['撤销待替换挂单时交易对已变化', 'Symbol changed while cancelling replacement orders'],
+    ['可开数量已足够，未撤单，继续阶梯挂单', 'Openable quantity is sufficient; nothing cancelled, continuing the ladder'],
+    ['撤单后可开数量未恢复，可用保证金不足', 'Cancelling did not restore the openable quantity: not enough available margin'],
+    ['未读取到可开数量，无法核对撤单效果', 'Openable quantity is unavailable; cannot check what a cancellation freed'],
     ['同向可撤挂单数量不足，已停止重新挂单', 'Not enough cancellable same-direction orders; replacement stopped'],
     ['待替换挂单的撤单按钮已失效，已停止重新挂单', 'Replacement-order cancel control became unavailable; replacement stopped'],
     ['无法确认原生订单数量，已停止撤单', 'Could not verify the native order quantity; cancellation stopped'],
@@ -3215,17 +3221,16 @@ const hasCancellationAccountStream = installOrderSoundScope(
     return active === true;
   }
 
+  function readOpenableQtyForSide(side) {
+    const { longQty, shortQty, qtySource } = readOpenableQty(findOpenLongButton(), findOpenShortButton());
+    return { qty: side === 'LONG' ? longQty : shortQty, qtySource };
+  }
+
   async function readOpenBaseQtyForLadder(spec, referencePrice) {
     const priceInput = findPriceInput();
     if (!priceInput || !referencePrice) return null;
     setInputValueReact(priceInput, referencePrice);
-    const readQuantity = () => {
-      const openLongBtn = findOpenLongButton();
-      const openShortBtn = findOpenShortButton();
-      const { longQty, shortQty, qtySource } = readOpenableQty(openLongBtn, openShortBtn);
-      const qty = spec.side === 'LONG' ? longQty : shortQty;
-      return { qty, qtySource };
-    };
+    const readQuantity = () => readOpenableQtyForSide(spec.side);
     const classifyUnavailableQuantity = (quantity) => ({
       ...quantity,
       confirmedZeroOpenBalance: isConfirmedZeroOpenBalance(quantity.qty),
@@ -3597,6 +3602,7 @@ const hasCancellationAccountStream = installOrderSoundScope(
         precision,
         optionContext,
         totalQty: replacementTotalQty,
+        belowMinimumQty: true,
       };
     }
     return error;
@@ -6153,6 +6159,43 @@ const hasCancellationAccountStream = installOrderSoundScope(
     return '';
   }
 
+  function readOpenableQtyForReplacement(plan) {
+    const { qty } = readOpenableQtyForSide(plan.spec.side);
+    return qty == null ? null : normalizeDecimalString(String(qty));
+  }
+
+  /** Binance can leave the quantity blank while it re-renders the form. Returns null when `accept` never held. */
+  async function waitForOpenableQty(plan, accept, checkScope, abortSignal) {
+    const deadline = Date.now() + OPENABLE_QTY_RECOVERY_TIMEOUT_MS;
+    while (true) {
+      checkScope();
+      const qty = readOpenableQtyForReplacement(plan);
+      if (qty !== null && accept(qty)) return qty;
+      if (Date.now() >= deadline) {
+        if (qty === null) throw new Error('未读取到可开数量，无法核对撤单效果');
+        return null;
+      }
+      await waitForPromiseOrAbort(delay(OPENABLE_QTY_RECOVERY_POLL_MS), abortSignal);
+    }
+  }
+
+  const doesOpenableQtyFitPlan = (plan, qty) => compareDecimalStrings(qty, plan.totalQty) >= 0;
+
+  /**
+   * Freed margin first covers an account deficit, which the form shows only as a small or zero openable
+   * quantity. An order that returns less than half of its own quantity is therefore the last one cancelled;
+   * half also separates a real release from the changes every price tick causes.
+   * Returns whether the plan now fits.
+   */
+  async function waitForOpenableQtyRecovery(plan, beforeQty, releasedQty, checkScope, abortSignal) {
+    const recoveredQty = addDecimalStrings(beforeQty, multiplyDecimalByRatio(releasedQty, 50, 100));
+    const recovered = await waitForOpenableQty(plan, (qty) => (
+      doesOpenableQtyFitPlan(plan, qty) || compareDecimalStrings(qty, recoveredQty) >= 0
+    ), checkScope, abortSignal);
+    if (recovered === null) throw new Error('撤单后可开数量未恢复，可用保证金不足');
+    return doesOpenableQtyFitPlan(plan, recovered);
+  }
+
   /**
    * Only the admitted IDs may release quantity. Each click owns its HTTP receipt and terminal account event.
    * During reduce-only conflict recovery a selected order that left the list (usually a fill near the
@@ -6173,6 +6216,7 @@ const hasCancellationAccountStream = installOrderSoundScope(
     // A replacement frees the new plan's total; clearing occupying close orders frees all selected rows.
     const targetQty = options?.cancelTargetQty ?? plan.totalQty;
     let targetLeftList = false;
+    let openablePlanFits = false;
     let cancelQty = '0';
     let unclickedQty = targets.reduce((total, target) => addDecimalStrings(total, target.remainingQty), '0');
     const checkScope = () => {
@@ -6186,6 +6230,15 @@ const hasCancellationAccountStream = installOrderSoundScope(
     try {
       for (const target of targets) {
         checkScope();
+        // Only a plan the form could not fit is measured by it; after an exchange refusal the shown quantity
+        // already exceeds the plan and says nothing about what a cancellation frees.
+        const openableQtyBefore = plan.belowMinimumQty
+          ? await waitForOpenableQty(plan, () => true, checkScope, abortSignal)
+          : null;
+        if (openableQtyBefore !== null && doesOpenableQtyFitPlan(plan, openableQtyBefore)) {
+          openablePlanFits = true;
+          break;
+        }
         const rows = readCurrentSymbolOpenOrderRows(getActiveOpenOrdersScope(), plan.symbol, plan);
         const matches = rows.filter(row => sameNativeOrder(target, readNativeOrderIdentity(row.row, plan.symbol)));
         // Only an order absent from Binance's complete committed list has left it; a merely
@@ -6254,6 +6307,12 @@ const hasCancellationAccountStream = installOrderSoundScope(
           if (!isPositiveDecimalString(releasedQty)) throw new Error('无法确认已撤挂单数量，已停止重新挂单');
           cancelQty = addDecimalStrings(cancelQty, releasedQty);
           cancelledIds.add(String(target.orderId));
+          if (openableQtyBefore !== null) {
+            openablePlanFits = await waitForOpenableQtyRecovery(
+              plan, openableQtyBefore, releasedQty, checkScope, abortSignal,
+            );
+            if (openablePlanFits) break;
+          }
           if (compareDecimalStrings(cancelQty, targetQty) >= 0) break;
         } finally {
           // Stop closes the quantity wait but every already observed HTTP request must drain.
@@ -6264,7 +6323,9 @@ const hasCancellationAccountStream = installOrderSoundScope(
         }
       }
       if (targetLeftList) return { targetLeftList: true };
-      if (compareDecimalStrings(cancelQty, targetQty) < 0) throw new Error('同向可撤挂单数量不足，已停止重新挂单');
+      if (!openablePlanFits && compareDecimalStrings(cancelQty, targetQty) < 0) {
+        throw new Error('同向可撤挂单数量不足，已停止重新挂单');
+      }
       // Matched HTTP and terminal account receipts prove cancellation; the native UI consumes
       // those events separately. Continuous recovery next rereads the authoritative position.
       if (options?.strategy === 'confirmed_reduce_only_conflict') return;
@@ -7672,7 +7733,7 @@ const hasCancellationAccountStream = installOrderSoundScope(
         setPlanStepStatus('待替换挂单已成交或消失，重新核对持仓');
         return { ok: true, status: 'target_left_list' };
       }
-      setPlanStepStatus('原挂单已撤，继续阶梯挂单');
+      setPlanStepStatus(progress.cancelledOrders > 0 ? '原挂单已撤，继续阶梯挂单' : '可开数量已足够，未撤单，继续阶梯挂单');
       return { ok: true, status: 'rows_cleared' };
     } catch (e) {
       if (isLadderStoppedError(e) || isClosePositionCompletedError(e)) throw e;
