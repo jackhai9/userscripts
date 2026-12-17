@@ -33,7 +33,7 @@ function openPage(options = {}) {
   const assistant = createTransferDialogAssistant({
     view: window, storage: window.localStorage, splits: TRANSFER_PREFILL_SPLITS, minimum: TRANSFER_MIN_SOURCE_USDT,
     readStorageKey, copy: { loading: () => '加载中…', failed: () => '读取失败' },
-    onContractBreak: (entry) => breaks.push(entry), onError: (error) => errors.push(error.message),
+    onContractBreak: (entry) => breaks.push(entry), onUnknownTransfer: () => {}, onError: (error) => errors.push(error.message),
   });
   const deliver = async (url, init) => {
     const body = init.body === undefined ? undefined : JSON.parse(init.body);

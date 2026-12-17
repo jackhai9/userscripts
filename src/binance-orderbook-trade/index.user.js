@@ -423,6 +423,7 @@ const hasCancellationAccountStream = installOrderSoundScope(
   const LADDER_STATUS_ROW_ID = 'jh-binance-ladder-status-row';
   const AUTOMATIC_USDT_REBALANCE_STATUS_ID = 'jh-binance-auto-rebalance-status';
   const DEPENDENCY_ALERT_ID = 'jh-binance-dependency-alert';
+  const TRANSFER_WARNING_ID = 'jh-binance-transfer-warning';
   const USDT_REBALANCE_ACTION_ID = 'jh-binance-usdt-rebalance-action';
   const MULTIPLIER_PRESS_FEEDBACK_ATTR = 'data-jh-press-feedback';
   const ORDERBOOK_PRECISION_RECOMMENDATION_ID = 'jh-binance-orderbook-precision-recommendation';
@@ -649,6 +650,7 @@ const hasCancellationAccountStream = installOrderSoundScope(
   let ladderStatusText = PANEL_COPY.state.idle;
   let ladderStatusTitle = PANEL_COPY.state.idle;
   let automaticUsdtRebalanceStatusText = '';
+  let transferResultUnknown = false;
   let automaticUsdtRebalanceStatusTitle = '';
   let usdtRebalanceEligibilityTimer = 0;
   let usdtRebalanceEligibilityEpoch = 0;
@@ -1536,6 +1538,15 @@ const hasCancellationAccountStream = installOrderSoundScope(
     if (element.hidden !== (text === '')) element.hidden = text === '';
   }
 
+  /** Has its own row, because ladder progress and rebalance checks keep replacing the other status rows. */
+  function renderTransferWarningRow(element) {
+    if (!element) return;
+    if (element.hidden === transferResultUnknown) element.hidden = !transferResultUnknown;
+    const text = transferResultUnknown ? ui(PANEL_COPY.transferResultUnknown) : '';
+    setElementText(element, text);
+    if (element.title !== text) element.title = text;
+  }
+
   function renderDependencyAlertRow(element) {
     if (!element) return;
     const hidden = dependencyBreaks.length === 0;
@@ -2085,11 +2096,10 @@ const hasCancellationAccountStream = installOrderSoundScope(
     onContractBreak: reportDependencyBreak('transfer-dialog'),
     runTransfer: (operation) => withAccountOperationLock('shared', operation),
     onAutoConfirmed: ignoreOrderbookClicksAfterAutoConfirm,
-    // Not the trading status row: a running ladder would replace the warning with its next progress.
-    onUnknownTransfer: () => setAutomaticUsdtRebalanceStatus(localizedText(
-      '划转结果未知，请核对余额；下次打开划转不会自动确认',
-      'Transfer result unknown; check the balances. The next transfer will not be confirmed automatically',
-    )),
+    onUnknownTransfer: (unknown) => {
+      transferResultUnknown = unknown;
+      renderTransferWarningRow(document.getElementById(TRANSFER_WARNING_ID));
+    },
     onError: (error) => {
       err('划转金额未自动填写:', error);
       // A running trade keeps its own status row; the reason stays in DevTools.
@@ -9386,6 +9396,7 @@ const hasCancellationAccountStream = installOrderSoundScope(
       if (status.title !== renderedTitle) status.title = renderedTitle;
     }
     renderAutomaticUsdtRebalanceStatus(panel.querySelector(`#${AUTOMATIC_USDT_REBALANCE_STATUS_ID}`));
+    renderTransferWarningRow(panel.querySelector(`#${TRANSFER_WARNING_ID}`));
     renderDependencyAlertRow(panel.querySelector(`#${DEPENDENCY_ALERT_ID}`));
     if (rebalanceButton) {
       const shouldShow = usdtRebalanceEligible || Boolean(usdtRebalanceTask);
@@ -9791,6 +9802,7 @@ const hasCancellationAccountStream = installOrderSoundScope(
       `<button id="${USDT_REBALANCE_ACTION_ID}" type="button" data-usdt-rebalance="true" hidden title="${ui(USDT_REBALANCE_COPY.tooltip)}" style="flex:0 0 auto;height:18px;margin-left:8px;padding:0;border:0;background:transparent;color:var(--color-PrimaryYellow);font-size:13px;font-weight:500;line-height:18px;cursor:pointer;">${ui(PANEL_COPY.action.accountRebalance)}</button>`,
       '</div>',
       `<div id="${AUTOMATIC_USDT_REBALANCE_STATUS_ID}" hidden style="height:18px;margin-top:6px;color:${MUTED_TEXT_COLOR};font-size:13px;line-height:18px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;"></div>`,
+      `<div id="${TRANSFER_WARNING_ID}" role="alert" hidden style="height:18px;margin-top:6px;color:${INPUT_ERROR_COLOR};font-size:13px;font-weight:500;line-height:18px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;"></div>`,
       `<div id="${DEPENDENCY_ALERT_ID}" role="alert" hidden style="height:18px;margin-top:6px;color:${INPUT_ERROR_COLOR};font-size:13px;font-weight:500;line-height:18px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;cursor:help;"></div>`,
     ].join('');
     panelPositionInvalidated = true;

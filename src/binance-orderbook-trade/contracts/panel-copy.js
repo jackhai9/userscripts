@@ -68,6 +68,10 @@ export const PANEL_COPY = Object.freeze({
     decrementMultiplier: localizedText('减少倍数', 'Decrease multiplier'),
     incrementMultiplier: localizedText('增加倍数', 'Increase multiplier'),
   }),
+  transferResultUnknown: localizedText(
+    '划转结果未知，请核对余额；下次打开划转不会自动确认',
+    'Transfer result unknown; check the balances. The next transfer will not be confirmed automatically',
+  ),
   automaticRebalance: freezeCopy({
     waitingForFlat: localizedText('自动再平衡：等待账户持续无持仓、无挂单', 'Automatic USDT transfer: waiting for stable flat account'),
     waitingForAccess: localizedText('自动再平衡：等待账户操作完成', 'Automatic USDT transfer: waiting for account access'),

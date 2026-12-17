@@ -5,6 +5,7 @@ import { REBALANCE_TARGET, allIn } from '../fixtures/usdt-allocation.js';
 import { createCancelScenario } from '../scenarios/cancel-current-symbol.js';
 import { openUserscriptScenario, readFixtureState } from '../helpers/userscript-page.js';
 import { installScenarioClock } from '../helpers/scenario-clock.js';
+import { installSimulatedVisibility, setSimulatedVisibility } from '../helpers/simulated-visibility.js';
 
 const DIALOG_ENDPOINTS = ['balance', 'get-asset-residual-deposit', 'transfer'];
 const ALERT = '#jh-binance-dependency-alert';
@@ -164,8 +165,7 @@ test('user starts new parts after the account rebalance moved the funds', async 
 const CLOSES = { dialog: { afterTransfer: 'close' } };
 const SPOT_PART = { asset: 'USDT', amount: '2', kindType: 'MAIN_FUTURE' };
 const STATUS = '#jh-binance-ladder-status';
-/** Account transfers report here, because a running ladder keeps replacing the trading status. */
-const TRANSFER_STATUS = '#jh-binance-auto-rebalance-status';
+const WARNING = '#jh-binance-transfer-warning';
 
 test('user transfers one part per click without confirming', async ({ page }) => {
   // Given Spot holds 10 USDT and Binance closes the dialog after a transfer.
@@ -283,7 +283,7 @@ test('user confirms the next transfer by hand after one with an unknown result',
   const host = await openTransferPage(page, FUNDED);
   host.transfers.failNext('transfer', { status: 502, body: {} });
   await host.transfer();
-  await expect(page.locator(TRANSFER_STATUS)).toHaveText('划转结果未知，请核对余额；下次打开划转不会自动确认');
+  await expect(page.locator(WARNING)).toHaveText('划转结果未知，请核对余额；下次打开划转不会自动确认');
   await host.close();
 
   // When the user clicks the transfer button again.
@@ -291,8 +291,9 @@ test('user confirms the next transfer by hand after one with an unknown result',
   await expect(host.amount).toHaveValue('2');
   await page.clock.runFor(6000);
 
-  // Then that opening waits for the user.
+  // Then that opening waits for the user, and the warning no longer announces it.
   expect(host.sent()).toHaveLength(1);
+  await expect(page.locator(WARNING)).toBeHidden();
 
   // When the user closes it and clicks once more.
   await host.close();
@@ -328,6 +329,52 @@ test('user who reopens the dialog while a transfer is unanswered confirms by han
   // Then transfers are confirmed automatically again.
   await expect.poll(() => host.sent().length).toBe(2);
   expect(host.errors).toEqual([]);
+});
+
+test('user who reopens the dialog while their own transfer is unanswered confirms by hand', async ({ page }) => {
+  // Given the user confirmed a transfer by hand and Binance has not answered.
+  const host = await openTransferPage(page, FUNDED);
+  const release = host.transfers.hold('transfer');
+  await host.open();
+  await expect(host.amount).toHaveValue('2');
+  await host.dialog.locator('[data-confirm]').click();
+  await expect.poll(() => host.sent().length).toBe(1);
+
+  // When the user closes the dialog and clicks the transfer button without Option.
+  await host.close();
+  await host.transfer();
+  await expect(host.amount).toHaveValue('2');
+  await page.clock.runFor(6000);
+
+  // Then no second transfer is sent by itself.
+  expect(host.sent()).toHaveLength(1);
+
+  // When the answer stays away for 30 seconds.
+  await page.clock.runFor(30_000);
+
+  // Then the panel asks the user to check the balances.
+  await expect(page.locator(WARNING)).toBeVisible();
+  release();
+  expect(host.errors).toEqual([]);
+});
+
+test('user still sees the unknown result after checking the balances in another tab', async ({ page }) => {
+  // Given a flat account whose transfer ended with an unknown result.
+  const host = await openTransferPage(page, FUNDED);
+  host.transfers.failNext('transfer', { status: 502, body: {} });
+  await host.transfer();
+  await expect(page.locator(WARNING)).toBeVisible();
+
+  // When the user leaves the page and returns, which restarts the automatic rebalance check.
+  await installSimulatedVisibility(page);
+  await setSimulatedVisibility(page, true);
+  await page.clock.runFor(1000);
+  await setSimulatedVisibility(page, false);
+  await expect(page.locator('#jh-binance-auto-rebalance-status')).not.toHaveText('');
+  await page.clock.runFor(6000);
+
+  // Then the warning is still shown.
+  await expect(page.locator(WARNING)).toHaveText('划转结果未知，请核对余额；下次打开划转不会自动确认');
 });
 
 test('user can change the amount and confirm by hand after the automatic click had no effect', async ({ page }) => {

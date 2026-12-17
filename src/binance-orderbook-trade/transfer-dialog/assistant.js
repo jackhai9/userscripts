@@ -46,7 +46,7 @@ const AUTO_CONFIRM_OPEN_MS = 10_000;
 const AUTO_CONFIRM_MAX_MS = 20_000;
 const CONFIRM_READY_GRACE_MS = 5000;
 const CONFIRM_REQUEST_GRACE_MS = 5000;
-const CONFIRM_RESPONSE_MAX_MS = 30_000;
+const TRANSFER_RESPONSE_MAX_MS = 30_000;
 
 async function readPayload(response) {
   if (!response.ok) throw new Error(`HTTP ${response.status}`);
@@ -77,8 +77,9 @@ export function createTransferDialogAssistant({
   let sessionCount = 0;
   /** The time of the click that permits the next session to confirm by itself. */
   let confirmRequestedAt = null;
-  /** `pending` from the automatic click until Binance answers; `unknown` makes one more opening manual. */
-  let lastTransfer = 'settled';
+  /** Transfers without an answer yet, whoever confirmed them, and an automatic click that has sent none yet. */
+  const unanswered = new Set();
+  let resultUnknown = false;
 
   function report(reason, error) {
     if (reported.has(reason)) return;
@@ -126,13 +127,20 @@ export function createTransferDialogAssistant({
     return false;
   }
 
+  /** The warning is shown exactly as long as it holds: until the one opening that it makes manual. */
+  function setResultUnknown(unknown) {
+    resultUnknown = unknown;
+    onUnknownTransfer(unknown);
+  }
+
   /** Belongs to the opening, not to an element, so a replaced dialog can neither renew nor repeat it. */
   function takeAutoConfirm() {
     const requestedAt = confirmRequestedAt;
     confirmRequestedAt = null;
     if (requestedAt === null || view.performance.now() - requestedAt > AUTO_CONFIRM_OPEN_MS) return null;
-    if (lastTransfer !== 'settled') {
-      if (lastTransfer === 'unknown') lastTransfer = 'settled';
+    if (unanswered.size > 0) return null;
+    if (resultUnknown) {
+      setResultUnknown(false);
       return null;
     }
     return {
@@ -177,21 +185,18 @@ export function createTransferDialogAssistant({
         };
       });
       auto.clicked = true;
-      lastTransfer = 'pending';
+      unanswered.add(auto);
       const requestTimer = view.setTimeout(() => {
         report('confirm-request', 'the confirm button sent no transfer request');
         auto.finish('unknown');
       }, CONFIRM_REQUEST_GRACE_MS);
-      auto.requestSent = () => {
-        view.clearTimeout(requestTimer);
-        view.setTimeout(() => auto.finish('unknown'), CONFIRM_RESPONSE_MAX_MS);
-      };
+      auto.requestSent = () => view.clearTimeout(requestTimer);
       button.click();
       const outcome = await result;
       view.clearTimeout(requestTimer);
-      lastTransfer = outcome === 'unknown' ? 'unknown' : 'settled';
+      unanswered.delete(auto);
       if (outcome === 'success') onAutoConfirmed();
-      if (outcome === 'unknown') onUnknownTransfer();
+      if (outcome === 'unknown') setResultUnknown(true);
     }).then((result) => {
       // A busy lock already told the user why; the filled dialog stays for a manual confirmation.
       if (result?.status === 'not_started') current.auto = null;
@@ -471,18 +476,34 @@ export function createTransferDialogAssistant({
     }
   }
 
+  /** Follows any transfer of the page until it is answered; a late answer no longer changes the result. */
+  async function trackTransfer(response) {
+    const transfer = {};
+    unanswered.add(transfer);
+    const outcome = await new Promise((resolve) => {
+      const timer = view.setTimeout(() => resolve('unknown'), TRANSFER_RESPONSE_MAX_MS);
+      void readTransferOutcome(response).then((value) => {
+        view.clearTimeout(timer);
+        resolve(value);
+      });
+    });
+    unanswered.delete(transfer);
+    if (outcome === 'unknown') setResultUnknown(true);
+    return outcome;
+  }
+
   function matchesConfirmed(auto, body) {
     const { asset, amount, kindType } = JSON.parse(body);
     return asset === 'USDT' && kindType === `${auto.source}_FUTURE` && compareDecimalStrings(String(amount), auto.amount) === 0;
   }
 
-  function observeTransfer(current, body, response) {
+  function observeTransfer(current, body, response, outcome) {
     const balances = current.wallets?.balances ?? {};
     const { auto } = current;
     endSession(current);
     if (auto?.clicked) {
       auto.requestSent();
-      void readTransferOutcome(response).then(auto.finish);
+      void outcome.then(auto.finish);
     }
     response.then(readPayload).then(async () => {
       const { asset, amount, kindType } = JSON.parse(body);
@@ -527,12 +548,17 @@ export function createTransferDialogAssistant({
       const { origin, pathname } = new URL(url, view.location.href);
       if (origin !== view.location.origin || !PATHS.includes(pathname)) return send();
       const current = ensureSession();
-      if (!current || current.ended) return send();
+      const transfers = pathname === TRANSFER_PATH && method === 'POST';
+      if (!current || current.ended) {
+        const request = send();
+        if (transfers) void trackTransfer(request.then((response) => response.clone()));
+        return request;
+      }
       if (pathname === RESIDUAL_PATH && method === 'POST' && body === '{"asset":"USDT"}') {
         renderSoon(current);
         return requestResidual(current, body, send);
       }
-      if (pathname === TRANSFER_PATH && method === 'POST' && current.auto?.clicked && !matchesConfirmed(current.auto, body)) {
+      if (transfers && current.auto?.clicked && !matchesConfirmed(current.auto, body)) {
         // Nothing left the page, and the session stays so that Binance's own retry is refused as well.
         report('confirm-request', 'the confirmed transfer differs from the filled one');
         current.auto.finish('rejected');
@@ -544,8 +570,8 @@ export function createTransferDialogAssistant({
       if (pathname === WALLET_PATH && method === 'GET') {
         observeWallet(current, observe());
         renderSoon(current);
-      } else if (pathname === TRANSFER_PATH && method === 'POST') {
-        observeTransfer(current, body, observe());
+      } else if (transfers) {
+        observeTransfer(current, body, observe(), trackTransfer(observe()));
       }
       return request;
     },
