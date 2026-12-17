@@ -10,8 +10,11 @@
  * removes it and mounts another one under `<body>`. Each computes on its own, and one wallet request
  * serves both. On the first opening after a page load the coin field stays empty until the asset list
  * arrives (about 1.4 s, observed live on 2026-12-17); `coins: 'pending'` models it until `loadCoins()`.
+ * Until the page has applied its first wallet response, every source option is disabled and labeled as
+ * not activated; that happened 4-6 ms after the response (observed live on 2026-12-17).
+ * `sources: 'inactive'` models options that never become selectable.
  */
-export function installTransferDialogHost(view, { labels = 'zh', to = 'FUTURE', structure = 'current', coins = 'loaded' } = {}) {
+export function installTransferDialogHost(view, { labels = 'zh', to = 'FUTURE', structure = 'current', coins = 'loaded', sources = 'activated' } = {}) {
   const { document } = view;
   const NAMES = {
     zh: { SAVING: '理财账户', MAIN: '现货', CARD: '资金账户', TOPTION: '期权账户', FUTURE: 'U本位合约账户' },
@@ -31,9 +34,15 @@ export function installTransferDialogHost(view, { labels = 'zh', to = 'FUTURE', 
     if (!response.ok || payload.success !== true) throw new Error('request failed');
     return payload.data;
   };
+  const INACTIVE = { zh: '未激活', en: ' Not activated' }[labels];
+  const options = (codes) => {
+    const active = wallets !== null && sources === 'activated';
+    return codes.map((item) => `<div role="option" aria-disabled="${!active}" data-code="${item}" class="bn-select-option"><div>${NAMES[item]}${active ? '' : INACTIVE}</div></div>`).join('');
+  };
+  const SOURCES = ['SAVING', 'MAIN', 'CARD', 'TOPTION'];
   const select = (code, codes) => `
     <div class="bn-select"><div class="bn-select-field" role="combobox"><div class="bn-select-field-input"><span class="t-subtitle1">${NAMES[code]}</span></div></div>
-    <div class="bn-bubble"><div class="bn-select-overlay-options" role="listbox">${codes.map((item) => `<div role="option" aria-disabled="false" data-code="${item}" class="bn-select-option"><div>${NAMES[item]}</div></div>`).join('')}</div></div></div>`;
+    <div class="bn-bubble"><div class="bn-select-overlay-options" role="listbox">${options(codes)}</div></div></div>`;
 
   function open() {
     let shared = null;
@@ -52,7 +61,15 @@ export function installTransferDialogHost(view, { labels = 'zh', to = 'FUTURE', 
   async function readWallets() {
     const response = await view.fetch(WALLETS, { method: 'GET', headers });
     const payload = response.ok ? await response.json() : { data: [] };
+    // Binance renders the response in a later task than the one that delivered it.
+    await new Promise((resolve) => {
+      const commit = new MessageChannel();
+      commit.port1.onmessage = () => { commit.port1.close(); resolve(); };
+      commit.port2.postMessage(null);
+    });
     wallets = payload.data ?? [];
+    document.querySelectorAll('.transfer-wallet_content__select > div:first-child [role="listbox"]')
+      .forEach((list) => { list.innerHTML = options(SOURCES); });
   }
 
   function mount(walletRead, parent) {
@@ -62,7 +79,7 @@ export function installTransferDialogHost(view, { labels = 'zh', to = 'FUTURE', 
     let sequence = 0;
     dialog.innerHTML = `<div role="dialog" class="bn-modal-wrap"><div class="bn-modal-header"><button type="button" data-close>×</button></div>
       <div class="bn-modal-content transfer-content">
-        <div class="transfer-wallet_content"><div class="transfer-wallet_content__select"><div>${select(from, ['SAVING', 'MAIN', 'CARD', 'TOPTION'])}</div><div>${select(to, ['SAVING', 'CARD', 'FUTURE', 'TOPTION'])}</div></div></div>
+        <div class="transfer-wallet_content"><div class="transfer-wallet_content__select"><div>${select(from, SOURCES)}</div><div>${select(to, ['SAVING', 'CARD', 'FUTURE', 'TOPTION'])}</div></div></div>
         <div class="bn-formItem transfer-coin_single-formItem"><label>币种</label><div class="bn-select"><div class="bn-select-field" role="combobox" aria-label="Select an option"><div class="bn-select-field-input">${coinsLoaded ? COIN : ''}</div></div></div></div>
         <div class="${structure === 'renamed-amount' ? 'renamed-amount' : 'transfer-amount-input'} bn-textField"><input class="bn-textField-input" value=""><button type="button" data-max>最大</button></div>
         <div class="flex-align typography-body3 mt-8"><div class="transfer-available-tooltips-wrap"><span class="transfer-available-label">可用资产</span></div><span class="color-t_primary" data-available>0 USDT</span></div>

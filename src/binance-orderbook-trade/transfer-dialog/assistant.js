@@ -14,6 +14,7 @@ import {
 import {
   findTransferDialog,
   isManualTransferControl,
+  isTransferDialogSourceSelectable,
   readTransferDialog,
   selectTransferDialogSource,
   setTransferDialogAmount,
@@ -31,6 +32,8 @@ const RESIDUAL_REUSE_MS = 10_000;
 const AVAILABLE_SETTLE_MS = 5000;
 const DIALOG_REQUEST_GRACE_MS = 5000;
 const SOURCE_SWITCH_GRACE_MS = 1000;
+/** Binance enables the source accounts a few milliseconds after the wallet response that this script also reads. */
+const SOURCE_OPTION_GRACE_MS = 5000;
 /** Binance replaces the whole dialog element about 10 ms after opening; its first requests serve both. */
 const DIALOG_REPLACE_MS = 2000;
 /** The wallet request starts with the dialog, so its absence is known long before a slow response. */
@@ -72,6 +75,7 @@ export function createTransferDialogAssistant({
     current.ended = true;
     current.observer.disconnect();
     view.clearTimeout(current.settleTimer);
+    view.clearTimeout(current.sourceTimer);
     view.clearTimeout(current.walletTimer);
     view.clearTimeout(current.coinTimer);
     document.removeEventListener('click', current.onManual, true);
@@ -83,9 +87,10 @@ export function createTransferDialogAssistant({
   function attachDialog(current, dialog) {
     current.observer.disconnect();
     view.clearTimeout(current.settleTimer);
+    view.clearTimeout(current.sourceTimer);
     Object.assign(current, {
       dialog, manual: false, sourceDecided: false, filled: false,
-      settledSource: null, settleTimer: null, available: null,
+      settledSource: null, settleTimer: null, sourceTimer: null, available: null,
     });
     current.observer.observe(dialog, { subtree: true, childList: true, characterData: true });
     // The first element is inline; its replacement mounts under <body>, and closing removes it there.
@@ -202,6 +207,17 @@ export function createTransferDialogAssistant({
     }, SOURCE_SWITCH_GRACE_MS);
   }
 
+  /** The observer renders again when the option becomes selectable; this only ends a wait that never does. */
+  function awaitSourceOption(current, target) {
+    if (current.sourceTimer !== null) return;
+    current.sourceTimer = view.setTimeout(() => {
+      if (current.ended || current.sourceDecided || !current.dialog.isConnected) return;
+      current.sourceDecided = true;
+      switchSource(current, target);
+      render(current);
+    }, SOURCE_OPTION_GRACE_MS);
+  }
+
   function renderState(current, state) {
     current.available = state.available;
     const show = (text) => setTransferDialogNotice(state.available, text);
@@ -221,9 +237,15 @@ export function createTransferDialogAssistant({
     loadBatch(current);
     const { balances, depositLimited } = current.wallets;
     if (!current.sourceDecided) {
-      current.sourceDecided = true;
       const target = current.manual ? null : selectTransferSource(balances, state.from, minimum);
-      if (target !== null && target !== state.from) {
+      const switching = target !== null && target !== state.from;
+      if (switching && !isTransferDialogSourceSelectable(current.dialog, target)) {
+        show(copy.loading());
+        awaitSourceOption(current, target);
+        return;
+      }
+      current.sourceDecided = true;
+      if (switching) {
         show(copy.loading());
         switchSource(current, target);
         // React may commit the switch synchronously or in a later mutation; both render again.
@@ -341,13 +363,18 @@ export function createTransferDialogAssistant({
   }
 
   // Without this check a renamed dialog or request would silently turn the assistant off. A click that opened
-  // nothing is not a break: Binance shows the button before it responds to clicks.
+  // nothing is not a break: Binance shows the button before it responds to clicks. Neither is a repeated click on
+  // an observed dialog, nor one that appeared too late to have sent its first request.
   document.addEventListener('click', (event) => {
     if (!event.target.closest?.(TRANSFER_BUTTON_SELECTOR)) return;
     const before = sessionCount;
-    view.setTimeout(() => {
-      if (sessionCount === before && document.querySelector('.bn-modal [role="dialog"]')) report('dialog-request', 'the transfer button opened no recognized dialog request');
+    const check = (seen) => view.setTimeout(() => {
+      const opened = document.querySelector('.bn-modal [role="dialog"]');
+      if (!opened || sessionCount !== before || session?.dialog.isConnected) return;
+      if (opened === seen) report('dialog-request', 'the transfer button opened no recognized dialog request');
+      else check(opened);
     }, DIALOG_REQUEST_GRACE_MS);
+    check(null);
   }, true);
 
   return {

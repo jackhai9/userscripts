@@ -255,9 +255,9 @@ test('user sees an alert when a wallet, source, balance or request no longer mat
   // Given one page per broken contract
   const wallet = openPage({ balances: FUNDED });
   wallet.api.failNext('balance', { status: 200, body: { success: true, data: [{ accountType: 'MAIN', activate: true, assetBalances: [] }, { accountType: 'MAIN', activate: true, assetBalances: [] }] } });
-  const source = openPage({ balances: { ...FUNDED, MAIN: '0' } });
+  const source = openPage({ balances: { ...FUNDED, MAIN: '0' }, host: { sources: 'inactive' } });
   const balance = openPage({ balances: FUNDED });
-  const releases = [source, balance].map((page) => page.api.hold('balance'));
+  const release = balance.api.hold('balance');
   const request = openPage({ balances: FUNDED, host: { structure: 'renamed-dialog' } });
 
   // When each dialog is opened and its grace period passes
@@ -265,12 +265,14 @@ test('user sees an alert when a wallet, source, balance or request no longer mat
   source.open();
   balance.open();
   await settle();
-  source.window.document.querySelectorAll('[data-code="CARD"]').forEach((option) => option.setAttribute('aria-disabled', 'true'));
   balance.window.document.querySelector('[data-available]').replaceChildren('-- USDT');
-  releases.forEach((release) => release());
+  release();
   request.open();
   await settle();
-  for (const page of [wallet, source, balance, request]) await page.advance(5000);
+  for (const page of [wallet, source, balance, request]) {
+    await page.advance(5000);
+    await page.advance(5000);
+  }
 
   // Then each names its own contract, and no amount is filled
   assert.deepEqual([wallet, source, balance, request].map(({ breaks }) => breaks.map(({ reason }) => reason)), [
@@ -422,4 +424,58 @@ test('user sees the native balance and an alert when the coin field never fills'
   assert.equal(waiting, '加载中…');
   assert.deepEqual(page.view(), { from: '现货', available: '10 USDT', notice: null, amount: '' });
   assert.deepEqual(page.breaks, [{ reason: 'dialog-structure', detail: 'the coin field stayed empty' }]);
+});
+
+test('user with an empty Spot account gets Funding on the first opening, once its option is selectable', async () => {
+  // Given a freshly loaded page, whose source options stay inactive until Binance applies the balances
+  const page = openPage({ balances: { ...FUNDED, MAIN: '0' } });
+  const release = page.api.hold('balance');
+  page.open();
+  await settle();
+  const options = () => Array.from(page.window.document.querySelector('[role="listbox"]').children, (option) => option.getAttribute('aria-disabled'));
+  const before = options();
+
+  // When the balances arrive
+  release();
+  await settle();
+
+  // Then the script waited for the option, selected Funding and filled in one tenth
+  assert.deepEqual([before, options()], [Array(4).fill('true'), Array(4).fill('false')]);
+  assert.deepEqual(page.view(), { from: '资金账户', available: '100 USDT', notice: null, amount: '10' });
+  await page.advance(10_000);
+  assert.deepEqual([page.breaks, page.errors], [[], []]);
+});
+
+test('user clicking again while the dialog opens, or opening it late, sees no alert', async () => {
+  // Given one page where the button is clicked twice, and one whose dialog sends its first request late
+  const twice = openPage({ balances: FUNDED });
+  const late = openPage({ balances: FUNDED });
+  const button = late.window.document.querySelector('[data-testid]');
+  const ignore = (event) => event.stopImmediatePropagation();
+  button.addEventListener('click', ignore, true);
+
+  // When the second click reaches the already open dialog
+  twice.open();
+  await settle();
+  twice.window.document.querySelector('[data-testid]').addEventListener('click', ignore, true);
+  twice.open();
+  await twice.advance(5000);
+  await twice.advance(5000);
+
+  // When the dialog is already visible at the end of the click's grace period but asks for balances later
+  late.open();
+  const placeholder = late.window.document.createElement('div');
+  placeholder.className = 'bn-modal transfer-warp';
+  placeholder.innerHTML = '<div role="dialog"></div>';
+  late.window.document.body.append(placeholder);
+  await late.advance(5000);
+  placeholder.remove();
+  button.removeEventListener('click', ignore, true);
+  late.open();
+  await settle();
+  await late.advance(5000);
+
+  // Then both are filled in without an alert
+  assert.deepEqual([twice.view().amount, late.view().amount], ['2', '2']);
+  assert.deepEqual([twice.breaks, late.breaks], [[], []]);
 });

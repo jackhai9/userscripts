@@ -3,7 +3,7 @@
 // @namespace    binance.orderbook.trade
 // @icon         data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2064%2064%22%3E%3Crect%20width%3D%2264%22%20height%3D%2264%22%20rx%3D%2214%22%20fill%3D%22%23f0b90b%22%2F%3E%3Ctext%20x%3D%2232%22%20y%3D%2249%22%20text-anchor%3D%22middle%22%20font-family%3D%22Arial%2C%20sans-serif%22%20font-size%3D%2242%22%20font-weight%3D%22800%22%20fill%3D%22%23111827%22%3EJ%3C%2Ftext%3E%3C%2Fsvg%3E
 // @icon64       data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2064%2064%22%3E%3Crect%20width%3D%2264%22%20height%3D%2264%22%20rx%3D%2214%22%20fill%3D%22%23f0b90b%22%2F%3E%3Ctext%20x%3D%2232%22%20y%3D%2249%22%20text-anchor%3D%22middle%22%20font-family%3D%22Arial%2C%20sans-serif%22%20font-size%3D%2242%22%20font-weight%3D%22800%22%20fill%3D%22%23111827%22%3EJ%3C%2Ftext%3E%3C%2Fsvg%3E
-// @version      2.7.308
+// @version      2.7.309
 // @author       jackhai9
 // @description  单击订单簿价格，按当前开仓/平仓 tab 自动填数量并执行下单，内置数量倍率面板
 // @match        https://www.binance.com/*/futures/*
@@ -7696,9 +7696,15 @@
       availableText: available.textContent.replace(/\s*USDT\s*$/, "").trim()
     };
   }
-  function selectTransferDialogSource(dialog, code) {
+  function findSelectableSources(dialog, code) {
     const list = dialog.querySelector('.transfer-wallet_content__select [role="listbox"]');
-    const options = Array.from(list?.querySelectorAll('[role="option"]') ?? []).filter((option) => readAccountCode(option) === code && option.getAttribute("aria-disabled") !== "true");
+    return Array.from(list?.querySelectorAll('[role="option"]') ?? []).filter((option) => readAccountCode(option) === code && option.getAttribute("aria-disabled") !== "true");
+  }
+  function isTransferDialogSourceSelectable(dialog, code) {
+    return findSelectableSources(dialog, code).length > 0;
+  }
+  function selectTransferDialogSource(dialog, code) {
+    const options = findSelectableSources(dialog, code);
     if (options.length !== 1) throw new Error(`${options.length} source options for ${code}`);
     options[0].click();
   }
@@ -7743,6 +7749,7 @@
   var AVAILABLE_SETTLE_MS = 5e3;
   var DIALOG_REQUEST_GRACE_MS = 5e3;
   var SOURCE_SWITCH_GRACE_MS = 1e3;
+  var SOURCE_OPTION_GRACE_MS = 5e3;
   var DIALOG_REPLACE_MS = 2e3;
   var WALLET_REQUEST_GRACE_MS = 3e3;
   var COIN_GRACE_MS = 2e4;
@@ -7776,6 +7783,7 @@
       current.ended = true;
       current.observer.disconnect();
       view.clearTimeout(current.settleTimer);
+      view.clearTimeout(current.sourceTimer);
       view.clearTimeout(current.walletTimer);
       view.clearTimeout(current.coinTimer);
       document2.removeEventListener("click", current.onManual, true);
@@ -7785,6 +7793,7 @@
     function attachDialog(current, dialog) {
       current.observer.disconnect();
       view.clearTimeout(current.settleTimer);
+      view.clearTimeout(current.sourceTimer);
       Object.assign(current, {
         dialog,
         manual: false,
@@ -7792,6 +7801,7 @@
         filled: false,
         settledSource: null,
         settleTimer: null,
+        sourceTimer: null,
         available: null
       });
       current.observer.observe(dialog, { subtree: true, childList: true, characterData: true });
@@ -7907,6 +7917,15 @@
         report("source-select", `selected ${target}, dialog shows ${state?.from} to ${state?.to}`);
       }, SOURCE_SWITCH_GRACE_MS);
     }
+    function awaitSourceOption(current, target) {
+      if (current.sourceTimer !== null) return;
+      current.sourceTimer = view.setTimeout(() => {
+        if (current.ended || current.sourceDecided || !current.dialog.isConnected) return;
+        current.sourceDecided = true;
+        switchSource(current, target);
+        render(current);
+      }, SOURCE_OPTION_GRACE_MS);
+    }
     function renderState(current, state) {
       current.available = state.available;
       const show = (text) => setTransferDialogNotice(state.available, text);
@@ -7926,9 +7945,15 @@
       loadBatch(current);
       const { balances, depositLimited } = current.wallets;
       if (!current.sourceDecided) {
-        current.sourceDecided = true;
         const target = current.manual ? null : selectTransferSource(balances, state.from, minimum);
-        if (target !== null && target !== state.from) {
+        const switching = target !== null && target !== state.from;
+        if (switching && !isTransferDialogSourceSelectable(current.dialog, target)) {
+          show(copy.loading());
+          awaitSourceOption(current, target);
+          return;
+        }
+        current.sourceDecided = true;
+        if (switching) {
           show(copy.loading());
           switchSource(current, target);
           renderSoon(current);
@@ -8035,9 +8060,13 @@
     document2.addEventListener("click", (event) => {
       if (!event.target.closest?.(TRANSFER_BUTTON_SELECTOR)) return;
       const before = sessionCount;
-      view.setTimeout(() => {
-        if (sessionCount === before && document2.querySelector('.bn-modal [role="dialog"]')) report("dialog-request", "the transfer button opened no recognized dialog request");
+      const check = (seen) => view.setTimeout(() => {
+        const opened = document2.querySelector('.bn-modal [role="dialog"]');
+        if (!opened || sessionCount !== before || session?.dialog.isConnected) return;
+        if (opened === seen) report("dialog-request", "the transfer button opened no recognized dialog request");
+        else check(opened);
       }, DIALOG_REQUEST_GRACE_MS);
+      check(null);
     }, true);
     return {
       /** Sends one page request, sharing or observing it when it belongs to the open dialog. */
