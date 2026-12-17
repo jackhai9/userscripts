@@ -685,7 +685,7 @@ test('user sees a localized refusal for an invalid persisted completion outcome'
 });
 
 test('user does not see a manual rebalance reported as an automatic completion after reload', async ({ page }) => {
-  // Given the automatic episode is already consumed and the user reviews a manual plan.
+  // Given the automatic episode is already consumed and the manual action is available.
   const api = createAccountRebalanceApi(allIn('FUNDING'));
   await openAutomatic(page, api);
   await seedEpisode(page, { version: 1, status: 'consumed' });
@@ -693,12 +693,9 @@ test('user does not see a manual rebalance reported as an automatic completion a
   await expectAutomaticStatus(page, '本轮不再自动执行账户再平衡');
   await page.clock.runFor(32);
   await expect(page.locator('[data-usdt-rebalance]')).toBeVisible();
-  await page.locator('[data-usdt-rebalance]').click();
-  const dialog = page.getByRole('dialog', { name: '账户再平衡' });
-  await expect(dialog).toBeVisible();
 
-  // When the user confirms the complete manual allocation.
-  await dialog.getByRole('button', { name: '确认再平衡', exact: true }).click();
+  // When the user starts the manual allocation.
+  await page.locator('[data-usdt-rebalance]').click();
 
   // Then the manual result reaches its target without an automatic completion marker.
   await expect(page.locator('#jh-binance-ladder-status')).toHaveText('账户再平衡已完成 · 2/2 笔');
@@ -1112,11 +1109,8 @@ test('user rebalances from current balances after a transfer whose response was 
   const action = page.locator('[data-usdt-rebalance]');
   await expect(action).toBeEnabled();
 
-  // When the user confirms a manual rebalance.
+  // When the user starts a manual rebalance.
   await action.click();
-  const dialog = page.getByRole('dialog', { name: '账户再平衡' });
-  await expect(dialog).toBeVisible();
-  await dialog.getByRole('button', { name: '确认再平衡', exact: true }).click();
 
   // Then the plan uses the current balances, so only the missing Spot transfer runs and the target is reached.
   await expect(page.locator('#jh-binance-ladder-status')).toHaveText('账户再平衡已完成 · 1/1 笔');
@@ -1208,8 +1202,8 @@ test('user sees a paused automatic check when new orders invalidate a pending tr
   expect(api.snapshot().balances).toEqual(EXCESS);
 });
 
-test('user cannot submit a manual preview after the stored episode becomes invalid', async ({ page }) => {
-  // Given the user has a manual preview open while automatic transfers are already consumed.
+test('user cannot start a manual rebalance after the stored episode becomes invalid', async ({ page }) => {
+  // Given the user has the manual action available while automatic transfers are already consumed.
   const api = createAccountRebalanceApi(EXCESS);
   await openAutomatic(page, api);
   await seedEpisode(page, { version: 1, status: 'consumed' });
@@ -1217,13 +1211,11 @@ test('user cannot submit a manual preview after the stored episode becomes inval
   await expectAutomaticStatus(page, '本轮不再自动执行账户再平衡');
   await settleAccountObservations(page);
   await page.clock.runFor(32);
-  await page.locator('[data-usdt-rebalance]').click();
-  const confirm = page.getByRole('button', { name: '确认再平衡', exact: true });
-  await expect(confirm).toBeVisible();
+  await expect(page.locator('[data-usdt-rebalance]')).toBeVisible();
 
-  // When the stored record becomes invalid before the user confirms.
+  // When the stored record becomes invalid before the user clicks.
   await seedRawEpisode(page, 'fixture-account', '{"version":1,"status":"unknown"}');
-  await confirm.click();
+  await page.locator('[data-usdt-rebalance]').click();
 
   // Then the damaged record is reported and kept instead of being overwritten by a transfer.
   await expect(page.locator('#jh-binance-ladder-status')).toHaveText('账户再平衡失败 · 自动再平衡记录无效');

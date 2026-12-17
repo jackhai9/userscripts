@@ -49,8 +49,8 @@ or operate a live trading account while reviewing.
   symbol, and rules-not-ready refuses to submit;
 - DOM automation is scoped to the correct account/orderbook region and reacquires
   nodes after host replacement;
-- live UI changes have current DOM/source evidence, do not auto-confirm destructive
-  dialogs, preserve the user's page state, and never cancel unrelated orders;
+- live UI changes have current DOM/source evidence, auto-confirm only the dialogs listed
+  under *One-Step Actions* in the development manual, preserve the user's page state, and never cancel unrelated orders;
 - ladder replacement is current-symbol, same-direction, and basic-order only;
 - running controls are single-flight and hot paths avoid unbounded full-page scans.
   Read the UI automation manual for selector, CDP, and live-capture details.

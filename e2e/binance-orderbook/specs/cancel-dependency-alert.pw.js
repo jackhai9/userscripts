@@ -30,8 +30,6 @@ async function changeNativePrompt(page, text, title = null) {
 for (const [text, title] of [
   ['确定取消所有基础委托？'],
   ['Are you sure you want to cancel all basic orders?'],
-  ['您确定要取消 HYPEUSDT 的全部 1 个未成交基础订单吗？', '取消全部 HYPEUSDT 基础订单'],
-  ['Are you sure you want to cancel all 1 Basic open orders for HYPEUSDT?', 'Cancel All HYPEUSDT Basic Orders'],
 ]) {
   test(`user completes cancellation with the current basic-order prompt: ${text}`, async ({ page }) => {
     // Given the native provider uses its current Basic-order copy.
@@ -44,6 +42,26 @@ for (const [text, title] of [
     await expect(page.locator(STATUS)).toHaveText('撤单确认弹窗已打开');
     await page.locator('[data-dialog-action="confirm"]').click();
     // Then the script follows completion and produces no dependency warning.
+    await expect(page.locator(STATUS)).toHaveText('撤单已完成');
+    expect((await readFixtureState(page)).orders).toEqual([]);
+    await expect(page.locator(ALERT)).toBeHidden();
+    expect(errors).toEqual([]);
+  });
+}
+
+for (const [text, title] of [
+  ['您确定要取消 HYPEUSDT 的全部 1 个未成交基础订单吗？', '取消全部 HYPEUSDT 基础订单'],
+  ['Are you sure you want to cancel all 1 Basic open orders for HYPEUSDT?', 'Cancel All HYPEUSDT Basic Orders'],
+]) {
+  test(`user cancels with one click when the prompt names the contract: ${text}`, async ({ page }) => {
+    // Given the native provider names the contract and its Basic orders.
+    const { errors } = await openUserscriptScenario(page, createCancelScenario({
+      orders: ORDER_SETS.current, positions: POSITION_SETS.current,
+    }));
+    await changeNativePrompt(page, text, title);
+    // When the user clicks the panel's cancel button.
+    await page.locator(CANCEL).click();
+    // Then the orders are cancelled without another click or a dependency warning.
     await expect(page.locator(STATUS)).toHaveText('撤单已完成');
     expect((await readFixtureState(page)).orders).toEqual([]);
     await expect(page.locator(ALERT)).toBeHidden();

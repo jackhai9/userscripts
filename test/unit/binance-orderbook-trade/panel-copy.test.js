@@ -7,7 +7,6 @@ import {
   formatDependencyAlertTooltip,
   formatPrecisionRefreshTooltip,
   formatUsdtRebalanceAllocatedStatus,
-  formatUsdtRebalanceTargetSummary,
   formatUsdtRebalanceTooltip,
 } from '../../../src/binance-orderbook-trade/contracts/panel-copy.js';
 import {
@@ -21,35 +20,30 @@ import {
   resolveUiLocaleFromPathname,
 } from '../../../src/shared/ui-locale.js';
 
-for (const { percents, ratio, copy } of [
+for (const { ratio, copy } of [
   {
-    percents: { FUNDING: 50, MAIN: 40, UMFUTURE: 10 },
     ratio: '5:4:1',
     copy: {
       tooltip: ['将资金、现货和 U 本位账户的 USDT 按 5:4:1 分配', 'Allocate USDT across Funding, Spot, and USDⓈ-M Futures accounts at a 5:4:1 ratio'],
-      targetSummary: ['目标分配：资金 50% / 现货 40% / U本位 10%', 'Target allocation: Funding 50% / Spot 40% / USDⓈ-M Futures 10%'],
       allocated: ['USDT 已按 5:4:1 分配', 'USDT is already allocated at 5:4:1'],
     },
   },
   {
-    percents: { FUNDING: 70, MAIN: 20, UMFUTURE: 10 },
     ratio: '7:2:1',
     copy: {
       tooltip: ['将资金、现货和 U 本位账户的 USDT 按 7:2:1 分配', 'Allocate USDT across Funding, Spot, and USDⓈ-M Futures accounts at a 7:2:1 ratio'],
-      targetSummary: ['目标分配：资金 70% / 现货 20% / U本位 10%', 'Target allocation: Funding 70% / Spot 20% / USDⓈ-M Futures 10%'],
       allocated: ['USDT 已按 7:2:1 分配', 'USDT is already allocated at 7:2:1'],
     },
   },
 ]) {
   test(`user sees account rebalance copy for the ${ratio} allocation in both languages`, () => {
-    // Given a validated allocation and its reduced ratio label
-    const allocation = percents;
+    // Given the reduced label of a validated allocation
+    const label = ratio;
 
-    // When the rebalance tooltip, dialog summary, and balanced status are built
+    // When the rebalance tooltip and balanced status are built
     const built = {
-      tooltip: formatUsdtRebalanceTooltip(ratio),
-      targetSummary: formatUsdtRebalanceTargetSummary(allocation),
-      allocated: formatUsdtRebalanceAllocatedStatus(ratio),
+      tooltip: formatUsdtRebalanceTooltip(label),
+      allocated: formatUsdtRebalanceAllocatedStatus(label),
     };
 
     // Then each text names the same allocation in Chinese and English
@@ -83,8 +77,6 @@ test("user sees that panel copy provides complete Chinese and English values for
   }
   assert.equal(formatLocalizedText(PANEL_COPY.action.accountRebalance, UI_LOCALE_ZH_CN), '账户再平衡');
   assert.equal(formatLocalizedText(PANEL_COPY.action.accountRebalance, UI_LOCALE_EN), 'Account Rebalance');
-  assert.equal(formatLocalizedText(PANEL_COPY.rebalanceDialog.confirm, UI_LOCALE_ZH_CN), '确认再平衡');
-  assert.equal(formatLocalizedText(PANEL_COPY.rebalanceDialog.confirm, UI_LOCALE_EN), 'Confirm Rebalance');
   assert.equal(formatLocalizedText(PANEL_COPY.action.cancel, UI_LOCALE_EN), 'Cancel');
   assert.equal(formatLocalizedText(PANEL_COPY.action.closeShort, UI_LOCALE_ZH_CN), '阶梯平空');
   assert.equal(formatLocalizedText(PANEL_COPY.action.closeShort, UI_LOCALE_EN), 'Close Short');

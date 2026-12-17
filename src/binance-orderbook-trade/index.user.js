@@ -3,7 +3,7 @@
 // @namespace    binance.orderbook.trade
 // @icon         data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2064%2064%22%3E%3Crect%20width%3D%2264%22%20height%3D%2264%22%20rx%3D%2214%22%20fill%3D%22%23f0b90b%22%2F%3E%3Ctext%20x%3D%2232%22%20y%3D%2249%22%20text-anchor%3D%22middle%22%20font-family%3D%22Arial%2C%20sans-serif%22%20font-size%3D%2242%22%20font-weight%3D%22800%22%20fill%3D%22%23111827%22%3EJ%3C%2Ftext%3E%3C%2Fsvg%3E
 // @icon64       data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2064%2064%22%3E%3Crect%20width%3D%2264%22%20height%3D%2264%22%20rx%3D%2214%22%20fill%3D%22%23f0b90b%22%2F%3E%3Ctext%20x%3D%2232%22%20y%3D%2249%22%20text-anchor%3D%22middle%22%20font-family%3D%22Arial%2C%20sans-serif%22%20font-size%3D%2242%22%20font-weight%3D%22800%22%20fill%3D%22%23111827%22%3EJ%3C%2Ftext%3E%3C%2Fsvg%3E
-// @version      2.7.309
+// @version      2.7.310
 // @author       jackhai9
 // @description  单击订单簿价格，按当前开仓/平仓 tab 自动填数量并执行下单，内置数量倍率面板
 // @match        https://www.binance.com/*/futures/*
@@ -50,7 +50,6 @@ import {
   formatDependencyAlertTooltip,
   formatPrecisionRefreshTooltip,
   formatUsdtRebalanceAllocatedStatus,
-  formatUsdtRebalanceTargetSummary,
   formatUsdtRebalanceTooltip,
 } from './contracts/panel-copy.js';
 import {
@@ -306,7 +305,6 @@ import {
   getBinanceChartOrdersTarget as getBinanceChartOrdersTargetDom,
 } from './dom/chart-orders.js';
 import { buildLegendChartUrl, removeLegendLink, syncLegendLink } from './dom/legend-link.js';
-import { showUsdtRebalanceDialog } from './dom/usdt-rebalance-dialog.js';
 import { createPanelPlacementObserver } from './dom/panel-placement-observer.js';
 import { installChartWriteFilter } from './chart-storage/install.js';
 import { installOrderSoundScope } from './order-sound/install.js';
@@ -501,6 +499,8 @@ const hasCancellationAccountStream = installOrderSoundScope(
   const CANCEL_OPEN_ORDERS_CLEAR_SETTLE_MS = 1200;
   const ROW_CANCEL_DIALOG_CLOSE_TIMEOUT_MS = 60000;
   const CANCEL_DIALOG_DISCOVERY_TIMEOUT_MS = 1800;
+  const CANCEL_DIALOG_VISIBLE_POLL_MS = 25;
+  const AUTO_CONFIRM_CLICK_GUARD_MS = 1000;
   const CANCEL_NO_ORDERS_FEEDBACK_MS = 600;
   const CHART_ORDERS_MENU_TIMEOUT_MS = 1800;
   const CHART_ORDERS_MENU_POLL_MS = 50;
@@ -530,7 +530,6 @@ const hasCancellationAccountStream = installOrderSoundScope(
   const USDT_REBALANCE_RATIO = formatUsdtRebalanceRatio(USDT_REBALANCE_TARGET_PERCENTS);
   const USDT_REBALANCE_COPY = Object.freeze({
     allocated: formatUsdtRebalanceAllocatedStatus(USDT_REBALANCE_RATIO),
-    targetSummary: formatUsdtRebalanceTargetSummary(USDT_REBALANCE_TARGET_PERCENTS),
     tooltip: formatUsdtRebalanceTooltip(USDT_REBALANCE_RATIO),
   });
   const LADDER_OPEN_QTY_READY_TIMEOUT_MS = 1200;
@@ -637,6 +636,7 @@ const hasCancellationAccountStream = installOrderSoundScope(
   let activeContinuousLadderRoundProgress = null;
   let activeLadderPanelContext = null;
   let cancelCurrentSymbolOpenOrdersTask = null;
+  let orderbookClicksIgnoredUntil = 0;
   let cancelCurrentSymbolOpenOrdersBlocksLadderActions = false;
   let cancelNoOrdersFeedbackActive = false;
   let cancelNoOrdersFeedbackTimer = 0;
@@ -1205,7 +1205,6 @@ const hasCancellationAccountStream = installOrderSoundScope(
     ['阶梯任务运行中，请先停止阶梯挂单', 'A ladder task is running; stop it first'],
     ['连续交易运行中，请先停止阶梯挂单', 'Continuous trading is running; stop it first'],
     ['正在读取账户再平衡计划', 'Loading account rebalance plan'],
-    ['账户再平衡已取消', 'Account rebalance cancelled'],
     ['已全部平仓', 'All positions closed'],
     ['空闲', 'Idle'],
     ['单击下单未执行：交易对正在切换', 'Single order not placed: symbol is changing'],
@@ -2084,6 +2083,12 @@ const hasCancellationAccountStream = installOrderSoundScope(
       failed: () => ui(TRANSFER_DIALOG_COPY.failed),
     },
     onContractBreak: reportDependencyBreak('transfer-dialog'),
+    runTransfer: (operation) => withAccountOperationLock('shared', operation),
+    onAutoConfirmed: ignoreOrderbookClicksAfterAutoConfirm,
+    onUnknownTransfer: () => setLadderStatus(localizedText(
+      '划转结果未知，请核对余额；下次打开划转不会自动确认',
+      'Transfer result unknown; check the balances. The next transfer will not be confirmed automatically',
+    )),
     onError: (error) => {
       err('划转金额未自动填写:', error);
       // A running trade keeps its own status row; the reason stays in DevTools.
@@ -6447,9 +6452,19 @@ const hasCancellationAccountStream = installOrderSoundScope(
     };
   }
 
-  async function waitForBinanceCancelAllDialogDecision(watcher, lifecycleSignal, onDialogSeen) {
+  /** A habitual click on a dialog that has just closed by itself would otherwise place an order on the price below it. */
+  function ignoreOrderbookClicksAfterAutoConfirm() {
+    orderbookClicksIgnoredUntil = performance.now() + AUTO_CONFIRM_CLICK_GUARD_MS;
+  }
+
+  /**
+   * With `autoConfirm`, a question that names `symbol` and its Basic orders is confirmed once for the user.
+   * Any other recognized question stays manual, because only the page filter would define its scope.
+   */
+  async function waitForBinanceCancelAllDialogDecision(watcher, lifecycleSignal, onDialogSeen, { symbol, autoConfirm }) {
     const discoveryDeadline = Date.now() + CANCEL_DIALOG_DISCOVERY_TIMEOUT_MS;
     let reportedDialog = false;
+    let autoConfirmed = false;
     while (true) {
       const observedVersion = watcher.dialogSignal.version;
       if (lifecycleSignal.aborted) return { status: 'aborted' };
@@ -6459,7 +6474,17 @@ const hasCancellationAccountStream = installOrderSoundScope(
         watcher.seenDialog = true;
         if (!reportedDialog) {
           reportedDialog = true;
-          onDialogSeen();
+          onDialogSeen(autoConfirm && contract.namesContract);
+        }
+        if (autoConfirm && contract.namesContract && !autoConfirmed && watcher.action === null
+          && !contract.confirmButton.disabled && contract.confirmButton.getAttribute('aria-disabled') !== 'true'
+          && isCurrentObservedSymbol(symbol)) {
+          autoConfirmed = true;
+          ignoreOrderbookClicksAfterAutoConfirm();
+          contract.confirmButton.click();
+          // The capture listener classifies this click; without that its outcome is unknown, not cancelled.
+          if (watcher.error === null && watcher.action !== 'confirmed') return { status: 'not_found' };
+          continue;
         }
       }
 
@@ -6475,7 +6500,11 @@ const hasCancellationAccountStream = installOrderSoundScope(
       const remainingDiscoveryMs = watcher.seenDialog
         ? null
         : Math.max(0, discoveryDeadline - Date.now());
-      await watcher.dialogSignal.waitForChange(observedVersion, remainingDiscoveryMs);
+      // Binance reveals the inserted dialog through CSS alone, which no mutation announces.
+      const waitMs = autoConfirm && !watcher.seenDialog
+        ? Math.min(remainingDiscoveryMs, CANCEL_DIALOG_VISIBLE_POLL_MS)
+        : remainingDiscoveryMs;
+      await watcher.dialogSignal.waitForChange(observedVersion, waitMs);
     }
   }
 
@@ -6878,7 +6907,10 @@ const hasCancellationAccountStream = installOrderSoundScope(
         dialogDecision = await waitForBinanceCancelAllDialogDecision(
           dialogDecisionWatcher.watcher,
           dialogDecisionWatcher.lifecycleSignal,
-          () => setLadderStatus(localizedText("撤单确认弹窗已打开", "Cancellation confirmation opened")),
+          (confirming) => setLadderStatus(confirming
+            ? localizedText("正在撤单", "Cancelling orders")
+            : localizedText("撤单确认弹窗已打开", "Cancellation confirmation opened")),
+          { symbol, autoConfirm: options?.autoConfirm === true },
         );
       } catch (error) {
         restoreTemporaryUiState = false;
@@ -8338,41 +8370,9 @@ const hasCancellationAccountStream = installOrderSoundScope(
     return task;
   }
 
-  /** Automatic and manually confirmed rebalancing plan with the same configured allocation. */
+  /** Automatic and manual rebalancing plan with the same configured allocation. */
   function planUsdtRebalance(balances) {
     return buildUsdtRebalancePlan(balances, USDT_REBALANCE_TARGET_PERCENTS);
-  }
-
-  function buildUsdtRebalanceDialogModel(plan) {
-    const accountLabels = {
-      FUNDING: localizedText('资金', 'Funding'),
-      MAIN: localizedText('现货', 'Spot'),
-      UMFUTURE: localizedText('U本位合约', 'USDⓈ-M Futures'),
-    };
-    const accountCodes = ['FUNDING', 'MAIN', 'UMFUTURE'];
-    return {
-      title: ui(PANEL_COPY.action.accountRebalance),
-      targetSummary: ui(USDT_REBALANCE_COPY.targetSummary),
-      accountHeading: ui(PANEL_COPY.rebalanceDialog.accountHeading),
-      currentHeading: ui(PANEL_COPY.rebalanceDialog.currentHeading),
-      targetHeading: ui(PANEL_COPY.rebalanceDialog.targetHeading),
-      transferHeading: ui(PANEL_COPY.rebalanceDialog.transferHeading),
-      balanceRows: accountCodes.map((accountCode) => ({
-        account: ui(accountLabels[accountCode]),
-        current: plan.before[accountCode],
-        target: plan.targets[accountCode],
-      })),
-      transferRows: plan.transfers.map((transfer) => ({
-        route: `${ui(accountLabels[transfer.from])} → ${ui(accountLabels[transfer.to])}`,
-        amount: `${transfer.amount} USDT`,
-      })),
-      question: ui(localizedText(
-        `确认执行 ${plan.transfers.length} 笔划转？`,
-        `Confirm ${plan.transfers.length} transfer${plan.transfers.length === 1 ? '' : 's'}?`,
-      )),
-      cancelLabel: ui(PANEL_COPY.rebalanceDialog.cancel),
-      confirmLabel: ui(PANEL_COPY.rebalanceDialog.confirm),
-    };
   }
 
   async function submitUsdtRebalanceTransfer(transfer) {
@@ -8399,31 +8399,23 @@ const hasCancellationAccountStream = installOrderSoundScope(
     }
   }
 
+  /** Runs on the click itself: the plan is read and executed under one exclusive lock, as on the automatic path. */
   async function runUsdtRebalance() {
-    let plan = null;
     setLadderStatus(localizedText("正在读取账户再平衡计划", "Loading account rebalance plan"));
+    let plan = null;
     try {
-      const previewAccountKey = await readUsdtRebalanceAccountKey();
-      assertNoScriptTradingTask();
-      await assertUsdtRebalanceTradingState();
-      assertNoScriptTradingTask();
-      const initialBalances = await readCurrentUsdtRebalanceBalances();
-      plan = planUsdtRebalance(initialBalances);
-      if (plan.transfers.length === 0) {
-        usdtRebalanceEligible = false;
-        setLadderStatus(USDT_REBALANCE_COPY.allocated);
-        return { status: 'already_balanced', plan };
-      }
-      if (!await showUsdtRebalanceDialog(document, buildUsdtRebalanceDialogModel(plan))) {
-        setLadderStatus(localizedText("账户再平衡已取消", "Account rebalance cancelled"));
-        return { status: 'cancelled', plan };
-      }
-
       return await withAccountOperationLock('exclusive', async () => {
         const accountKey = await readUsdtRebalanceAccountKey();
-        if (accountKey !== previewAccountKey) throw new Error('Account identity changed after confirmation');
         // A damaged stored episode is reported instead of being overwritten by the transfer.
         readUsdtRebalanceEpisode(accountKey);
+        assertNoScriptTradingTask();
+        await assertUsdtRebalanceTradingState({ allowHidden: true });
+        plan = planUsdtRebalance(await readCurrentUsdtRebalanceBalances());
+        if (plan.transfers.length === 0) {
+          usdtRebalanceEligible = false;
+          setLadderStatus(USDT_REBALANCE_COPY.allocated);
+          return { status: 'already_balanced', plan };
+        }
         return executeUsdtRebalancePlan(plan, accountKey, { allowHidden: true });
       });
     } catch (error) {
@@ -9970,7 +9962,7 @@ const hasCancellationAccountStream = installOrderSoundScope(
       const cancelSymbolBtn = target.closest('[data-ladder-cancel-symbol]');
       if (cancelSymbolBtn) {
         if (cancelSymbolBtn.disabled || cancelSymbolBtn.getAttribute('aria-disabled') === 'true') return;
-        cancelCurrentSymbolOpenOrders();
+        cancelCurrentSymbolOpenOrders({ autoConfirm: event.isTrusted });
         return;
       }
       const rebalanceBtn = target.closest('[data-usdt-rebalance]');
@@ -10460,6 +10452,10 @@ const hasCancellationAccountStream = installOrderSoundScope(
       if (!priceNode) return;
       // 忽略脚本触发的程序化 click，避免日志噪音
       if (!e.isTrusted) return;
+      if (performance.now() < orderbookClicksIgnoredUntil) {
+        setLadderStatus(localizedText("单击下单未执行：确认弹窗刚自动关闭", "Single order not placed: a dialog was just confirmed automatically"));
+        return;
+      }
       const clickedSymbol = getCurrentSymbol();
       if (!isCurrentObservedSymbol(clickedSymbol)) {
         warn('交易对正在切换，已忽略本次点击');

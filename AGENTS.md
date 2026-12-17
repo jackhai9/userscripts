@@ -75,8 +75,10 @@
 - Binance quantity and trading rules use the current symbol and mode. Before
   changing page automation, collect current DOM/accessibility/source evidence and
   prove the smallest page-context interaction when it is directly testable.
-- Destructive Binance actions may open the native confirmation but never
-  auto-confirm it. Cancellation/replacement remains current-symbol,
+- Never auto-confirm a Binance dialog except the two the user decided on
+  (2026-12-17): current-symbol Basic cancellation and the prefilled USDT transfer,
+  under the conditions in the orderbook development manual. Another exception
+  needs the user's decision. Cancellation/replacement remains current-symbol,
   intended-direction, and basic-order scoped; restore temporary page state and
   distinguish test-owned from concurrent user orders.
 - Brooks/m3u8 state keeps the original link/index identity, uses retry-only mode

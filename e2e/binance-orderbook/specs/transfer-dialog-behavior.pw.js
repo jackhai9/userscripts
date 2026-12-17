@@ -3,7 +3,7 @@ import { createAccountRebalanceApi } from '../fixtures/account-rebalance-api.js'
 import { createTransferApi, installTransferDialogHost } from '../fixtures/transfer-dialog-host.js';
 import { REBALANCE_TARGET, allIn } from '../fixtures/usdt-allocation.js';
 import { createCancelScenario } from '../scenarios/cancel-current-symbol.js';
-import { openUserscriptScenario } from '../helpers/userscript-page.js';
+import { openUserscriptScenario, readFixtureState } from '../helpers/userscript-page.js';
 import { installScenarioClock } from '../helpers/scenario-clock.js';
 
 const DIALOG_ENDPOINTS = ['balance', 'get-asset-residual-deposit', 'transfer'];
@@ -14,7 +14,7 @@ const ALERT = '#jh-binance-dependency-alert';
  * would: the dialog's wallet read carries `includeOption`, the script's does not. The default account
  * already matches the configured allocation, so no automatic rebalance restarts a batch.
  */
-async function openTransferPage(page, balances, { accountBalances = REBALANCE_TARGET } = {}) {
+async function openTransferPage(page, balances, { accountBalances = REBALANCE_TARGET, dialog: dialogOptions = {}, sources = ['MAIN'] } = {}) {
   await installScenarioClock(page);
   const { errors } = await openUserscriptScenario(page, createCancelScenario());
   const transfers = createTransferApi({ balances });
@@ -24,18 +24,24 @@ async function openTransferPage(page, balances, { accountBalances = REBALANCE_TA
     const url = new URL(request.url());
     const body = request.postData() === null ? undefined : request.postDataJSON();
     const fromDialog = DIALOG_ENDPOINTS.includes(url.pathname.split('/').at(-1))
-      && (url.pathname.endsWith('get-asset-residual-deposit') || url.searchParams.has('includeOption') || body?.kindType?.startsWith('MAIN_'));
+      && (url.pathname.endsWith('get-asset-residual-deposit') || url.searchParams.has('includeOption') || sources.includes(body?.kindType?.split('_')[0]));
     let response;
     if (fromDialog) response = await transfers.handle({ pathname: url.pathname, body });
     else if (account.supports(url.pathname)) response = account.handle({ pathname: url.pathname, method: request.method(), body, headers: request.headers() });
     else return route.fallback();
     return route.fulfill({ status: response.status, contentType: 'application/json', body: JSON.stringify(response.body) });
   });
-  await page.evaluate(`(${installTransferDialogHost})(window)`);
+  await page.evaluate(`(${installTransferDialogHost})(window, ${JSON.stringify(dialogOptions)})`);
+  const button = page.getByTestId('orderform-transfer-button');
   const dialog = page.locator('.transfer-warp');
   return {
     account, dialog, errors, transfers,
-    open: () => page.getByTestId('orderform-transfer-button').click(),
+    /** Option/Alt+click leaves the confirmation to the user. */
+    open: () => button.click({ modifiers: ['Alt'] }),
+    /** A plain click lets the script confirm. */
+    transfer: () => button.click(),
+    sent: () => transfers.state.requests.filter(({ endpoint }) => endpoint === 'transfer').map(({ body }) => body),
+    button,
     close: () => dialog.locator('[data-close]').click(),
     source: dialog.locator('[role="combobox"]').first(),
     amount: dialog.locator('input'),
@@ -46,13 +52,14 @@ async function openTransferPage(page, balances, { accountBalances = REBALANCE_TA
 
 const FUNDED = { MAIN: '10', CARD: '100', TOPTION: '30', FUTURE: '5' };
 
-test('user transfers the same Spot part twice and only after confirming each one', async ({ page }) => {
+test('user who opens the dialog with Option transfers only after confirming each time', async ({ page }) => {
   // Given Spot holds 10 USDT.
   const host = await openTransferPage(page, FUNDED);
 
-  // When the user opens the dialog and waits.
+  // When the user opens the dialog with Option and waits.
   await host.open();
   await expect(host.amount).toHaveValue('2');
+  await page.clock.runFor(6000);
 
   // Then nothing is sent until the user confirms.
   expect(host.transfers.count('transfer')).toBe(0);
@@ -151,5 +158,183 @@ test('user starts new parts after the account rebalance moved the funds', async 
 
   // Then Spot restarts from its present 8 USDT.
   await expect(host.amount).toHaveValue('1.6');
+  expect(host.errors).toEqual([]);
+});
+
+const CLOSES = { dialog: { afterTransfer: 'close' } };
+const SPOT_PART = { asset: 'USDT', amount: '2', kindType: 'MAIN_FUTURE' };
+const STATUS = '#jh-binance-ladder-status';
+
+test('user transfers one part per click without confirming', async ({ page }) => {
+  // Given Spot holds 10 USDT and Binance closes the dialog after a transfer.
+  const host = await openTransferPage(page, FUNDED, CLOSES);
+
+  // When the user clicks the transfer button twice, waiting for each transfer.
+  for (const parts of [1, 2]) {
+    await host.transfer();
+    await expect(host.dialog).toHaveCount(0);
+    expect(host.sent()).toHaveLength(parts);
+  }
+
+  // Then each click moved one equal part and nothing else.
+  await page.clock.runFor(10_000);
+  expect(host.sent()).toEqual([SPOT_PART, SPOT_PART]);
+  await expect(page.locator(ALERT)).toBeHidden();
+  expect(host.errors).toEqual([]);
+});
+
+test('user with an empty Spot account transfers one tenth of Funding with one click', async ({ page }) => {
+  // Given only Funding can pay, and Binance keeps the dialog open after a transfer.
+  const host = await openTransferPage(page, { ...FUNDED, MAIN: null }, { sources: ['CARD'] });
+
+  // When the user clicks the transfer button and the balances refresh afterwards.
+  await host.transfer();
+  await expect.poll(host.sent).toEqual([{ asset: 'USDT', amount: '10', kindType: 'CARD_FUTURE' }]);
+  await page.clock.runFor(10_000);
+
+  // Then the open dialog does not transfer again.
+  await expect(host.available).toHaveText('90 USDT');
+  await expect(host.amount).toHaveValue('');
+  expect(host.sent()).toHaveLength(1);
+  expect(host.errors).toEqual([]);
+});
+
+for (const [reason, act] of [
+  ['presses a key', (page) => page.keyboard.press('Shift')],
+  ['presses the mouse', (page) => page.mouse.click(5, 400)],
+  ['waits longer than 20 seconds', (page) => page.clock.runFor(20_001)],
+]) {
+  test(`user who ${reason} while the balance loads confirms by hand`, async ({ page }) => {
+    // Given a transfer whose balance is still loading.
+    const host = await openTransferPage(page, FUNDED);
+    const release = host.transfers.hold('balance');
+    await host.transfer();
+    await expect(host.available).toHaveAttribute('data-jh-transfer-notice', '加载中…');
+
+    // When that happens before the balance arrives.
+    await act(page);
+    release();
+    await expect(host.amount).toHaveValue('2');
+    await page.clock.runFor(6000);
+
+    // Then the filled amount waits for the user without an alert.
+    expect(host.sent()).toEqual([]);
+    await expect(page.locator(ALERT)).toBeHidden();
+    await host.dialog.locator('[data-confirm]').click();
+    await expect.poll(host.sent).toEqual([SPOT_PART]);
+    expect(host.errors).toEqual([]);
+  });
+}
+
+test('user confirms by hand when the transfer button was clicked by a script', async ({ page }) => {
+  // Given a funded Spot account.
+  const host = await openTransferPage(page, FUNDED);
+
+  // When page code clicks the transfer button.
+  await host.button.evaluate((button) => button.click());
+  await expect(host.amount).toHaveValue('2');
+  await page.clock.runFor(6000);
+
+  // Then nothing is sent.
+  expect(host.sent()).toEqual([]);
+  expect(host.errors).toEqual([]);
+});
+
+test('user confirms by hand while another tab rebalances the account', async ({ page }) => {
+  // Given another rebalance holds the account lock.
+  const host = await openTransferPage(page, FUNDED);
+  await page.evaluate(() => new Promise((ready) => {
+    void navigator.locks.request('userscripts:usdt-account-operation:v1', () => { ready(); return new Promise(() => {}); });
+  }));
+
+  // When the user clicks the transfer button.
+  await host.transfer();
+
+  // Then the amount is filled in, the reason is shown and nothing is sent.
+  await expect(page.locator(STATUS)).toHaveText('账户操作已阻止：其他标签页正在划转资金');
+  await expect(host.amount).toHaveValue('2');
+  await page.clock.runFor(6000);
+  expect(host.sent()).toEqual([]);
+  expect(host.errors).toEqual([]);
+});
+
+test('user can transfer again with one click after Binance rejected a transfer', async ({ page }) => {
+  // Given Binance rejects the first transfer.
+  const host = await openTransferPage(page, FUNDED);
+  host.transfers.failNext('transfer', { status: 200, body: { success: false, message: 'denied' } });
+  await host.transfer();
+  await expect.poll(() => host.sent().length).toBe(1);
+  await page.clock.runFor(6000);
+
+  // When the user closes the dialog and clicks the transfer button again.
+  expect(host.sent()).toHaveLength(1);
+  await host.close();
+  await host.transfer();
+
+  // Then the second click transfers.
+  await expect.poll(host.sent).toEqual([SPOT_PART, SPOT_PART]);
+  expect(host.errors).toEqual([]);
+});
+
+test('user confirms the next transfer by hand after one with an unknown result', async ({ page }) => {
+  // Given the server fails after it may have accepted the first transfer.
+  const host = await openTransferPage(page, FUNDED);
+  host.transfers.failNext('transfer', { status: 502, body: {} });
+  await host.transfer();
+  await expect(page.locator(STATUS)).toHaveText('划转结果未知，请核对余额；下次打开划转不会自动确认');
+  await host.close();
+
+  // When the user clicks the transfer button again.
+  await host.transfer();
+  await expect(host.amount).toHaveValue('2');
+  await page.clock.runFor(6000);
+
+  // Then that opening waits for the user.
+  expect(host.sent()).toHaveLength(1);
+
+  // When the user closes it and clicks once more.
+  await host.close();
+  await host.transfer();
+
+  // Then transfers are confirmed automatically again.
+  await expect.poll(() => host.sent().length).toBe(2);
+});
+
+for (const [confirm, reason] of [
+  ['wrong-amount', '自动确认的划转请求'],
+  ['never-active', '确认按钮'],
+  ['renamed', '确认按钮'],
+  ['dead', '自动确认的划转请求'],
+]) {
+  test(`user sees an alert and no transfer leaves the page when the confirm button is ${confirm}`, async ({ page }) => {
+    // Given Binance changed how its confirm button works.
+    const host = await openTransferPage(page, FUNDED, { dialog: { confirm } });
+
+    // When the user clicks the transfer button and the grace period passes.
+    await host.transfer();
+    await expect(host.dialog).toBeVisible();
+    await page.clock.runFor(6000);
+
+    // Then the changed part is named and nothing was sent.
+    await expect(page.locator(ALERT)).toBeVisible();
+    await expect(page.locator(ALERT)).toHaveAttribute('title', new RegExp(reason));
+    expect(host.sent()).toEqual([]);
+    expect(host.errors).toEqual([]);
+  });
+}
+
+test('user who still clicks where the confirm button was does not place an order after a transfer', async ({ page }) => {
+  // Given a transfer that closed its dialog.
+  const host = await openTransferPage(page, FUNDED, CLOSES);
+  await page.evaluate(() => { const frozen = performance.now(); performance.now = () => frozen; });
+  await host.transfer();
+  await expect(host.dialog).toHaveCount(0);
+
+  // When the next click lands on an orderbook price.
+  await page.locator('#futuresOrderbook .bid-light.emit-price').first().click();
+
+  // Then no order is sent and the panel says why.
+  await expect(page.locator(STATUS)).toHaveText('单击下单未执行：确认弹窗刚自动关闭');
+  expect((await readFixtureState(page)).events.filter(({ type }) => type === 'order-submitted')).toEqual([]);
   expect(host.errors).toEqual([]);
 });

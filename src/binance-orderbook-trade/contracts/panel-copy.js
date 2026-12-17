@@ -68,14 +68,6 @@ export const PANEL_COPY = Object.freeze({
     decrementMultiplier: localizedText('减少倍数', 'Decrease multiplier'),
     incrementMultiplier: localizedText('增加倍数', 'Increase multiplier'),
   }),
-  rebalanceDialog: freezeCopy({
-    accountHeading: localizedText('账户', 'Account'),
-    currentHeading: localizedText('当前 (USDT)', 'Current (USDT)'),
-    targetHeading: localizedText('目标 (USDT)', 'Target (USDT)'),
-    transferHeading: localizedText('划转计划', 'Transfer Plan'),
-    cancel: localizedText('取消', 'Cancel'),
-    confirm: localizedText('确认再平衡', 'Confirm Rebalance'),
-  }),
   automaticRebalance: freezeCopy({
     waitingForFlat: localizedText('自动再平衡：等待账户持续无持仓、无挂单', 'Automatic USDT transfer: waiting for stable flat account'),
     waitingForAccess: localizedText('自动再平衡：等待账户操作完成', 'Automatic USDT transfer: waiting for account access'),
@@ -100,7 +92,6 @@ export const PANEL_COPY = Object.freeze({
     tradingTaskRunning: localizedText('当前仍有交易任务运行', 'A trading task is still running'),
     identityUnverified: localizedText('账户身份或模式不受支持或尚未核实', 'Unsupported or unverified account identity'),
     identityChanged: localizedText('账户身份已变化', 'Account identity changed'),
-    identityChangedAfterConfirmation: localizedText('确认后账户身份已变化', 'Account identity changed after confirmation'),
     flatRequired: localizedText('全账户持仓和当前委托必须为零', 'Account-wide positions and open orders must be zero'),
     accountNotFlat: localizedText('全账户仍有持仓或当前委托', 'Positions or open orders still exist in the account'),
     invalidRecord: localizedText('自动再平衡记录无效', 'Invalid automatic rebalance episode'),
@@ -153,13 +144,6 @@ export function formatUsdtRebalanceTooltip(ratio) {
   return localizedText(
     `将资金、现货和 U 本位账户的 USDT 按 ${ratio} 分配`,
     `Allocate USDT across Funding, Spot, and USDⓈ-M Futures accounts at a ${ratio} ratio`,
-  );
-}
-
-export function formatUsdtRebalanceTargetSummary(percents) {
-  return localizedText(
-    `目标分配：资金 ${percents.FUNDING}% / 现货 ${percents.MAIN}% / U本位 ${percents.UMFUTURE}%`,
-    `Target allocation: Funding ${percents.FUNDING}% / Spot ${percents.MAIN}% / USDⓈ-M Futures ${percents.UMFUTURE}%`,
   );
 }
 
@@ -275,8 +259,8 @@ const DEPENDENCY_AREAS = Object.freeze({
   'transfer-dialog': Object.freeze({
     label: localizedText('划转弹窗辅助', 'Transfer dialog assistant'),
     consequence: localizedText(
-      '不会自动选择账户和填写金额，币安原生划转仍可手动使用；划转前请核对账户和金额',
-      "the source account and amount are not filled in; Binance's own transfer dialog still works by hand. Check the account and amount before transferring",
+      '不会自动选择账户、填写金额或确认，币安原生划转仍可手动使用；划转前请核对账户和金额',
+      "the source account and amount are not filled in or confirmed; Binance's own transfer dialog still works by hand. Check the account and amount before transferring",
     ),
     reasons: Object.freeze({
       'dialog-request': localizedText('弹窗余额请求', 'dialog balance request'),
@@ -285,6 +269,8 @@ const DEPENDENCY_AREAS = Object.freeze({
       'available-balance': localizedText('可用资产显示', 'available balance display'),
       'source-select': localizedText('转出账户选择', 'source account selection'),
       'amount-input': localizedText('金额输入框', 'amount input'),
+      'confirm-button': localizedText('确认按钮', 'confirm button'),
+      'confirm-request': localizedText('自动确认的划转请求', 'automatically confirmed transfer request'),
     }),
   }),
 });

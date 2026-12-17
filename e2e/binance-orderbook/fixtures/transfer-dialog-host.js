@@ -5,8 +5,10 @@
  * Modeled behavior: the available balance starts at `0` and is min(free, deposit limit), recomputed
  * after each wallet read and source change with only the latest computation applied; every
  * computation asks for the limit again once the Futures wallet lists USDT; a failed limit counts as
- * zero; switching the source keeps the typed amount; a successful transfer clears the amount first
- * and refreshes the wallets 1.5 s later. The dialog first renders inline; about 10 ms later Binance
+ * zero; switching the source keeps the typed amount; a transfer clears the amount whatever its result
+ * and refreshes the wallets 1.5 s later. The confirm button is inactive until an amount is committed
+ * and ignores clicks while a transfer runs. After a success the host page closes the dialog (reported
+ * by the user on 2026-12-17); `afterTransfer: 'stay'` keeps it open. The dialog first renders inline; about 10 ms later Binance
  * removes it and mounts another one under `<body>`. Each computes on its own, and one wallet request
  * serves both. On the first opening after a page load the coin field stays empty until the asset list
  * arrives (about 1.4 s, observed live on 2026-12-17); `coins: 'pending'` models it until `loadCoins()`.
@@ -14,7 +16,7 @@
  * not activated; that happened 4-6 ms after the response (observed live on 2026-12-17).
  * `sources: 'inactive'` models options that never become selectable.
  */
-export function installTransferDialogHost(view, { labels = 'zh', to = 'FUTURE', structure = 'current', coins = 'loaded', sources = 'activated' } = {}) {
+export function installTransferDialogHost(view, { labels = 'zh', to = 'FUTURE', structure = 'current', coins = 'loaded', sources = 'activated', afterTransfer = 'stay', confirm: confirmMode = 'current' } = {}) {
   const { document } = view;
   const NAMES = {
     zh: { SAVING: '理财账户', MAIN: '现货', CARD: '资金账户', TOPTION: '期权账户', FUTURE: 'U本位合约账户' },
@@ -83,7 +85,7 @@ export function installTransferDialogHost(view, { labels = 'zh', to = 'FUTURE', 
         <div class="bn-formItem transfer-coin_single-formItem"><label>币种</label><div class="bn-select"><div class="bn-select-field" role="combobox" aria-label="Select an option"><div class="bn-select-field-input">${coinsLoaded ? COIN : ''}</div></div></div></div>
         <div class="${structure === 'renamed-amount' ? 'renamed-amount' : 'transfer-amount-input'} bn-textField"><input class="bn-textField-input" value=""><button type="button" data-max>最大</button></div>
         <div class="flex-align typography-body3 mt-8"><div class="transfer-available-tooltips-wrap"><span class="transfer-available-label">可用资产</span></div><span class="color-t_primary" data-available>0 USDT</span></div>
-      </div><div class="bn-modal-footer"><button type="button" data-confirm aria-disabled="true">确认</button></div></div>`;
+      </div><div class="bn-modal-footer"><button type="button" class="${confirmMode === 'renamed' ? 'renamed-button' : 'bn-button bn-button__primary'}" data-confirm aria-disabled="true">确认</button></div></div>`;
     const wrapper = document.createElement('div');
     wrapper.className = '_CWC';
     wrapper.append(dialog);
@@ -91,7 +93,11 @@ export function installTransferDialogHost(view, { labels = 'zh', to = 'FUTURE', 
     const input = dialog.querySelector('input');
     const confirm = dialog.querySelector('[data-confirm]');
     const available = dialog.querySelector('[data-available]').firstChild;
-    const syncConfirm = () => confirm.setAttribute('aria-disabled', String(!(Number(input.value) > 0)));
+    const syncConfirm = () => {
+      if (Number(input.value) > 0 && confirmMode !== 'never-active') confirm.removeAttribute('aria-disabled');
+      else confirm.setAttribute('aria-disabled', 'true');
+    };
+    let sending = false;
 
     async function compute() {
       const current = ++sequence;
@@ -120,10 +126,14 @@ export function installTransferDialogHost(view, { labels = 'zh', to = 'FUTURE', 
     input.addEventListener('input', syncConfirm);
     dialog.querySelector('[data-close]').addEventListener('click', () => wrapper.remove());
     confirm.addEventListener('click', async () => {
-      if (confirm.getAttribute('aria-disabled') === 'true') return;
-      await post(TRANSFER, { asset: 'USDT', amount: input.value, kindType: `${from}_${to}` });
+      if (confirm.getAttribute('aria-disabled') === 'true' || sending || confirmMode === 'dead') return;
+      sending = true;
+      const amount = confirmMode === 'wrong-amount' ? String(Number(input.value) * 2) : input.value;
+      const succeeded = await post(TRANSFER, { asset: 'USDT', amount, kindType: `${from}_${to}` }).then(() => true, () => false);
+      sending = false;
       input.value = '';
       syncConfirm();
+      if (succeeded && afterTransfer === 'close') wrapper.remove();
       view.setTimeout(() => readWallets().then(compute), 1500);
     });
     void walletRead().then(compute);

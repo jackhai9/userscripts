@@ -440,7 +440,7 @@ deadline. This means tracking failed, not that Binance failed to cancel orders:
 the user may already have confirmed the native dialog. Report an unknown result
 and ask the user to check open orders. Invalid action structure retains the
 existing refusal to handle the dialog. Neither condition retries cancellation,
-automatically confirms a dialog, or infers success from an empty order list.
+confirms the dialog, or infers success from an empty order list.
 
 Both failures report to the persistent dependency alert under `cancel-dialog`,
 once per reason per page. The tooltip distinguishes `dialog-not-observed` from
@@ -831,16 +831,28 @@ Live DOM/source evidence, DevTools prototypes, state-based browser validation,
 and the evidence report contract are owned by
 `docs/binance-orderbook-trade-ui-automation.md`.
 
-Do not auto-confirm destructive Binance dialogs. The script may open Binance's native cancel confirmation, but final confirmation remains manual.
+### One-Step Actions
 
-USDT account rebalancing has automatic and manually confirmed paths that share the same full-allocation planner. The inline `账户再平衡` action becomes available only after the account-order widget has continuously reported zero positions and zero open orders for two seconds, and a fresh all-symbol futures-position response also confirms that every position is flat. A script trade or cancel task invalidates that eligibility as soon as it holds the shared account lock; a click the lock refuses never started, so it leaves eligibility and an in-flight rebalance untouched. When a task that held the lock ends, readable zero account counters restart the same guarded eligibility window even if the counts did not change during the task or the earlier check was blocked by the running task. A refused click restarts the window only when no rebalance runs in this tab, because its task flag can still block a qualification check while its refusal is shown. A continuous session restarts this window only after the whole session ends, not between rounds. Hidden pages defer qualification until the existing visibility lifecycle observes the account again. The action opens a script-owned native `<dialog>` styled with Binance color variables; it shows current and target balances plus the exact transfer plan, focuses Cancel by default, and proceeds only after an explicit confirmation. Escape and Cancel close it without transferring funds.
+The user decided on 2026-12-17 that three actions need one click. Every other native confirmation stays manual.
+
+- **Cancel (panel).** The script confirms Binance's cancel-all dialog once when its question names the captured
+  contract and its Basic orders. The older question without a contract, a synthetic click on the panel button and a
+  changed symbol leave the confirmation to the user. Because Binance reveals the inserted dialog through CSS alone,
+  the script polls its visibility every 25 ms until it is seen.
+- **Account rebalance (panel).** The click reads and executes the plan without a preview.
+- **Transfer (Binance's dialog).** The conditions are under *Native Transfer Dialog Assistant*.
+
+For one second after an automatic confirmation (for a transfer, after its success) orderbook price clicks are ignored
+with `单击下单未执行：确认弹窗刚自动关闭`: a habitual click on the vanished confirm button would otherwise place an order.
+
+USDT account rebalancing has automatic and manual paths that share the same full-allocation planner. The inline `账户再平衡` action becomes available only after the account-order widget has continuously reported zero positions and zero open orders for two seconds, and a fresh all-symbol futures-position response also confirms that every position is flat. A script trade or cancel task invalidates that eligibility as soon as it holds the shared account lock; a click the lock refuses never started, so it leaves eligibility and an in-flight rebalance untouched. When a task that held the lock ends, readable zero account counters restart the same guarded eligibility window even if the counts did not change during the task or the earlier check was blocked by the running task. A refused click restarts the window only when no rebalance runs in this tab, because its task flag can still block a qualification check while its refusal is shown. A continuous session restarts this window only after the whole session ends, not between rounds. Hidden pages defer qualification until the existing visibility lifecycle observes the account again. The action executes immediately, without a preview.
 
 Automatic rebalancing runs once per verified globally flat episode after the same
 two-second zero-counter window. Both paths allocate total available USDT to
 the whole-percent targets in `src/binance-orderbook-trade/config.js` through
 `buildUsdtRebalancePlan`. The allocation must name exactly Funding, Spot, and
 Futures with whole percentages of at least 1 that total 100; the script rejects
-any other value when it loads. The action tooltip, confirmation summary, and
+any other value when it loads. The action tooltip and
 already-balanced status derive the reduced ratio (70/20/10 is shown as 7:2:1)
 from the same configuration, so changing the allocation needs no other edit.
 Funding and Spot targets are floored to eight decimals; Futures receives the
@@ -850,8 +862,7 @@ once the account has no positions or open orders. Funding and Spot are adjusted
 even when Futures already holds its target. At most two sequential transfers
 complete the allocation, and unchanged final balances produce an empty plan for
 either entrypoint. An empty automatic plan reports that no transfer is needed;
-it does not record an automatic transfer completion. The manual action retains
-its explicit confirmation.
+it does not record an automatic transfer completion.
 Automatic qualification, waiting, progress, completion, and failure messages use
 the separate `jh-binance-auto-rebalance-status` row. It starts hidden, uses safe
 text/title updates, and retains paired Chinese/English status and progress across
@@ -898,7 +909,8 @@ clicked values in the new contract's form, and the pre-submit check refuses the 
 current-symbol orders captures the observed clicked symbol and, if the page changed
 contract before the grant, refuses with `撤单未执行：交易对已变化…` before switching tabs,
 filters, or opening the native dialog.
-Native Binance actions,
+A native transfer that the script confirms holds the lock in shared mode until its result is known.
+Other native Binance actions,
 other browsers, and devices are outside this script lock's scope.
 
 Inside the lock, the script reads `/bapi/accounts/v1/private/account/user/base-detail`
@@ -975,16 +987,15 @@ marks a refused click. Ordinary
 USD-M symbol pages with no query parameters alone qualify. Any query, including
 the native copy-trading `cl=public` / `cl=private` modes, prevents automatic
 qualification before identity is requested.
-A stored record that becomes invalid before confirmation stops the manual
+A stored record that is invalid stops the manual
 rebalance without a transfer and stays unchanged.
-The manual dialog opens before exclusive locking, and confirmed execution
-revalidates its original account identity and exact previewed balances.
+The manual action reads its identity, account state, balances and plan inside the exclusive lock.
 
 The rebalance path is pinned to the current Binance page bundle contract instead of automating the native transfer dialog. It reads Spot and Funding available USDT from `/bapi/asset/v2/private/asset-service/wallet/balance`, reads the U-M Futures transferable amount from `/bapi/futures/v1/private/future/user-data/getMaxWithdrawAmount`, and submits at most two sequential transfers through `/bapi/asset/v1/private/asset-service/wallet/transfer` with `{ asset, amount, kindType }`. Wallet rows are identified by the stable `accountType` values `MAIN`, `CARD`, and `FUTURE`; `walletName` is localized and must not be used as an identifier. The wallet read must carry Binance's own `lang` request header, which the script captures with the other page headers: as observed on 2026-12-08, the endpoint answers success without `lang` but omits `FUTURE` and every other derivative wallet, so the script refuses the read with a named missing-header error instead. The private transfer BAPI uses those same account codes; do not substitute the public SAPI names `FUNDING` or `UMFUTURE`. It does not save an API key and does not fall back to DOM clicking if this private BAPI contract changes.
 
-For manual full rebalancing, the user must approve one native confirmation that shows the current balances, configured targets, and exact transfer list. After confirmation, the script rechecks all positions, all open orders, and the exact three-account balance snapshot before every transfer. Each successful response must then be reflected by a fresh balance read before the next transfer starts. An intervening position, order, or balance change stops the task; a partial completion is reported explicitly and is never retried or rolled back automatically.
+For manual full rebalancing, one click starts the plan. The script rechecks all positions, all open orders, and the exact three-account balance snapshot before every transfer. Each successful response must then be reflected by a fresh balance read before the next transfer starts. An intervening position, order, or balance change stops the task; a partial completion is reported explicitly and is never retried or rolled back automatically. After a lost response a new click plans from the balances it then reads.
 
-Automatic rebalancing requires visibility again before each transfer. Hiding the tab after the user confirms a manual rebalance does not cancel its remaining transfers. The initial eligibility and preview still require a visible trading page; each confirmed transfer continues to require the same fresh account checks, matching balances, and current trading route while hidden.
+Automatic rebalancing requires visibility again before each transfer. Hiding the tab after the user starts a manual rebalance does not cancel it. The initial eligibility still requires a visible trading page; each transfer continues to require the same fresh account checks, matching balances, and current trading route while hidden.
 
 Ladder replacement must stay scoped and direction-aware. Automatic replacement may cancel only visible basic open-order rows for the current symbol and the same plan direction (`开多`, `开空`, `平多`, or `平空`). It must not use current-symbol cancel-all for ladder replacement, must not touch conditional/protection orders, and must retry the ladder plan only after the replacement path is validated by current DOM rows.
 
@@ -1145,7 +1156,7 @@ scope, and state-based browser evidence are specified in
 ## Native Transfer Dialog Assistant
 
 `transfer-dialog/assistant.js` assists Binance's own transfer dialog (`.bn-modal.transfer-warp`) when the
-target is USD-M Futures and the coin is USDT. It never confirms a transfer; every other route stays native.
+target is USD-M Futures and the coin is USDT. Every other route stays native.
 
 - **Balance text.** The native text starts at `0` and stays there until the dialog's requests settle, so a
   loading label covers it through a data attribute and CSS. The React-owned text is never edited.
@@ -1166,6 +1177,16 @@ target is USD-M Futures and the coin is USDT. It never confirms a transfer; ever
   expiry and shared by all tabs. It restarts when the account was emptied (read as empty, or emptied by a
   confirmed native transfer) or when its balance exceeds the initial one. The script's own rebalance drops
   the Spot and Funding entries before and after each of its transfers; Options is not part of a rebalance.
+- **Confirmation.** A plain trusted click on the order form's transfer button lets that opening confirm once, if it
+  starts within 10 seconds. Option/Alt+click, another entry point or a synthetic click does not. The script clicks the
+  footer's only primary button when it filled the amount itself, the route, source, amount and available balance still
+  match, no field error is shown and Binance removed `aria-disabled` (observed right after the prefill, 2026-12-17). An
+  active button proves only that the amount reached React's state. Any trusted pointer or key press since the click, or
+  more than 20 seconds, leaves the filled dialog to the user. The click runs under the shared account lock, so a
+  rebalance in any tab blocks it. The outgoing request must equal the filled transfer or it is refused. An HTTP or
+  network failure, an unreadable response or a missing request is an unknown result: the panel asks the user to check
+  the balances, and the next plain click opens a manual dialog. The script never retries and never closes the dialog;
+  Binance closes it after a success (user report, 2026-12-17).
 - **Manual control.** A trusted use of an account, coin or amount control stops the automation for that
   opening. The amount is written at most once per opening and only after the displayed balance equals the
   value computed from the responses, because the previous source's number stays visible after a switch.
@@ -1200,7 +1221,7 @@ Run manual checks when behavior touches trading flow, DOM selectors, account ord
 - hide the page immediately after a trusted single-order price click; verify exactly one current-symbol order is submitted after the input settles
 - hold a hidden single-order draft for longer than 15 seconds, then resume the page; verify the stale clicked price is refused without a native order request
 - hide the page after one continuous-close round is acknowledged; verify the next round can start after live readiness and cooldown, then Stop while its response is pending and verify no additional order starts
-- hide the page after confirming current-symbol cancellation or a reviewed USDT rebalance; verify the original scope, manual confirmation, per-step account checks, final balance, and temporary UI restoration
+- hide the page after starting current-symbol cancellation or a USDT rebalance; verify the original scope, per-step account checks, final balance, and temporary UI restoration
 - repeat one background scenario in an actual Chrome/Tampermonkey tab and after minimizing Chrome; record the installed userscript version, hidden/frozen/discarded state, elapsed time, request count, exact exchange response, and refreshed authoritative order/account state
 - Option/Alt-click a close ladder button, confirm the next round starts only after the prior round is complete, the native close action is ready, and one full second has elapsed; change ratio, levels, row span, and precision during the wait and confirm the next plan uses the updated profile
 - change every ladder option in both tabs while holding a position, close it completely, and verify both tabs return to the values in *Ladder Defaults*
@@ -1208,8 +1229,9 @@ Run manual checks when behavior touches trading flow, DOM selectors, account ord
 - during a continuous close cooldown, make the native close action temporarily unavailable and confirm the cooldown restarts only after readiness returns; confirm Stop also aborts the cooldown immediately
 - complete multiple continuous close rounds, then stop both during a round and during cooldown; confirm every active-round status starts with `连续阶梯平多` or `连续阶梯平空` and shows completed/started rounds, live-round order ratio, cumulative confirmed submissions, and no zero-cancellation segment
 - confirm continuous close keeps the direction-specific stop button between rounds, places `等待按钮恢复` or `1s 后继续` before the progress counters, and never exposes a start button during the cooldown
-- cancel current-symbol orders, verify only Binance native confirmation opens
-- keep the native cancel-all dialog open for longer than the former decision deadline, verify the script remains in the dialog-tracking state, then cancel and confirm the original order count and temporary page state are restored
+- cancel current-symbol orders with one click; verify that only the current contract's Basic orders are cancelled and the dialog closes by itself
+- click the transfer button; verify one prefilled transfer, then Option+click it and verify that nothing is sent without a manual confirmation
+- with the static question (no contract name), keep the native cancel-all dialog open for longer than the former decision deadline, verify the script remains in the dialog-tracking state, then cancel and confirm the original order count and temporary page state are restored
 - cancel the native cancel-all dialog through its secondary button, Escape, and backdrop; verify chart and account-order UI state restores immediately without waiting for order clearing
 - reload while the native cancel-all dialog is open; verify the next page load restores the original chart OpenOrders setting from the same-tab recovery journal
 - replace close ladder orders when existing reduce-only close orders occupy the closeable quantity
@@ -1219,7 +1241,7 @@ Run manual checks when behavior touches trading flow, DOM selectors, account ord
 - verify account-orders tab and hide-other-symbol state are restored
 - verify the userscript version or live behavior after a Tampermonkey update before continuing live tests
 - hide the tab and return, then verify the panel recovers
-- switch the Binance page from Chinese to English and back without reloading; verify panel headings, controls, tooltips, current status, round/order counters, and account-rebalance confirmation switch immediately while the current task and saved profile remain unchanged
+- switch the Binance page from Chinese to English and back without reloading; verify panel headings, controls, tooltips, current status, round/order counters switch immediately while the current task and saved profile remain unchanged
 - on an English page, trigger one expected business refusal and one raw script exception; verify the business status is English while the raw exception text and Binance error code remain unchanged and copyable
 
 If a path was not manually tested, state that in the final summary.
