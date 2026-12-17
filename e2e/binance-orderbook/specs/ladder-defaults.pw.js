@@ -1,6 +1,7 @@
 import { test, expect } from '../test.js';
 import { CURRENT_SYMBOL, OTHER_SYMBOL, createCancelScenario } from '../scenarios/cancel-current-symbol.js';
 import { openUserscriptScenario, readFixtureState } from '../helpers/userscript-page.js';
+import { installScenarioClock } from '../helpers/scenario-clock.js';
 
 const LONG = { symbol: CURRENT_SYMBOL, side: 'LONG', quantity: '100' };
 const SHORT = { symbol: CURRENT_SYMBOL, side: 'SHORT', quantity: '50' };
@@ -171,5 +172,86 @@ test('user gets the close defaults back for a contract opened from another contr
   // Then the contract returns to the close defaults.
   await expectSelected(page, DEFAULTS);
   await expectNoTrading(page);
+  expect(errors).toEqual([]);
+});
+
+test('user keeps the open options chosen while a finished position waits for the running ladder', async ({ page }) => {
+  // Given changed options in both tabs and an open ladder running while the old position is confirmed closed.
+  const submitApiResponses = [{ outcome: 'success', delivery: 'manual' },
+    ...Array.from({ length: 2 }, () => ({ outcome: 'success', delivery: 'immediate' }))];
+  const host = await openClose(page, [LONG], { submitApiResponses }, { openableQuantity: '100' });
+  await expectSelected(page, DEFAULTS);
+  await choose(page, CHANGED);
+  await page.locator('[data-trade-mode="OPEN"]').click();
+  await expectSelected(page, OPEN_DEFAULTS);
+  const chosen = { taker: '20', percent: '10', levels: '3', step: '2', precision: '0.1' };
+  await choose(page, chosen);
+  await page.locator('[data-ladder-action="OPEN_LONG"]').click();
+  await expect.poll(() => host.pendingSubmitSequences()).toEqual([1]);
+  await publishPositions(page, host.scenario, []);
+
+  // When the user turns taker off for the next round before this one finishes.
+  await page.locator('[data-ladder-group="taker"][data-ladder-value="0"]').click();
+  const rechecked = page.waitForResponse(response => response.url().includes(POSITION_PATH));
+  await host.releaseSubmitResponse(1);
+  await rechecked;
+
+  // Then the open tab keeps every choice, and only the untouched close tab returns to its defaults.
+  await page.locator('[data-trade-mode="CLOSE"]').click();
+  await expectSelected(page, DEFAULTS);
+  await page.locator('[data-trade-mode="OPEN"]').click();
+  await expectSelected(page, { ...chosen, taker: '0' });
+  expect(host.errors).toEqual([]);
+});
+
+for (const problem of ['fails', 'still reports the closed position']) {
+  test(`user gets the close defaults back when the first position read ${problem}`, async ({ page }) => {
+    // Given changed close options on a held contract.
+    await installScenarioClock(page);
+    const { errors, scenario } = await openClose(page, [LONG]);
+    await expectSelected(page, DEFAULTS);
+    await choose(page, CHANGED);
+    let reads = 0;
+    await page.route('**' + POSITION_PATH, async route => {
+      reads += 1;
+      if (reads > 1) return route.fallback();
+      if (problem === 'fails') return route.abort();
+      return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({
+        success: true, data: [{ symbol: CURRENT_SYMBOL, positionSide: 'LONG', positionAmount: '100' }],
+      }) });
+    });
+
+    // When the position closes but that read is unusable, and the retry delay passes.
+    scenario.positions = [];
+    await page.evaluate(() => window.__BINANCE_FIXTURE__.setPositions([]));
+    await expect.poll(() => reads).toBe(1);
+    await expectSelected(page, CHANGED);
+    await page.clock.runFor(3500);
+
+    // Then one later read restores the defaults, and no further read follows.
+    await expectSelected(page, DEFAULTS);
+    const readsUntilRestored = reads;
+    await page.clock.runFor(10_000);
+    expect(reads).toBe(readsUntilRestored);
+    await expectNoTrading(page);
+    expect(errors).toEqual([]);
+  });
+}
+
+test('user gets the close defaults back when the page sent its first signed request late', async ({ page }) => {
+  // Given a held contract opened in the close tab, whose first signed request comes after the wait for it ended.
+  await installScenarioClock(page);
+  const { errors, scenario } = await openClose(page, [LONG], { holdBootstrap: true });
+  await page.clock.runFor(6000);
+  const checked = page.waitForResponse(response => response.url().includes(POSITION_PATH));
+  await page.evaluate(() => window.__BINANCE_FIXTURE__.sendBootstrap());
+  await checked;
+  await choose(page, CHANGED);
+
+  // When the position closes.
+  await publishPositions(page, scenario, []);
+
+  // Then the defaults return, because the position had been recorded.
+  await expectSelected(page, DEFAULTS);
   expect(errors).toEqual([]);
 });

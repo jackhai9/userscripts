@@ -3803,14 +3803,17 @@
     storage.setItem(storageKey, String(numericValue));
     return true;
   }
-  function removeSymbolOptions(storage, baseKeys, symbol) {
+  function listSymbolOptionKeys(storage, baseKeys, symbol) {
     const normalizedSymbol = String(symbol || "").toUpperCase();
     if (!normalizedSymbol) throw new Error("缺少交易对，无法恢复默认选项");
     const prefixes = baseKeys.map((baseKey) => `${baseKey}:${normalizedSymbol}:`);
-    const keys = Array.from({ length: storage.length }, (_, index) => storage.key(index));
-    for (const key of keys) {
-      if (prefixes.some((prefix) => key.startsWith(prefix))) storage.removeItem(key);
-    }
+    return Array.from({ length: storage.length }, (_, index) => storage.key(index)).filter((key) => prefixes.some((prefix) => key.startsWith(prefix)));
+  }
+  function readSymbolOptions(storage, baseKeys, symbol) {
+    return listSymbolOptionKeys(storage, baseKeys, symbol).map((key) => `${key}=${storage.getItem(key)}`).sort();
+  }
+  function removeSymbolOptions(storage, baseKeys, symbol) {
+    for (const key of listSymbolOptionKeys(storage, baseKeys, symbol)) storage.removeItem(key);
   }
   function isModeSymbolOptionStorageKey(key, baseKeys) {
     if (!key) return false;
@@ -7742,6 +7745,7 @@
   var SOURCE_SWITCH_GRACE_MS = 1e3;
   var DIALOG_REPLACE_MS = 2e3;
   var WALLET_REQUEST_GRACE_MS = 3e3;
+  var COIN_GRACE_MS = 2e4;
   async function readPayload(response) {
     if (!response.ok) throw new Error(`HTTP ${response.status}`);
     const payload = await response.json();
@@ -7773,6 +7777,7 @@
       current.observer.disconnect();
       view.clearTimeout(current.settleTimer);
       view.clearTimeout(current.walletTimer);
+      view.clearTimeout(current.coinTimer);
       document2.removeEventListener("click", current.onManual, true);
       document2.removeEventListener("input", current.onManual, true);
       if (current.available) setTransferDialogNotice(current.available, null);
@@ -7811,6 +7816,7 @@
         wallets: null,
         walletFailed: false,
         walletTimer: null,
+        coinTimer: null,
         residual: void 0,
         shared: null,
         batch: null,
@@ -7826,6 +7832,11 @@
         endSession(current);
         report("dialog-request", "the dialog sent no wallet balance request");
       }, WALLET_REQUEST_GRACE_MS);
+      current.coinTimer = view.setTimeout(() => {
+        if (!current.dialog.isConnected || readTransferDialog(current.dialog)?.coin !== null) return;
+        endSession(current);
+        report("dialog-structure", "the coin field stayed empty");
+      }, COIN_GRACE_MS);
       document2.addEventListener("click", current.onManual, true);
       document2.addEventListener("input", current.onManual, true);
       session = current;
@@ -8201,16 +8212,21 @@
       OPEN: LOCAL_LADDER_OPEN_TAKER_KEY,
       CLOSE: LOCAL_LADDER_CLOSE_TAKER_KEY
     };
-    const LADDER_OPTION_STORAGE_KEYS = [
-      LOCAL_LADDER_OPEN_TAKER_KEY,
-      LOCAL_LADDER_CLOSE_TAKER_KEY,
-      LOCAL_LADDER_OPEN_PERCENT_KEY,
-      LOCAL_LADDER_CLOSE_PERCENT_KEY,
-      LOCAL_LADDER_OPEN_LEVELS_KEY,
-      LOCAL_LADDER_CLOSE_LEVELS_KEY,
-      LOCAL_LADDER_OPEN_STEP_KEY,
-      LOCAL_LADDER_CLOSE_STEP_KEY
-    ];
+    const LADDER_MODE_OPTION_STORAGE_KEYS = {
+      OPEN: [
+        LOCAL_LADDER_OPEN_TAKER_KEY,
+        LOCAL_LADDER_OPEN_PERCENT_KEY,
+        LOCAL_LADDER_OPEN_LEVELS_KEY,
+        LOCAL_LADDER_OPEN_STEP_KEY
+      ],
+      CLOSE: [
+        LOCAL_LADDER_CLOSE_TAKER_KEY,
+        LOCAL_LADDER_CLOSE_PERCENT_KEY,
+        LOCAL_LADDER_CLOSE_LEVELS_KEY,
+        LOCAL_LADDER_CLOSE_STEP_KEY
+      ]
+    };
+    const LADDER_OPTION_STORAGE_KEYS = Object.values(LADDER_MODE_OPTION_STORAGE_KEYS).flat();
     const LOCAL_POSITION_SEEN_PREFIX = "jh_binance_position_seen";
     const LADDER_SUBMIT_START_TIMEOUT_MS = 3500;
     const LADDER_SUBMIT_RESPONSE_TIMEOUT_MS = 12e3;
@@ -8245,6 +8261,7 @@
     const USDT_REBALANCE_TIMEOUT_RETRY_MS = 3e3;
     const USDT_REBALANCE_REQUEST_TIMEOUT_MS = 5e3;
     const USDT_REBALANCE_BALANCE_POLL_MS = 1e3;
+    const POSITION_CHECK_RETRY_MS = 3e3;
     const AUTOMATIC_USDT_REBALANCE_EPISODE_PREFIX = "userscripts:automatic-usdt-rebalance:v2:";
     const TRANSFER_BATCH_PREFIX = "userscripts:transfer-batch:v1:";
     const UNREARMABLE_AUTOMATIC_USDT_REBALANCE_EPISODE = JSON.stringify({ version: 1, status: "active" });
@@ -8395,7 +8412,7 @@
     const multiplierPressFeedbackTimers = /* @__PURE__ */ new WeakMap();
     let orderbookPrecisionSelectionTask = null;
     let precisionPreferenceContext = null;
-    let ladderDefaultsPendingSymbol = null;
+    let ladderDefaultsPending = null;
     let pendingNativePrecisionChoice = null;
     let orderbookPrecisionOptionsLoadRequestedSymbol = null;
     let orderbookPrecisionOptionsLoadAttemptedSymbol = null;
@@ -9513,7 +9530,7 @@
       resolveBncHeadersReady();
       resolveBncHeadersReady = null;
       queueMicrotask(() => {
-        if (isFuturesTradingPage() && getActiveTradeMode() === "OPEN") {
+        if (isFuturesTradingPage() && (getActiveTradeMode() === "OPEN" || !autoOpenLeveragePositionCheckTask)) {
           queueAutoOpenLeveragePositionCheck("headers_ready");
         }
         if (isFuturesTradingPage() && (readAccountPositionCount() > 0 || getOpenOrdersTabCount() > 0)) {
@@ -15082,34 +15099,56 @@
       const seenKey = `${LOCAL_POSITION_SEEN_PREFIX}:${symbol}`;
       if (status === "has_position") {
         localStorage.setItem(seenKey, "1");
+        ladderDefaultsPending = null;
         return;
       }
       if (localStorage.getItem(seenKey) === null) return;
+      const pending = ladderDefaultsPending?.symbol === symbol ? ladderDefaultsPending : null;
       if (precisionRestoreBlocked()) {
-        ladderDefaultsPendingSymbol = symbol;
+        ladderDefaultsPending = {
+          symbol,
+          rechecking: false,
+          saved: pending?.saved ?? {
+            OPEN: readSavedLadderOptions(symbol, "OPEN"),
+            CLOSE: readSavedLadderOptions(symbol, "CLOSE")
+          }
+        };
         return;
       }
-      removeSymbolOptions(localStorage, LADDER_OPTION_STORAGE_KEYS, symbol);
-      for (const mode of ["OPEN", "CLOSE"]) localStorage.removeItem(precisionPreferenceKey(symbol, mode));
+      ladderDefaultsPending = null;
       localStorage.removeItem(seenKey);
       const context = currentPrecisionPreferenceContext();
-      if (context?.symbol === symbol) context.restorePending = true;
+      for (const mode of ["OPEN", "CLOSE"]) {
+        if (pending && pending.saved[mode] !== readSavedLadderOptions(symbol, mode)) continue;
+        removeSymbolOptions(localStorage, LADDER_MODE_OPTION_STORAGE_KEYS[mode], symbol);
+        localStorage.removeItem(precisionPreferenceKey(symbol, mode));
+        if (context?.symbol === symbol && context.mode === mode) context.restorePending = true;
+      }
       scheduleRenderPanel();
     }
+    function readSavedLadderOptions(symbol, mode) {
+      return JSON.stringify([
+        localStorage.getItem(precisionPreferenceKey(symbol, mode)),
+        ...readSymbolOptions(localStorage, LADDER_MODE_OPTION_STORAGE_KEYS[mode], symbol)
+      ]);
+    }
     function resumePendingLadderDefaults() {
-      if (ladderDefaultsPendingSymbol === null || precisionRestoreBlocked()) return;
-      const symbol = ladderDefaultsPendingSymbol;
-      ladderDefaultsPendingSymbol = null;
-      if (symbol === getCurrentSymbol()) queueAutoOpenLeveragePositionCheck("trading_task_finished");
+      if (ladderDefaultsPending === null || ladderDefaultsPending.rechecking || precisionRestoreBlocked()) return;
+      if (ladderDefaultsPending.symbol !== getCurrentSymbol()) {
+        ladderDefaultsPending = null;
+        return;
+      }
+      ladderDefaultsPending.rechecking = true;
+      queueAutoOpenLeveragePositionCheck("trading_task_finished");
     }
     async function runAutoOpenLeveragePositionCheck(symbol, triggerSource, resetIfFlat) {
       if (!await waitForBncHeaders(symbol)) {
         log("bapi header 尚未缓存，跳过持仓检查", symbol, triggerSource);
-        return false;
+        return true;
       }
-      if (!isCurrentObservedSymbol(symbol)) return false;
+      if (!isCurrentObservedSymbol(symbol)) return true;
       const positionState = await fetchCurrentSymbolPositionState(symbol);
-      if (!isCurrentObservedSymbol(symbol)) return false;
+      if (!isCurrentObservedSymbol(symbol)) return true;
       const observation = observeAutoOpenLeveragePositionState(
         lastObservedAccountPositionState,
         { symbol, status: positionState.status }
@@ -15119,12 +15158,21 @@
       if (positionState.status === "flat" && isStableOpenContext(symbol) && (observation.shouldReset || resetIfFlat)) {
         queueAutoOpenLeverageReset(triggerSource);
       }
-      return true;
+      return positionState.status === "flat" || readAccountPositionCount() !== 0;
+    }
+    function retryPositionCheckOnce(symbol, resetIfFlat) {
+      window.setTimeout(() => {
+        if (autoOpenLeveragePositionCheckTask || !isFuturesTradingPage() || !isCurrentObservedSymbol(symbol)) return;
+        queueAutoOpenLeveragePositionCheck("position_check_retry", { resetIfFlat, retried: true });
+      }, POSITION_CHECK_RETRY_MS);
     }
     function queueAutoOpenLeveragePositionCheck(triggerSource, options = {}) {
       const symbol = getCurrentSymbol();
       if (!isCurrentObservedSymbol(symbol)) return;
       const resetIfFlat = options.resetIfFlat === true;
+      const retryOnce = () => {
+        if (options.retried !== true) retryPositionCheckOnce(symbol, resetIfFlat);
+      };
       if (autoOpenLeveragePositionCheckTask) {
         const pending = pendingAutoOpenLeveragePositionCheck;
         pendingAutoOpenLeveragePositionCheck = {
@@ -15135,9 +15183,11 @@
         return;
       }
       let task = null;
-      task = runAutoOpenLeveragePositionCheck(symbol, triggerSource, resetIfFlat).catch((e) => {
+      task = runAutoOpenLeveragePositionCheck(symbol, triggerSource, resetIfFlat).then((settled) => {
+        if (!settled) retryOnce();
+      }).catch((e) => {
         err("自动检查当前币种持仓失败:", e);
-        return false;
+        if (e?.httpStatus === void 0 && e?.name !== "PositionPayloadContractError") retryOnce();
       }).finally(() => {
         if (autoOpenLeveragePositionCheckTask !== task) return;
         autoOpenLeveragePositionCheckTask = null;

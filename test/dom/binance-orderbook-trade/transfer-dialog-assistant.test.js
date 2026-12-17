@@ -406,3 +406,20 @@ test('user whose click came before Binance was ready sees no alert and can click
   assert.equal(page.view().amount, '2');
   assert.deepEqual([page.breaks, page.errors], [[], []]);
 });
+
+test('user sees the native balance and an alert when the coin field never fills', async () => {
+  // Given a dialog whose asset list never arrives
+  const page = openPage({ balances: FUNDED, host: { coins: 'pending' } });
+  page.open();
+  await settle();
+
+  // When the wait for it ends
+  await page.advance(19_999);
+  const waiting = page.view().notice;
+  await page.advance(1);
+
+  // Then the label goes away, the break is named, and nothing was filled in
+  assert.equal(waiting, '加载中…');
+  assert.deepEqual(page.view(), { from: '现货', available: '10 USDT', notice: null, amount: '' });
+  assert.deepEqual(page.breaks, [{ reason: 'dialog-structure', detail: 'the coin field stayed empty' }]);
+});

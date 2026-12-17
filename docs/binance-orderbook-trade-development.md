@@ -652,7 +652,7 @@ A contract without saved ladder options starts on these defaults, each tab on it
 Changes made while the contract has a position are saved as usual. Once the position
 API reports the contract flat in both directions, its saved ladder options at every
 precision and its saved precision are removed for both tabs, so the defaults apply
-again. The quantity multiplier and the direction are unchanged.
+again. The stored quantity multipliers and the direction are unchanged.
 
 - `jh_binance_position_seen:<SYMBOL>` records that the contract had a position. The flat
   check that restores the defaults removes it, so options changed while flat are kept
@@ -661,9 +661,16 @@ again. The quantity multiplier and the direction are unchanged.
   defaults at the next check of that contract on this browser.
 - The check runs when the account position count is first read or changes and when the page
   switches contract, in either trade mode. A close ladder's own position reads also set the mark.
+- A read that times out, fails on the network, or still shows a position while the native
+  counter is already zero is repeated once after 3 seconds. An HTTP error is not repeated.
 - Nothing is restored while a ladder, single-order or cancellation task runs, because an
   ordinary ladder stops when its options change. After the task the position is read
-  again: an open ladder may have built a new position, and then its options are kept.
+  again: an open ladder may have built a new position, and then its options are kept. A
+  tab whose options changed during that wait keeps all of them; the other tab restores.
+- Options, including taker, are saved per precision, so a precision without saved options
+  shows the defaults even when another precision of the contract has saved ones. The
+  quantity multiplier is also saved per precision: its stored values are untouched, but a
+  restored precision shows the multiplier saved for that precision.
 
 ## Ladder Taker Orders
 
@@ -1162,7 +1169,7 @@ The session starts at the dialog's first request, so nothing observes the page w
 Binance first renders the dialog inline and about 10 ms later replaces it with another element under `<body>`;
 one wallet request serves both, so responses belong to the opening and not to the element. On the
 first opening after a page load the coin field is empty until Binance's asset list arrives (about 1.4 s on
-2026-12-17), so an empty field waits under the loading label, while a filled field without a recognized coin
+2026-12-17), so an empty field waits under the loading label for up to 20 seconds, while a filled field without a recognized coin
 is a structure mismatch. A click before Binance connects the button opens nothing and is not reported. The
 script's own account requests are marked and bypass the assistant. Structure, label, request or balance mismatches raise
 the `transfer-dialog` dependency alert and leave the native dialog usable.

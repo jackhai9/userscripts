@@ -90,6 +90,9 @@ for (const side of ['LONG', 'SHORT']) {
 
     // When the final acknowledgement arrives without another account-counter change.
     await finishClose(page, host);
+    // Restoring the ladder defaults reads the position once after the task; only later reads are qualification.
+    await expect.poll(() => page.evaluate(symbol =>
+      localStorage.getItem('jh_binance_position_seen:' + symbol), CURRENT_SYMBOL)).toBeNull();
     let qualificationRequested = false;
     const release = Promise.withResolvers();
     await page.route(`https://www.binance.com${ACCOUNT_PATHS.positions}`, async route => {

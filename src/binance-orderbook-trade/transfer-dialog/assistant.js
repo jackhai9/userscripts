@@ -35,6 +35,8 @@ const SOURCE_SWITCH_GRACE_MS = 1000;
 const DIALOG_REPLACE_MS = 2000;
 /** The wallet request starts with the dialog, so its absence is known long before a slow response. */
 const WALLET_REQUEST_GRACE_MS = 3000;
+/** Binance's asset list normally arrives within seconds; a busy first page load can take much longer. */
+const COIN_GRACE_MS = 20_000;
 
 async function readPayload(response) {
   if (!response.ok) throw new Error(`HTTP ${response.status}`);
@@ -71,6 +73,7 @@ export function createTransferDialogAssistant({
     current.observer.disconnect();
     view.clearTimeout(current.settleTimer);
     view.clearTimeout(current.walletTimer);
+    view.clearTimeout(current.coinTimer);
     document.removeEventListener('click', current.onManual, true);
     document.removeEventListener('input', current.onManual, true);
     if (current.available) setTransferDialogNotice(current.available, null);
@@ -106,7 +109,7 @@ export function createTransferDialogAssistant({
     if (session && followDialog(session, dialog)) return session;
     const current = {
       ended: false, startedAt: view.performance.now(),
-      wallets: null, walletFailed: false, walletTimer: null, residual: undefined, shared: null,
+      wallets: null, walletFailed: false, walletTimer: null, coinTimer: null, residual: undefined, shared: null,
       batch: null, batchRequested: false,
     };
     current.onManual = (event) => {
@@ -119,6 +122,11 @@ export function createTransferDialogAssistant({
       endSession(current);
       report('dialog-request', 'the dialog sent no wallet balance request');
     }, WALLET_REQUEST_GRACE_MS);
+    current.coinTimer = view.setTimeout(() => {
+      if (!current.dialog.isConnected || readTransferDialog(current.dialog)?.coin !== null) return;
+      endSession(current);
+      report('dialog-structure', 'the coin field stayed empty');
+    }, COIN_GRACE_MS);
     document.addEventListener('click', current.onManual, true);
     document.addEventListener('input', current.onManual, true);
     session = current;

@@ -986,9 +986,11 @@ export function renderBinanceFuturesFixture(scenario) {
       renderOrderTypeTabs();
       renderTradeMode();
       renderAccountWidget();
-      window.fetch('/bapi/fixture-bootstrap', {
+      const sendBootstrap = () => window.fetch('/bapi/fixture-bootstrap', {
         headers: { csrftoken: 'fixture', lang: 'zh-CN' },
       });
+      window.__BINANCE_FIXTURE__.sendBootstrap = sendBootstrap;
+      if (!scenario.host.holdBootstrap) sendBootstrap();
     })();
   </script>
 </body>
