@@ -8,9 +8,10 @@
  * zero; switching the source keeps the typed amount; a successful transfer clears the amount first
  * and refreshes the wallets 1.5 s later. The dialog first renders inline; about 10 ms later Binance
  * removes it and mounts another one under `<body>`. Each computes on its own, and one wallet request
- * serves both.
+ * serves both. On the first opening after a page load the coin field stays empty until the asset list
+ * arrives (about 1.4 s, observed live on 2026-12-17); `coins: 'pending'` models it until `loadCoins()`.
  */
-export function installTransferDialogHost(view, { labels = 'zh', to = 'FUTURE', structure = 'current' } = {}) {
+export function installTransferDialogHost(view, { labels = 'zh', to = 'FUTURE', structure = 'current', coins = 'loaded' } = {}) {
   const { document } = view;
   const NAMES = {
     zh: { SAVING: '理财账户', MAIN: '现货', CARD: '资金账户', TOPTION: '期权账户', FUTURE: 'U本位合约账户' },
@@ -21,6 +22,8 @@ export function installTransferDialogHost(view, { labels = 'zh', to = 'FUTURE', 
   const TRANSFER = '/bapi/asset/v1/private/asset-service/wallet/transfer';
   const headers = { 'content-type': 'application/json', csrftoken: 'fixture-token', 'bnc-uuid': 'fixture-uuid', lang: 'zh-CN' };
   let wallets = null;
+  let coinsLoaded = coins === 'loaded';
+  const COIN = '<div class="transfer-coin_choice"><img alt="" class="transfer-coin_choice__icon"><span class="typography-subtitle1">USDT</span><span>USDT</span></div>';
 
   const post = async (path, body) => {
     const response = await view.fetch(path, { method: 'POST', headers, body: JSON.stringify(body) });
@@ -54,14 +57,14 @@ export function installTransferDialogHost(view, { labels = 'zh', to = 'FUTURE', 
 
   function mount(walletRead, parent) {
     const dialog = document.createElement('div');
-    dialog.className = 'bn-trans data-show bn-mask bn-modal common-widget-css_wrap transfer-warp';
+    dialog.className = 'bn-trans data-show bn-mask bn-modal common-widget-css_wrap ' + (structure === 'renamed-dialog' ? 'renamed-warp' : 'transfer-warp');
     let from = 'MAIN';
     let sequence = 0;
     dialog.innerHTML = `<div role="dialog" class="bn-modal-wrap"><div class="bn-modal-header"><button type="button" data-close>×</button></div>
       <div class="bn-modal-content transfer-content">
         <div class="transfer-wallet_content"><div class="transfer-wallet_content__select"><div>${select(from, ['SAVING', 'MAIN', 'CARD', 'TOPTION'])}</div><div>${select(to, ['SAVING', 'CARD', 'FUTURE', 'TOPTION'])}</div></div></div>
-        <div class="transfer-coin_choice"><span class="typography-subtitle1">USDT</span><span>USDT</span></div>
-        <div class="${structure === 'current' ? 'transfer-amount-input' : 'renamed-amount'} bn-textField"><input class="bn-textField-input" value=""><button type="button" data-max>最大</button></div>
+        <div class="bn-formItem transfer-coin_single-formItem"><label>币种</label><div class="bn-select"><div class="bn-select-field" role="combobox" aria-label="Select an option"><div class="bn-select-field-input">${coinsLoaded ? COIN : ''}</div></div></div></div>
+        <div class="${structure === 'renamed-amount' ? 'renamed-amount' : 'transfer-amount-input'} bn-textField"><input class="bn-textField-input" value=""><button type="button" data-max>最大</button></div>
         <div class="flex-align typography-body3 mt-8"><div class="transfer-available-tooltips-wrap"><span class="transfer-available-label">可用资产</span></div><span class="color-t_primary" data-available>0 USDT</span></div>
       </div><div class="bn-modal-footer"><button type="button" data-confirm aria-disabled="true">确认</button></div></div>`;
     const wrapper = document.createElement('div');
@@ -120,6 +123,14 @@ export function installTransferDialogHost(view, { labels = 'zh', to = 'FUTURE', 
   const inline = document.createElement('div');
   inline.dataset.inlineDialogs = '';
   document.body.append(button, inline);
+  return {
+    /** Delivers the asset list, which fills every coin field that is already shown. */
+    loadCoins(markup = COIN) {
+      coinsLoaded = true;
+      document.querySelectorAll('.transfer-coin_single-formItem .bn-select-field-input')
+        .forEach((field) => { field.innerHTML = markup; });
+    },
+  };
 }
 
 /** Answers the dialog's requests from explicit balances; `hold`, `fail` and `requests` control and record them. */

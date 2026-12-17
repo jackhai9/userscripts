@@ -167,7 +167,7 @@ test('user recovers the last open and close precision independently for each con
   const { errors } = await openUserscriptScenario(page, createCancelScenario({
     positions: [{ symbol: CURRENT_SYMBOL, side: 'LONG', quantity: '2' }],
     ui: { tradeMode: 'OPEN', orderbookPrecision: '0.1' },
-    host: { precisionOptions: options },
+    host: { precisionOptions: options, savedLadderOptions: false },
   }));
   const field = page.locator(NATIVE_ROOT_SELECTOR + ' .tick-content');
   const tab = mode => page.locator('#position-direction [data-trade-mode="' + mode + '"]');
@@ -179,7 +179,7 @@ test('user recovers the last open and close precision independently for each con
   await shortcut('1').click();
   await expect(field).toHaveText('1');
   await tab('CLOSE').click();
-  await expect(shortcut('1')).toHaveAttribute('aria-pressed', 'true');
+  await expect(field).toHaveText('0.1');
   await page.locator(NATIVE_ROOT_SELECTOR + ' .bn-select-trigger').click();
   await page.getByRole('option', { name: '10', exact: true }).click();
   await expect(field).toHaveText('10');

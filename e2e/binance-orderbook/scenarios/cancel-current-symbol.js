@@ -77,6 +77,10 @@ export function createCancelScenario(overrides = {}) {
         outcome: 'success', delivery: 'immediate',
       })),
       precisionOptions: ['0.001', '0.01', '0.1', '1'],
+      // Saved Post Only options at the displayed precision in both modes; false leaves the ladder defaults.
+      savedLadderOptions: true,
+      // true delays Binance's first authenticated request until the test calls sendBootstrap().
+      holdBootstrap: false,
       orderTypeTabs: ['LIMIT', 'MARKET', 'POST_ONLY'],
       // false renders the tabs without host commits, like a native selection that never settles.
       orderTypeTabsInteractive: true,

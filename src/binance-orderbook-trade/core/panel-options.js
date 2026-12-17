@@ -101,6 +101,24 @@ export function saveModeSymbolPrecisionNumberOption(
   return true;
 }
 
+function listSymbolOptionKeys(storage, baseKeys, symbol) {
+  const normalizedSymbol = String(symbol || '').toUpperCase();
+  if (!normalizedSymbol) throw new Error('缺少交易对，无法恢复默认选项');
+  const prefixes = baseKeys.map(baseKey => `${baseKey}:${normalizedSymbol}:`);
+  return Array.from({ length: storage.length }, (_, index) => storage.key(index))
+    .filter(key => prefixes.some(prefix => key.startsWith(prefix)));
+}
+
+/** Reads one contract's saved options at every precision as sorted `key=value` entries. */
+export function readSymbolOptions(storage, baseKeys, symbol) {
+  return listSymbolOptionKeys(storage, baseKeys, symbol).map(key => `${key}=${storage.getItem(key)}`).sort();
+}
+
+/** Removes one contract's saved options at every precision, so each reads its default again. */
+export function removeSymbolOptions(storage, baseKeys, symbol) {
+  for (const key of listSymbolOptionKeys(storage, baseKeys, symbol)) storage.removeItem(key);
+}
+
 export function isModeSymbolOptionStorageKey(key, baseKeys) {
   if (!key) return false;
   return baseKeys.some((baseKey) => {

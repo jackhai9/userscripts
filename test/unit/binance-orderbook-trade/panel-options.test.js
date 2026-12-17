@@ -6,6 +6,7 @@ import {
   loadSymbolSide,
   saveSymbolSide,
   symbolSideStorageKey,
+  removeSymbolOptions,
 } from '../../../src/binance-orderbook-trade/core/panel-options.js';
 
 const OPEN_SIDE_KEY = 'jh_binance_open_side';
@@ -92,4 +93,24 @@ test("user sees that symbol-scoped side keys are recognized for storage event re
   assert.equal(isSymbolScopedSideStorageKey('jh_binance_close_side:ETHUSDT', [OPEN_SIDE_KEY, CLOSE_SIDE_KEY]), true);
   assert.equal(isSymbolScopedSideStorageKey('jh_binance_open_side', [OPEN_SIDE_KEY, CLOSE_SIDE_KEY]), false);
   assert.equal(isSymbolScopedSideStorageKey('jh_binance_ladder_expanded', [OPEN_SIDE_KEY, CLOSE_SIDE_KEY]), false);
+});
+
+test("user restores one contract's close defaults without losing other saved options", () => {
+  // Given saved options for two contracts whose names share a prefix, at several precisions
+  const entries = new Map([
+    ['close:BTCUSDT:0.1', '80'], ['close:BTCUSDT:1', '50'],
+    ['close:BTCUSDTM:0.1', '80'], ['open:BTCUSDT:0.1', '20'],
+  ]);
+  const storage = {
+    get length() { return entries.size; },
+    key: index => [...entries.keys()][index],
+    removeItem: key => entries.delete(key),
+  };
+
+  // When the close options of the first contract are removed
+  removeSymbolOptions(storage, ['close'], 'btcusdt');
+
+  // Then every precision of that contract is cleared and nothing else changes
+  assert.deepEqual([...entries.keys()], ['close:BTCUSDTM:0.1', 'open:BTCUSDT:0.1']);
+  assert.throws(() => removeSymbolOptions(storage, ['close'], ''), { message: '缺少交易对，无法恢复默认选项' });
 });

@@ -19,7 +19,8 @@ export function findTransferDialog(document) {
 
 /**
  * Reads the mounted dialog, or returns `null` while its content is still being built. Accounts other
- * than the known ones read as `null`; the caller leaves those routes alone.
+ * than the known ones read as `null`; the caller leaves those routes alone. The coin reads as `null`
+ * while its field is empty: after a page load Binance shows the dialog before its asset list arrives.
  */
 export function readTransferDialog(dialog) {
   const content = dialog.querySelector('.transfer-content');
@@ -27,13 +28,14 @@ export function readTransferDialog(dialog) {
   const selects = content.querySelectorAll('.transfer-wallet_content__select [role="combobox"]');
   // Isolated Margin adds a trading-pair select beside the account, and that route is not managed.
   if (selects.length > 2) return { managed: false };
-  const coin = content.querySelector('.transfer-coin_choice .typography-subtitle1');
+  const coinField = content.querySelector('.transfer-coin_single-formItem .bn-select-field-input');
+  const coin = coinField?.querySelector('.transfer-coin_choice .typography-subtitle1') ?? null;
   const amountInput = content.querySelector('.transfer-amount-input input');
   const available = content.querySelector('.transfer-available-label')
     ?.closest('.flex-align')?.lastElementChild ?? null;
   const missing = [
     [selects.length === 2, 'account selects'],
-    [coin, 'coin'],
+    [coin || coinField?.textContent.trim() === '', 'coin'],
     [amountInput, 'amount input'],
     [available && !available.querySelector('.transfer-available-label'), 'available balance'],
   ].filter(([found]) => !found).map(([, name]) => name);
@@ -42,7 +44,7 @@ export function readTransferDialog(dialog) {
     managed: true,
     from: readAccountCode(selects[0]),
     to: readAccountCode(selects[1]),
-    coin: coin.textContent.trim(),
+    coin: coin && coin.textContent.trim(),
     amountInput,
     available,
     availableText: available.textContent.replace(/\s*USDT\s*$/, '').trim(),
