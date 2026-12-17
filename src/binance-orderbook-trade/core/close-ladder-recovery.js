@@ -62,8 +62,9 @@ export async function runCloseLadderWithPositionRecovery({
   };
   const wait = async () => {
     check();
-    await waitForRecovery(plan, lastRejection);
+    const { ordersCleared } = await waitForRecovery(plan, lastRejection);
     check();
+    return ordersCleared;
   };
   const assertNotIncreased = (qty, baseline) => {
     if (compareDecimalStrings(qty, baseline) > 0) {
@@ -88,13 +89,16 @@ export async function runCloseLadderWithPositionRecovery({
       const beforeWaitQty = await read();
       if (beforeWaitQty === '0') return { status: 'position_closed' };
       if (previousQty !== null) assertNotIncreased(beforeWaitQty, previousQty);
-      await wait();
+      const ordersCleared = await wait();
       let qty = await read();
       if (qty === '0') return { status: 'position_closed' };
       assertNotIncreased(qty, beforeWaitQty);
       const decreased = compareDecimalStrings(qty, previousQty ?? beforeWaitQty) < 0;
 
-      if (!decreased) {
+      if (!decreased && ordersCleared) {
+        // The user's own cancellation already freed what the replacement would free.
+        replacementQty = qty;
+      } else if (!decreased) {
         if (replacementQty !== null && compareDecimalStrings(qty, replacementQty) >= 0) {
           throw recoveryFailure(localizedText(
             '替换后仍有只减仓冲突，复核持仓未减少，已停止',

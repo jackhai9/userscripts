@@ -3,7 +3,7 @@
 // @namespace    binance.strategy29.bollinger
 // @icon         data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2064%2064%22%3E%3Crect%20width%3D%2264%22%20height%3D%2264%22%20rx%3D%2214%22%20fill%3D%22%23f0b90b%22%2F%3E%3Ctext%20x%3D%2232%22%20y%3D%2249%22%20text-anchor%3D%22middle%22%20font-family%3D%22Arial%2C%20sans-serif%22%20font-size%3D%2242%22%20font-weight%3D%22800%22%20fill%3D%22%23111827%22%3EJ%3C%2Ftext%3E%3C%2Fsvg%3E
 // @icon64       data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2064%2064%22%3E%3Crect%20width%3D%2264%22%20height%3D%2264%22%20rx%3D%2214%22%20fill%3D%22%23f0b90b%22%2F%3E%3Ctext%20x%3D%2232%22%20y%3D%2249%22%20text-anchor%3D%22middle%22%20font-family%3D%22Arial%2C%20sans-serif%22%20font-size%3D%2242%22%20font-weight%3D%22800%22%20fill%3D%22%23111827%22%3EJ%3C%2Ftext%3E%3C%2Fsvg%3E
-// @version      0.5.22
+// @version      0.5.23
 // @author       jackhai9
 // @description  Bollinger/SMA60 overlay markers and the default read-only cross-timeframe summary
 // @match        https://www.binance.com/*/futures/*
@@ -1150,6 +1150,7 @@
           }),
           detector: createIncrementalBollingerSignalDetector(),
           failed: false,
+          failureMessage: null,
           cleanupPending: false,
           lastProcessedClosedBarsWindowKey: null,
           lastProcessedClosedBarsContentSnapshot: null,
@@ -1232,6 +1233,7 @@
           unreadableFields.push(key);
         }
       }
+      context.failureMessage = details.message ?? details.name ?? (error === null ? "null" : typeof error);
       lastLocalFailure = Object.freeze({
         thrownType: error === null ? "null" : typeof error,
         classificationFailed,
@@ -1284,6 +1286,10 @@
       stop: stopBearishBollingerAlertMonitor,
       get diagnostics() {
         return getBollingerAlertDiagnostics();
+      },
+      /** Why the current chart context stopped, or null while it is running or absent. */
+      get chartFailure() {
+        return bearishBollingerAlertContext?.failureMessage ?? null;
       }
     });
   }
@@ -1868,11 +1874,11 @@
   // src/binance-strategy29-bollinger/ui-copy.js
   var pair = localizedText;
   var SUMMARY_COPY = Object.freeze({
-    upgradeClient: pair("Strategy 29 本地信号已加载。跨周期汇总需要更新或安装 Strategy 27 信号客户端，并刷新页面。", "Strategy 29 local signals are loaded. Update or install the Strategy 27 signal client and reload for the cross-timeframe summary."),
-    moduleDisabled: pair("服务端尚未启用 Strategy 29 监控汇总", "Strategy 29 monitoring summary is not enabled on the server"),
-    gatewayUnavailable: pair("Strategy 29 后端暂不可用，等待恢复", "Strategy 29 backend is unavailable; waiting for recovery"),
+    upgradeClient: pair("策略 29 本地信号已加载。跨周期汇总需要更新或安装策略 27 信号客户端，并刷新页面。", "Strategy 29 local signals are loaded. Update or install the Strategy 27 signal client and reload for the cross-timeframe summary."),
+    moduleDisabled: pair("服务端尚未启用策略 29 监控汇总", "Strategy 29 monitoring summary is not enabled on the server"),
+    gatewayUnavailable: pair("策略 29 后端暂不可用，等待恢复", "Strategy 29 backend is unavailable; waiting for recovery"),
     noLiveStatus: pair("当前监控状态不可用；下方仅保留历史信号。", "Current monitoring status is unavailable; only retained signals are shown below."),
-    title: pair("Strategy 29 汇总", "Strategy 29 Summary"),
+    title: pair("策略 29 汇总", "Strategy 29 Summary"),
     drag: pair("拖动面板", "Drag panel"),
     collapse: pair("收起", "Collapse"),
     expand: pair("展开", "Expand"),
@@ -1881,7 +1887,7 @@
     reference: (value) => pair(`本地检测代码指纹 ${value}`, `Local detector fingerprint ${value}`),
     diagnostics: pair("诊断详情", "Diagnostics"),
     selected: pair("当前币种已纳入监测", "Symbol is selected for monitoring"),
-    updateRequired: pair("服务端与客户端不兼容，请更新信号客户端和 Strategy 29 脚本。", "Server and client are incompatible. Update the signal client and Strategy 29 script."),
+    updateRequired: pair("服务端与客户端不兼容，请更新信号客户端和策略 29 脚本。", "Server and client are incompatible. Update the signal client and Strategy 29 script."),
     historicalOnly: pair("当前无法确认实时监测状态；下方为保留的历史信号。", "Live monitoring cannot currently be confirmed; retained signals below are historical."),
     globalPending: (count) => pair(`服务端有 ${count} 个监测单元尚未就绪`, `${count} server monitoring units are not ready`),
     missingSignals: (value) => pair(`当前保留范围内暂无信号：${value}`, `No retained signals: ${value}`),
@@ -1913,14 +1919,15 @@
     notSelected: pair("当前服务端选币未监听此币种", "Symbol is not watched by the current server selection"),
     delivery: (c) => pair(`全局通知 · 待发送 ${c.pending} · 发送中 ${c.sending} · 已发送 ${c.sent} · 结果未知 ${c.unknown} · 已过期 ${c.expired} · 失败 ${c.failed}`, `Global delivery · Pending ${c.pending} · Sending ${c.sending} · Sent ${c.sent} · Unknown ${c.unknown} · Expired ${c.expired} · Failed ${c.failed}`),
     configuration: pair("尚未配置网关密钥", "Gateway secret is not configured"),
-    connecting: pair("正在连接 Strategy 29 网关", "Connecting to Strategy 29 gateway"),
+    connecting: pair("正在连接策略 29 网关", "Connecting to Strategy 29 gateway"),
     connected: pair("已连接", "Connected"),
     moreHistory: pair("已连接 · 仍有历史记录待加载", "Connected · more history pending"),
     unavailable: pair("网关数据库暂不可用", "Gateway database unavailable"),
     incompatible: pair("服务端与本地规格不一致", "Server and local specs are incompatible"),
     disconnected: pair("网关连接失败，将在下次定时检查时重试", "Gateway connection failed; next scheduled poll will retry"),
     stopped: (detail) => pair(`远程汇总已停止。技术详情：${detail}`, `Remote summary stopped: ${detail}`),
-    localStopped: (detail) => pair(`Strategy 29 已停止。技术详情：${detail}`, `Strategy 29 stopped: ${detail}`)
+    chartStopped: (detail) => pair(`策略 29 在当前图表已停止标注，切换周期或刷新页面后会重新开始。技术详情：${detail}`, `Strategy 29 stopped marking this chart. Change the interval or reload the page to restart it. Details: ${detail}`),
+    localStopped: (detail) => pair(`策略 29 已停止。技术详情：${detail}`, `Strategy 29 stopped: ${detail}`)
   });
   var SELECTION_REASONS = Object.freeze({
     current: pair("当前选币有效", "Selection is current"),
@@ -2777,7 +2784,13 @@
       notice.textContent = formatLocalizedText(SUMMARY_COPY.upgradeClient, resolveUiLocaleFromPathname(view.location.pathname));
     }
     function showFailure() {
-      if (!failed || !document.body) return;
+      const chartFailure = monitor.chartFailure;
+      const copy = failed ?? (chartFailure === null ? null : SUMMARY_COPY.chartStopped(chartFailure));
+      if (copy === null) {
+        document.getElementById(noticeId)?.remove();
+        return;
+      }
+      if (!document.body) return;
       let notice = document.getElementById(noticeId);
       if (!notice) {
         notice = document.createElement("div");
@@ -2786,7 +2799,7 @@
         notice.style.cssText = `position:fixed;left:16px;bottom:16px;z-index:${BINANCE_SCRIPT_LAYERS.status};max-width:420px;padding:10px;background:${BINANCE_THEME.warningSurface};color:${BINANCE_THEME.text};border:1px solid ${BINANCE_THEME.yellow};font:13px sans-serif;pointer-events:none`;
         document.body.append(notice);
       }
-      notice.textContent = formatLocalizedText(failed, resolveUiLocaleFromPathname(view.location.pathname));
+      notice.textContent = formatLocalizedText(copy, resolveUiLocaleFromPathname(view.location.pathname));
     }
     const monitor = createBollingerMonitor({
       document,
@@ -2819,9 +2832,11 @@
       void remoteSummary?.sample(Date.now());
       if (!isFuturesTradingPathname(view.location.pathname)) {
         monitor.stop();
+        showFailure();
         return;
       }
       void monitor.tick().catch((error) => fail(SUMMARY_COPY.localStopped(error.message)));
+      showFailure();
     }
     function resume() {
       if (disposed || failed || document.hidden) return;

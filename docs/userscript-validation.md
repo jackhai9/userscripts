@@ -212,6 +212,9 @@ still pending.
 
 Historical data retains its five-minute boundaries, five-second first delay,
 10/15/20/30-second retry schedule, and hourly server calibration while hidden.
+A failed calibration is repeated after 15, 30 and then every 60 seconds until a
+sample succeeds. Each history request has a 15-second limit, so one connection that
+never answers fails like any other request instead of holding back the whole batch.
 A delayed timer starts only the latest publication window. Initial and periodic
 responses that arrive after their own five-minute window expires are discarded
 before updating values, votes, or the receipt timestamp; the current window is
@@ -258,10 +261,15 @@ All Binance requests use the existing `https://www.binance.com` origin:
 | Top trader position ratio | `/futures/data/topLongShortPositionRatio` | `timestamp`, `longShortRatio` |
 | Global account ratio | `/futures/data/globalLongShortAccountRatio` | `timestamp`, `longShortRatio` |
 | Taker volume and buy/sell ratio | `/futures/data/takerlongshortRatio` | `timestamp`, `buyVol`, `sellVol`, `buySellRatio` |
-| Basis rate | `/futures/data/basis` | `timestamp`, `basisRate`; requests use `pair` and `contractType=PERPETUAL` |
+| Basis rate | `/futures/data/basis` | `timestamp`, `basisRate`; requests use `pair` and `contractType=PERPETUAL`, or `TRADIFI_PERPETUAL` for stock and commodity contracts |
 | Settled funding history | `/fapi/v1/fundingRate` | `fundingTime`, `fundingRate`; up to 40 settlements |
 | Current funding and next settlement | `/fapi/v1/premiumIndex` | `symbol`, `lastFundingRate`, `time`, `nextFundingTime` |
 | Current settlement interval | `/fapi/v1/fundingInfo` | the unique matching `symbol` and `fundingIntervalHours` |
+
+The basis endpoint answers the wrong contract type with code `-4104`, for the same query
+sometimes with HTTP 400 and sometimes with HTTP 200 (checked on 2026-12-17 with TSLAUSDT,
+XAUUSDT and BTCUSDT), so only the code decides. The panel then asks once
+with the other type and remembers the accepted one for that symbol until reload.
 
 The six five-minute series retain `period=5m`, `limit=30`, the publication grace
 period, and the existing delayed-publication retry schedule. History parsing
@@ -330,10 +338,20 @@ check and installed Tampermonkey verification are separate from offline tests.
 The panel runs only on a matching futures route and resolves the current Binance
 base asset to one deterministic CoinMarketCap asset. Missing or ambiguous
 mapping results remain visible failures; the panel must not select an arbitrary
-same-symbol asset. API and page-snapshot data are labeled by their actual source
+same-symbol asset. A completed lookup without one exact asset is not repeated
+automatically; the manual Refresh asks again. API and page-snapshot data are labeled by their actual source
 and timestamp, and a failed refresh must not overwrite a newer symbol's panel.
 The existing `1000` and `1000000` multiplier mapping recognizes Unicode letters
 as the start of an asset name; numeric-only names such as `4` retain their digits.
+`1MBABYDOGE` is mapped to its CMC asset directly because the map endpoint returns only
+an inactive namesake (checked on 2026-12-17).
+A failed refresh keeps the last complete values of the same route session with their
+own fetch time and states the failure in the footer.
+
+Stock and commodity contracts have no CMC panel, because an unrelated coin can share their
+ticker. Before the first lookup of a symbol the script asks Binance's basis endpoint with
+`contractType=TRADIFI_PERPETUAL`; rows mean such a contract, code `-4104` means any other
+perpetual, and everything else fails the refresh. The answer is kept per symbol until reload.
 
 Route changes, panel close, and panel removal invalidate the refresh epoch and
 clean up business timers. Responses belong to the complete pathname as well as

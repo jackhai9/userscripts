@@ -10,6 +10,8 @@
  * and ignores clicks while a transfer runs. After a success the host page closes the dialog (reported
  * by the user on 2026-12-17); `afterTransfer: 'stay'` keeps it open. `confirm: 'restricted'` models an
  * account restriction: Binance shows a field error and keeps the button inactive.
+ * The convert icon swaps both accounts. A transfer out of Futures shows the available balance behind a plain
+ * label without the tooltip label of the other direction (observed live on 2026-12-17).
  * The dialog first renders inline; about 10 ms later Binance
  * removes it and mounts another one under `<body>`. Each computes on its own, and one wallet request
  * serves both. On the first opening after a page load the coin field stays empty until the asset list
@@ -80,10 +82,11 @@ export function installTransferDialogHost(view, { labels = 'zh', to = 'FUTURE', 
     const dialog = document.createElement('div');
     dialog.className = 'bn-trans data-show bn-mask bn-modal common-widget-css_wrap ' + (structure === 'renamed-dialog' ? 'renamed-warp' : 'transfer-warp');
     let from = 'MAIN';
+    let target = to;
     let sequence = 0;
     dialog.innerHTML = `<div role="dialog" class="bn-modal-wrap"><div class="bn-modal-header"><button type="button" data-close>×</button></div>
       <div class="bn-modal-content transfer-content">
-        <div class="transfer-wallet_content"><div class="transfer-wallet_content__select"><div>${select(from, SOURCES)}</div><div>${select(to, ['SAVING', 'CARD', 'FUTURE', 'TOPTION'])}</div></div></div>
+        <div class="transfer-wallet_content"><div class="transfer-wallet_content__select"><div>${select(from, SOURCES)}</div><div>${select(to, ['SAVING', 'CARD', 'FUTURE', 'TOPTION'])}</div></div><span class="transfer-wallet_convert-icon" data-convert></span></div>
         <div class="bn-formItem transfer-coin_single-formItem"><label>币种</label><div class="bn-select"><div class="bn-select-field" role="combobox" aria-label="Select an option"><div class="bn-select-field-input">${coinsLoaded ? COIN : ''}</div></div></div></div>
         <div class="${structure === 'renamed-amount' ? 'renamed-amount' : 'transfer-amount-input'} bn-textField"><input class="bn-textField-input" value=""><button type="button" data-max>最大</button></div>
         <div class="bn-formItem-errMsg">${confirmMode === 'restricted' ? '账户受限' : ''}</div>
@@ -127,6 +130,16 @@ export function installTransferDialogHost(view, { labels = 'zh', to = 'FUTURE', 
       dialog.querySelector('[role="combobox"] span').firstChild.data = NAMES[code];
       void compute();
     });
+    dialog.querySelector('[data-convert]').addEventListener('click', () => {
+      [from, target] = [target, from];
+      const names = dialog.querySelectorAll('.transfer-wallet_content__select [role="combobox"] span');
+      names[0].firstChild.data = NAMES[from];
+      names[1].firstChild.data = NAMES[target];
+      dialog.querySelector('[data-available]').previousElementSibling.outerHTML = from === 'FUTURE'
+        ? '<span class="color-t_TertiaryText mr-4">可用资产</span>'
+        : '<div class="transfer-available-tooltips-wrap"><span class="transfer-available-label">可用资产</span></div>';
+      void compute();
+    });
     input.addEventListener('input', syncConfirm);
     dialog.querySelector('[data-close]').addEventListener('click', () => wrapper.remove());
     confirm.addEventListener('click', async () => {
@@ -135,7 +148,7 @@ export function installTransferDialogHost(view, { labels = 'zh', to = 'FUTURE', 
         || (confirmMode === 'ignores-first-click' && clicks === 1)) return;
       sending = true;
       const amount = confirmMode === 'wrong-amount' ? String(Number(input.value) * 2) : input.value;
-      const succeeded = await post(TRANSFER, { asset: 'USDT', amount, kindType: `${from}_${to}` }).then(() => true, () => false);
+      const succeeded = await post(TRANSFER, { asset: 'USDT', amount, kindType: `${from}_${target}` }).then(() => true, () => false);
       sending = false;
       input.value = '';
       syncConfirm();

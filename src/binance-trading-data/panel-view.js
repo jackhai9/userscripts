@@ -62,9 +62,9 @@ function styles() {
     ${scope} button:focus-visible { outline: 2px solid var(--td-focus); outline-offset: 2px; }
     ${scope} #${PANEL_ID}-body { min-height: 0; overflow: auto; overscroll-behavior: contain; }
     ${scope} table { width: 100%; table-layout: fixed; border-collapse: collapse; }
-    ${scope} .td-name-col { width: 37%; }
-    ${scope} .td-trend-col { width: 28%; }
-    ${scope} .td-value-col { width: 35%; }
+    ${scope} .td-name-col { width: 33%; }
+    ${scope} .td-trend-col { width: 26%; }
+    ${scope} .td-value-col { width: 41%; }
     ${scope} thead { position: sticky; top: 0; z-index: 1; background: var(--td-head); }
     ${scope} thead th { color: var(--td-muted); font-size: 11px; font-weight: 500; padding: 4px; text-align: left; }
     ${scope} thead th:nth-child(2) { text-align: center; }

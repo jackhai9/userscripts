@@ -241,3 +241,24 @@ test('user rejects overlapping compound placement and resumes after the earlier 
   layer.clear();
   host.close();
 });
+
+test('user sees a candidate that arrived in a hidden tab after returning to the chart', async () => {
+  // Given the chart tab is hidden while its gateway connection stays active
+  const host = fixture();
+  let hidden = true;
+  Object.defineProperty(host.dom.window.document, 'hidden', { configurable: true, get: () => hidden });
+  const layer = compound(host);
+
+  // When the candidate is delivered once and the user returns before the next context tick
+  const accepted = await layer.renderCandidate('background', annotation(), 11_000);
+  assert.equal(host.markers().length, 0);
+  hidden = false;
+  await layer.reconcile();
+
+  // Then the candidate was retained and its arrow and label are drawn without another delivery
+  assert.equal(accepted, true);
+  assert.equal(layer.size, 1);
+  assert.deepEqual(host.markers().map(node => node.dataset.markerId), ['candidate:background:icon', 'candidate:background:label']);
+  layer.clear();
+  host.close();
+});

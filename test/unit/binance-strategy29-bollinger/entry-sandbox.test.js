@@ -161,7 +161,7 @@ test('user observes that sandbox entry reuses the page runtime with one timer ac
   assert.match(dom.window.document.getElementById('jh-strategy29-client-upgrade').textContent, /Update or install the Strategy 27 signal client/);
   assert.equal(dom.window.document.getElementById('jh-strategy29-summary-panel'), null);
   dom.window.history.pushState({}, '', '/zh-CN/futures/BTRUSDT');
-  assert.match(dom.window.document.getElementById('jh-strategy29-client-upgrade').textContent, /更新或安装 Strategy 27 信号客户端/);
+  assert.match(dom.window.document.getElementById('jh-strategy29-client-upgrade').textContent, /更新或安装策略 27 信号客户端/);
   assert.equal(dom.window.__TM_STRATEGY29_DEBUG__.diagnostics.timerRunning, true);
   dom.window.__TM_STRATEGY29_DEBUG__.dispose();
   assert.equal(dom.window.document.getElementById('jh-strategy29-client-upgrade'), null);

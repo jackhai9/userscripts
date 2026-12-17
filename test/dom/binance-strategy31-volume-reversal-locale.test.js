@@ -44,23 +44,19 @@ function fixture(locale) {
 }
 
 const states = [
-  { name: 'confirmed chart signals', zh: '策略31：1 个图表信号 · 15m', en: 'Strategy31: 1 chart signals · 15m',
+  { name: 'confirmed chart signals', zh: '策略 31：1 个图表信号 · 15m', en: 'Strategy 31: 1 chart signals · 15m',
     prepare: f => { f.payload.events[0].volume = 102; }, requests: 1, markers: 1 },
-  { name: 'unsupported market', zh: '策略31：不支持的交易市场', en: 'Strategy31: unsupported market',
+  { name: 'unsupported market', zh: '策略 31：不支持的交易市场', en: 'Strategy 31: unsupported market',
     prepare: f => { f.view.history.replaceState({}, '', f.view.location.pathname.replace('BTRUSDT', 'BTRUSDC')); }, requests: 0, markers: 0 },
-  { name: 'unsupported monthly interval', zh: '策略31：不支持的图表周期', en: 'Strategy31: unsupported interval',
-    prepare: f => { f.changeInterval('1M'); f.finishData(); }, requests: 0, markers: 0 },
-  { name: 'unsupported numeric interval', zh: '策略31：不支持的图表周期', en: 'Strategy31: unsupported interval',
-    prepare: f => { f.changeInterval('2'); f.finishData(); }, requests: 0, markers: 0 },
-  { name: 'client upgrade requirement', zh: '策略31：请更新 CorsairQuant 信号客户端', en: 'Strategy31: update CorsairQuant signal client',
+  { name: 'client upgrade requirement', zh: '策略 31：请更新 CorsairQuant 信号客户端', en: 'Strategy 31: update CorsairQuant signal client',
     prepare: f => { f.setCapabilities([]); }, requests: 0, markers: 0 },
-  { name: 'client configuration requirement', zh: '策略31：请配置 CorsairQuant 信号客户端', en: 'Strategy31: configure CorsairQuant signal client',
+  { name: 'client configuration requirement', zh: '策略 31：请配置 CorsairQuant 信号客户端', en: 'Strategy 31: configure CorsairQuant signal client',
     prepare: f => { f.setState({ available: true, configured: false, settingsRevision: 1 }); }, requests: 0, markers: 0 },
-  { name: 'unavailable client configuration', zh: '策略31：请配置 CorsairQuant 信号客户端', en: 'Strategy31: configure CorsairQuant signal client',
+  { name: 'unavailable client configuration', zh: '策略 31：请配置 CorsairQuant 信号客户端', en: 'Strategy 31: configure CorsairQuant signal client',
     prepare: f => { f.setState({ available: false, configured: true, settingsRevision: 1 }); }, requests: 0, markers: 0 },
-  { name: 'unavailable signal service', zh: '策略31：信号服务不可用', en: 'Strategy31: signal service unavailable',
+  { name: 'unavailable signal service', zh: '策略 31：信号服务不可用', en: 'Strategy 31: signal service unavailable',
     prepare: f => { f.respond({ kind: 'response', status: 503, responseText: 'Provider unavailable diagnostic' }); }, requests: 1, markers: 0 },
-  { name: 'invalid signal stop', zh: '策略31已停止：图表或信号数据无效', en: 'Strategy31 stopped: invalid chart or signal data',
+  { name: 'invalid signal stop', zh: '策略 31 已停止：图表或信号数据无效', en: 'Strategy 31 stopped: invalid chart or signal data',
     prepare: f => { f.payload.schema_version = 0; }, requests: 1, markers: 0 },
 ];
 
@@ -94,13 +90,13 @@ test('user switches retained Strategy31 status between Chinese and English while
   f.hold(response.promise);
   const sample = f.runtime.sample();
   f.setHidden(true);
-  assert.equal(f.document.getElementById('jh-strategy31-status').textContent, '策略31：1 个图表信号 · 15m');
+  assert.equal(f.document.getElementById('jh-strategy31-status').textContent, '策略 31：1 个图表信号 · 15m');
 
   // When the pending hidden page switches to English through native SPA history.
   f.view.history.pushState({}, '', '/en/futures/BTRUSDT');
 
   // Then the retained status translates immediately without requests or marker replacement.
-  assert.equal(f.document.getElementById('jh-strategy31-status').textContent, 'Strategy31: 1 chart signals · 15m');
+  assert.equal(f.document.getElementById('jh-strategy31-status').textContent, 'Strategy 31: 1 chart signals · 15m');
   assert.equal(f.requests.length, 2);
   assert.equal(f.requests[1].signal.aborted, false);
   assert.equal(f.overlay.markers()[0], marker);
@@ -109,7 +105,7 @@ test('user switches retained Strategy31 status between Chinese and English while
   f.view.history.pushState({}, '', '/zh-CN/futures/BTRUSDT');
 
   // Then Chinese returns immediately while the interval session and marker layer keep their subscriptions.
-  assert.equal(f.document.getElementById('jh-strategy31-status').textContent, '策略31：1 个图表信号 · 15m');
+  assert.equal(f.document.getElementById('jh-strategy31-status').textContent, '策略 31：1 个图表信号 · 15m');
   assert.equal(f.requests.length, 2);
   assert.equal(f.overlay.markers()[0], marker);
   assert.equal(f.intervalChanged.size, 2);
@@ -121,7 +117,7 @@ test('user switches retained Strategy31 status between Chinese and English while
   await sample;
 
   // Then the completed sample retains Chinese and never adds a third request or native drawing.
-  assert.equal(f.document.getElementById('jh-strategy31-status').textContent, '策略31：1 个图表信号 · 15m');
+  assert.equal(f.document.getElementById('jh-strategy31-status').textContent, '策略 31：1 个图表信号 · 15m');
   assert.equal(f.requests.length, 2);
   assert.equal(f.overlay.markers().length, 1);
   assert.equal(f.created.length, 0);
@@ -133,13 +129,13 @@ test('user changes the language of a stopped Strategy31 notice without restartin
   t.after(() => { f.runtime.dispose(); f.close(); });
   f.payload.schema_version = 0;
   await f.runtime.sample();
-  assert.equal(f.document.getElementById('jh-strategy31-status').textContent, '策略31已停止：图表或信号数据无效');
+  assert.equal(f.document.getElementById('jh-strategy31-status').textContent, '策略 31 已停止：图表或信号数据无效');
 
   // When the stopped account page switches to English.
   f.view.history.pushState({}, '', '/en/futures/BTRUSDT');
 
   // Then the terminal notice translates without retrying invalid data.
-  assert.equal(f.document.getElementById('jh-strategy31-status').textContent, 'Strategy31 stopped: invalid chart or signal data');
+  assert.equal(f.document.getElementById('jh-strategy31-status').textContent, 'Strategy 31 stopped: invalid chart or signal data');
   assert.equal(f.requests.length, 1);
   assert.equal(f.overlay.markers().length, 0);
 
@@ -149,7 +145,7 @@ test('user changes the language of a stopped Strategy31 notice without restartin
   await f.runtime.sample();
 
   // Then the stopped state stays terminal and only its displayed language changes.
-  assert.equal(f.document.getElementById('jh-strategy31-status').textContent, '策略31已停止：图表或信号数据无效');
+  assert.equal(f.document.getElementById('jh-strategy31-status').textContent, '策略 31 已停止：图表或信号数据无效');
   assert.equal(f.requests.length, 1);
   assert.equal(f.overlay.markers().length, 0);
 });

@@ -252,3 +252,33 @@ test('user cancels old current funding when switching symbols and keeps the new 
   assert.equal(host.panel().querySelector('.td-last-value').textContent, '0.000029%');
   assert.equal(host.element('close').getAttribute('aria-label'), 'Close');
 });
+
+test('user gets the countdown back soon after a failed clock synchronization', { timeout: 5_000 }, async t => {
+  // Given the first server clock sample fails while the market data arrives
+  const host = createDataPanelHost(t, 'trading');
+  await host.start();
+  const times = () => host.network.requests.filter(request => endpoint(request) === 'time');
+  times()[0].respond({}, 500);
+  await completeTradingBatch(host, tradingDataset(Date.now()));
+  await afterDataMediaResponseTurn();
+  host.clock.tick(1_000);
+  assert.equal(read(host, 'funding-countdown').textContent, '倒计时 校时不可用');
+
+  // When the retry after fifteen seconds also fails and the one thirty seconds later succeeds
+  host.clock.tick(14_000);
+  assert.equal(times().length, 2);
+  times()[1].respond({}, 500);
+  await afterDataMediaResponseTurn();
+  host.clock.tick(29_999);
+  assert.equal(times().length, 2);
+  host.clock.tick(1);
+  assert.equal(times().length, 3);
+  times()[2].respond({ serverTime: Date.now() });
+  await afterDataMediaResponseTurn();
+  host.clock.tick(1_000);
+
+  // Then the countdown is calibrated again and no further retry is scheduled
+  assert.match(read(host, 'funding-countdown').textContent, /^倒计时 \d\d:\d\d:\d\d$/);
+  host.clock.tick(120_000);
+  assert.equal(times().length, 3);
+});

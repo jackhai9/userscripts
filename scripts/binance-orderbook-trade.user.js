@@ -3,7 +3,7 @@
 // @namespace    binance.orderbook.trade
 // @icon         data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2064%2064%22%3E%3Crect%20width%3D%2264%22%20height%3D%2264%22%20rx%3D%2214%22%20fill%3D%22%23f0b90b%22%2F%3E%3Ctext%20x%3D%2232%22%20y%3D%2249%22%20text-anchor%3D%22middle%22%20font-family%3D%22Arial%2C%20sans-serif%22%20font-size%3D%2242%22%20font-weight%3D%22800%22%20fill%3D%22%23111827%22%3EJ%3C%2Ftext%3E%3C%2Fsvg%3E
 // @icon64       data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2064%2064%22%3E%3Crect%20width%3D%2264%22%20height%3D%2264%22%20rx%3D%2214%22%20fill%3D%22%23f0b90b%22%2F%3E%3Ctext%20x%3D%2232%22%20y%3D%2249%22%20text-anchor%3D%22middle%22%20font-family%3D%22Arial%2C%20sans-serif%22%20font-size%3D%2242%22%20font-weight%3D%22800%22%20fill%3D%22%23111827%22%3EJ%3C%2Ftext%3E%3C%2Fsvg%3E
-// @version      2.7.310
+// @version      2.7.311
 // @author       jackhai9
 // @description  单击订单簿价格，按当前开仓/平仓 tab 自动填数量并执行下单，内置数量倍率面板
 // @match        https://www.binance.com/*/futures/*
@@ -257,6 +257,7 @@
       decrementMultiplier: localizedText("减少倍数", "Decrease multiplier"),
       incrementMultiplier: localizedText("增加倍数", "Increase multiplier")
     }),
+    cancelBesideLadderFailed: localizedText("撤单未完成", "Cancellation not completed"),
     transferResultUnknown: localizedText(
       "划转结果未知，请核对余额；下次打开划转不会自动确认",
       "Transfer result unknown; check the balances. The next transfer will not be confirmed automatically"
@@ -604,13 +605,13 @@
     return nowMs < deadlineMs || clearCandidate;
   }
   function resolveCancelSymbolButtonPresentation({
-    ladderRunning,
+    singleOrderRunning,
     cancelRunning,
     noOrdersFeedback
   }) {
     return {
-      disabled: Boolean(ladderRunning || cancelRunning),
-      label: cancelRunning ? PANEL_COPY.action.cancelRunning : noOrdersFeedback && !ladderRunning ? PANEL_COPY.action.noOrders : PANEL_COPY.action.cancel
+      disabled: Boolean(singleOrderRunning || cancelRunning),
+      label: cancelRunning ? PANEL_COPY.action.cancelRunning : noOrdersFeedback && !singleOrderRunning ? PANEL_COPY.action.noOrders : PANEL_COPY.action.cancel
     };
   }
   function hasCurrentSymbolOpenOrdersEvidence({
@@ -1514,8 +1515,9 @@
     };
     const wait = async () => {
       check();
-      await waitForRecovery(plan, lastRejection);
+      const { ordersCleared } = await waitForRecovery(plan, lastRejection);
       check();
+      return ordersCleared;
     };
     const assertNotIncreased = (qty, baseline) => {
       if (compareDecimalStrings(qty, baseline) > 0) {
@@ -1538,12 +1540,14 @@
         const beforeWaitQty = await read();
         if (beforeWaitQty === "0") return { status: "position_closed" };
         if (previousQty !== null) assertNotIncreased(beforeWaitQty, previousQty);
-        await wait();
+        const ordersCleared = await wait();
         let qty = await read();
         if (qty === "0") return { status: "position_closed" };
         assertNotIncreased(qty, beforeWaitQty);
         const decreased = compareDecimalStrings(qty, previousQty ?? beforeWaitQty) < 0;
-        if (!decreased) {
+        if (!decreased && ordersCleared) {
+          replacementQty = qty;
+        } else if (!decreased) {
           if (replacementQty !== null && compareDecimalStrings(qty, replacementQty) >= 0) {
             throw recoveryFailure(localizedText(
               "替换后仍有只减仓冲突，复核持仓未减少，已停止",
@@ -1670,6 +1674,10 @@
     }
     progress.cancelledOrders += 1;
     progress.makers = progress.makers.filter((maker) => maker.clientOrderId !== clientOrderId);
+  }
+  function releaseLadderMakers(progress) {
+    assertLadderMakers(progress);
+    progress.makers = [];
   }
   function getLadderReferenceMakerPrice(progress, side) {
     assertLadderMakers(progress);
@@ -2219,6 +2227,187 @@
     } };
   }
 
+  // src/binance-orderbook-trade/core/order-feedback.js
+  function isPotentialOrderFeedbackText(text) {
+    if (!text) return false;
+    return /订单|委托|下单|已提交|已下单|不足|拒绝|过期|order|placed|submitted|failed|rejected|error|insufficient|失败/i.test(text);
+  }
+  function classifyOrderFeedback(text) {
+    if (!text) return "none";
+    if (/失败|拒绝|错误|不足|过期|取消|failed|rejected|error|insufficient/i.test(text)) return "failure";
+    if (/已提交|已下单|委托已|order placed|submitted|placed/i.test(text) || /(订单|委托|下单|order)/i.test(text) && /成功|success/i.test(text)) {
+      return "success";
+    }
+    return "unknown";
+  }
+  function evaluateOrderSubmitAcknowledgement({ feedback, isNewFeedback }) {
+    if (!feedback || !isNewFeedback) return { status: "pending" };
+    const feedbackType = classifyOrderFeedback(feedback);
+    if (feedbackType === "failure") return { status: "failure", message: feedback };
+    if (feedbackType === "success") return { status: "success" };
+    return { status: "pending" };
+  }
+  function isReduceOnlyOpenOrdersConflictFeedback(text) {
+    if (!text) return false;
+    const normalized = String(text).replace(/\s+/g, "");
+    return normalized.includes("只减仓订单失败") && (normalized.includes("当前挂单") || normalized.includes("挂单后重试") || normalized.includes("未平仓头寸和挂单"));
+  }
+  function isOpenLadderOpenOrdersCapacityFeedback(text) {
+    if (!text) return false;
+    const normalized = String(text).replace(/\s+/g, "").toLowerCase();
+    const hasCapacityFailure = normalized.includes("余额不足") || normalized.includes("可用余额不足") || normalized.includes("可用数量不足") || normalized.includes("可开数量不足") || normalized.includes("可用保证金不足") || normalized.includes("insufficientmargin") || normalized.includes("insufficientbalance") || normalized.includes("insufficientavailablebalance") || normalized.includes("notenoughmargin") || normalized.includes("notenoughbalance") || normalized.includes("notenoughavailablebalance");
+    const hasOpenOrdersHint = normalized.includes("当前挂单") || normalized.includes("取消挂单") || normalized.includes("挂单后重试") || normalized.includes("openorders") || normalized.includes("existingopenorders");
+    return hasCapacityFailure && hasOpenOrdersHint;
+  }
+  function isPostOnlyMakerRejectionFeedback(text) {
+    if (!text) return false;
+    const normalized = String(text).replace(/[\s-]+/g, "").toLowerCase();
+    const hasPostOnlyOrder = normalized.includes("postonly") || normalized.includes("只做maker") || normalized.includes("仅做maker");
+    const hasMakerExecutionConflict = /(未|无法|不能|未能).{0,8}作为maker.{0,8}(执行|成交)/.test(normalized) || /(couldnot|cannot|wasnot|isnot).{0,12}(executed|execute|filled|fill).{0,8}as(?:a)?maker/.test(normalized);
+    const hasRejection = /拒绝|驳回|reject/.test(normalized);
+    return hasPostOnlyOrder && hasMakerExecutionConflict && hasRejection;
+  }
+  var BINANCE_POST_ONLY_MAKER_REJECT_CODES = /* @__PURE__ */ new Set([-5022, 90805022]);
+  var BINANCE_MAX_OPEN_ORDERS_ERROR_CODE = 90802025;
+  function isBinancePostOnlyMakerRejectCode(code) {
+    return BINANCE_POST_ONLY_MAKER_REJECT_CODES.has(code);
+  }
+  function isBinanceMaxOpenOrdersErrorCode(code) {
+    return code === BINANCE_MAX_OPEN_ORDERS_ERROR_CODE;
+  }
+  function readConfirmedReduceOnlyRejection(mode, observation, successes) {
+    if (mode !== "CLOSE" || observation.settled !== true || successes.length !== 0) return null;
+    if (observation.diagnostics.length !== 1 || observation.apiErrors.length !== 1) return null;
+    const diagnostic = observation.diagnostics[0];
+    const apiError = observation.apiErrors[0];
+    if (!Number.isInteger(diagnostic.httpStatus) || diagnostic.httpStatus < 200 || diagnostic.httpStatus >= 300 || diagnostic.bodyKind !== "json") return null;
+    if (diagnostic.payloadSummary?.success !== false || getBinanceApiErrorCode(diagnostic.payloadSummary) !== 90802022) return null;
+    if (apiError.success !== false || apiError.code !== 90802022) return null;
+    return apiError;
+  }
+  var UNKNOWN_EXECUTION_CODES = /* @__PURE__ */ new Set([-1e3, -1006, -1007, -1008, 90801e3, 90801006, 90801007, 90801008]);
+  var RATE_LIMIT_CODES = /* @__PURE__ */ new Set([-1003, -1015, 90801003, 90801015]);
+  function isUnknownExecutionCode(code) {
+    return UNKNOWN_EXECUTION_CODES.has(code);
+  }
+  function readConfirmedOrderRejection(observation, successes) {
+    if (observation.settled !== true || successes.length !== 0) return null;
+    if (observation.diagnostics.length !== 1 || observation.apiErrors.length !== 1) return null;
+    const [diagnostic] = observation.diagnostics;
+    const [apiError] = observation.apiErrors;
+    if (!(diagnostic.httpStatus >= 200 && diagnostic.httpStatus < 300) && !(diagnostic.httpStatus >= 400 && diagnostic.httpStatus < 500 && diagnostic.httpStatus !== 408)) return null;
+    if (diagnostic.bodyKind !== "json" || apiError.success !== false || isUnknownExecutionCode(apiError.code) || RATE_LIMIT_CODES.has(apiError.code)) return null;
+    return apiError;
+  }
+  function resolveBinanceRateLimitCooldownMs(value) {
+    if (value == null || value === "") return 1e4;
+    const seconds = Number(value);
+    return Number.isFinite(seconds) && seconds >= 0 ? seconds * 1e3 : 1e4;
+  }
+  function resolveBinanceSubmitResponseRecovery(diagnostics, apiErrors) {
+    if (!Array.isArray(diagnostics) || !Array.isArray(apiErrors)) {
+      throw new Error("下单响应恢复证据无效");
+    }
+    const rateLimitDiagnostic = diagnostics.find(({ httpStatus }) => httpStatus === 418 || httpStatus === 429);
+    const hasRateLimitCode = apiErrors.some(({ code }) => RATE_LIMIT_CODES.has(code));
+    if (rateLimitDiagnostic || hasRateLimitCode) {
+      return {
+        kind: "rate_limited",
+        cooldownMs: resolveBinanceRateLimitCooldownMs(rateLimitDiagnostic?.retryAfter)
+      };
+    }
+    if (diagnostics.some(({ httpStatus }) => httpStatus >= 500 && httpStatus <= 599)) {
+      return {
+        kind: "submit_unconfirmed",
+        cooldownMs: 3e3
+      };
+    }
+    return null;
+  }
+  function getBinanceApiErrorCode(payload) {
+    if (!payload || typeof payload !== "object" || Array.isArray(payload)) return null;
+    if (Number.isSafeInteger(payload.code)) return payload.code === 0 ? null : payload.code;
+    if (typeof payload.code !== "string" || !/^-?\d+$/.test(payload.code)) return null;
+    const code = Number(payload.code);
+    return Number.isSafeInteger(code) && code !== 0 ? code : null;
+  }
+  function isBinancePlaceOrderSuccessPayload(payload) {
+    return payload != null && typeof payload === "object" && !Array.isArray(payload) && payload.success === true && getBinanceApiErrorCode(payload) == null;
+  }
+  function readDiagnosticScalar(value) {
+    return ["string", "number", "boolean"].includes(typeof value) ? value : null;
+  }
+  function readDiagnosticMessage(value) {
+    if (typeof value !== "string") return null;
+    const normalized = value.replace(/\s+/g, " ").trim();
+    return normalized ? normalized.slice(0, 160) : null;
+  }
+  function summarizeBinancePlaceOrderPayload(payload) {
+    const payloadType = Array.isArray(payload) ? "array" : payload === null ? "null" : typeof payload;
+    if (payloadType !== "object") {
+      return {
+        payloadType,
+        payloadKeys: [],
+        dataKeys: [],
+        success: null,
+        code: null,
+        message: null
+      };
+    }
+    const data = payload.data;
+    return {
+      payloadType,
+      payloadKeys: Object.keys(payload).sort(),
+      dataKeys: data && typeof data === "object" && !Array.isArray(data) ? Object.keys(data).sort() : [],
+      success: readDiagnosticScalar(payload.success),
+      code: readDiagnosticScalar(payload.code),
+      message: readDiagnosticMessage(payload.message ?? payload.msg)
+    };
+  }
+  function formatRetryAfter(value) {
+    if (value == null || value === "") return null;
+    return /^\d+(?:\.\d+)?$/.test(String(value)) ? `Retry-After ${value}s` : `Retry-After ${value}`;
+  }
+  function formatBinancePlaceOrderResponseDiagnostic(diagnostic) {
+    const parts2 = [];
+    if (diagnostic.httpStatus != null) parts2.push(`HTTP ${diagnostic.httpStatus}`);
+    if (diagnostic.contentType) parts2.push(diagnostic.contentType);
+    const retryAfter = formatRetryAfter(diagnostic.retryAfter);
+    if (retryAfter) parts2.push(retryAfter);
+    const orderCounts = [];
+    if (diagnostic.orderCount10s != null) {
+      orderCounts.push(`X-MBX-ORDER-COUNT-10S=${diagnostic.orderCount10s}`);
+    }
+    if (diagnostic.orderCount1m != null) {
+      orderCounts.push(`X-MBX-ORDER-COUNT-1M=${diagnostic.orderCount1m}`);
+    }
+    if (orderCounts.length > 0) parts2.push(orderCounts.join(" · "));
+    if (diagnostic.usedWeight1m != null) {
+      parts2.push(`X-MBX-USED-WEIGHT-1M=${diagnostic.usedWeight1m}`);
+    }
+    if (diagnostic.bodyKind === "non_json") {
+      parts2.push("non-JSON");
+    } else if (diagnostic.bodyKind === "invalid_json") {
+      parts2.push(`JSON parse error${diagnostic.errorName ? ` ${diagnostic.errorName}` : ""}`);
+    } else if (diagnostic.bodyKind === "network_error") {
+      parts2.push(`network error${diagnostic.errorName ? ` ${diagnostic.errorName}` : ""}`);
+    } else if (diagnostic.bodyKind === "observation_error") {
+      parts2.push(`response observer error${diagnostic.errorName ? ` ${diagnostic.errorName}` : ""}`);
+    } else if (diagnostic.bodyKind === "json") {
+      const summary = diagnostic.payloadSummary;
+      if (!summary) throw new Error("下单 JSON 响应摘要缺失");
+      if (summary.success != null) parts2.push(`success=${summary.success}`);
+      if (summary.code != null) parts2.push(`code=${summary.code}`);
+      if (summary.message) parts2.push(`message=${summary.message}`);
+      if (summary.payloadKeys.length > 0) parts2.push(`keys=${summary.payloadKeys.join(",")}`);
+      else parts2.push(`JSON type=${summary.payloadType}`);
+      if (summary.dataKeys.length > 0) parts2.push(`data.keys=${summary.dataKeys.join(",")}`);
+    } else {
+      throw new Error(`未知下单响应类型：${diagnostic.bodyKind}`);
+    }
+    return parts2.join(" · ");
+  }
+
   // src/binance-orderbook-trade/core/ladder-taker.js
   var LADDER_TAKER_PERCENTS = Object.freeze([0, 20, 50, 80]);
   var DEFAULT_LADDER_TAKER_PERCENTS = Object.freeze({ OPEN: 20, CLOSE: 50 });
@@ -2250,12 +2439,11 @@
     if (!Number.isSafeInteger(count) || count < 0) throw new Error(`Invalid unspent taker count: ${count}`);
     carry.units = Math.min(carry.units + count * 100, 100);
   }
-  var UNKNOWN_EXECUTION_CODES = /* @__PURE__ */ new Set([-1e3, -1006, -1007, -1008]);
   function isConfirmedTakerRejection({ responseDiagnostics, apiErrors, apiSuccesses }) {
     if (responseDiagnostics.length !== 1 || apiErrors.length !== 1 || apiSuccesses.length !== 0) return false;
     const [diagnostic] = responseDiagnostics;
     const [apiError] = apiErrors;
-    return Number.isInteger(diagnostic.httpStatus) && diagnostic.httpStatus >= 200 && diagnostic.httpStatus < 300 && diagnostic.bodyKind === "json" && diagnostic.payloadSummary?.success === false && apiError.success === false && Number.isInteger(apiError.code) && !UNKNOWN_EXECUTION_CODES.has(apiError.code);
+    return Number.isInteger(diagnostic.httpStatus) && diagnostic.httpStatus >= 200 && diagnostic.httpStatus < 300 && diagnostic.bodyKind === "json" && diagnostic.payloadSummary?.success === false && apiError.success === false && Number.isInteger(apiError.code) && !isUnknownExecutionCode(apiError.code);
   }
   function validateMarketOrderQty(qty, { minQty, stepSize, maxQty }) {
     if (!normalizeDecimalString(minQty) || !normalizeDecimalString(stepSize) || !normalizeDecimalString(maxQty)) {
@@ -2434,173 +2622,6 @@
       return distanceComparison === 0 ? left.index - right.index : -distanceComparison;
     });
     return ranked.slice(0, limit).map(({ row }) => row);
-  }
-
-  // src/binance-orderbook-trade/core/order-feedback.js
-  function isPotentialOrderFeedbackText(text) {
-    if (!text) return false;
-    return /订单|委托|下单|已提交|已下单|不足|拒绝|过期|order|placed|submitted|failed|rejected|error|insufficient|失败/i.test(text);
-  }
-  function classifyOrderFeedback(text) {
-    if (!text) return "none";
-    if (/失败|拒绝|错误|不足|过期|取消|failed|rejected|error|insufficient/i.test(text)) return "failure";
-    if (/已提交|已下单|委托已|order placed|submitted|placed/i.test(text) || /(订单|委托|下单|order)/i.test(text) && /成功|success/i.test(text)) {
-      return "success";
-    }
-    return "unknown";
-  }
-  function evaluateOrderSubmitAcknowledgement({ feedback, isNewFeedback }) {
-    if (!feedback || !isNewFeedback) return { status: "pending" };
-    const feedbackType = classifyOrderFeedback(feedback);
-    if (feedbackType === "failure") return { status: "failure", message: feedback };
-    if (feedbackType === "success") return { status: "success" };
-    return { status: "pending" };
-  }
-  function isReduceOnlyOpenOrdersConflictFeedback(text) {
-    if (!text) return false;
-    const normalized = String(text).replace(/\s+/g, "");
-    return normalized.includes("只减仓订单失败") && (normalized.includes("当前挂单") || normalized.includes("挂单后重试") || normalized.includes("未平仓头寸和挂单"));
-  }
-  function isOpenLadderOpenOrdersCapacityFeedback(text) {
-    if (!text) return false;
-    const normalized = String(text).replace(/\s+/g, "").toLowerCase();
-    const hasCapacityFailure = normalized.includes("余额不足") || normalized.includes("可用余额不足") || normalized.includes("可用数量不足") || normalized.includes("可开数量不足") || normalized.includes("可用保证金不足") || normalized.includes("insufficientmargin") || normalized.includes("insufficientbalance") || normalized.includes("insufficientavailablebalance") || normalized.includes("notenoughmargin") || normalized.includes("notenoughbalance") || normalized.includes("notenoughavailablebalance");
-    const hasOpenOrdersHint = normalized.includes("当前挂单") || normalized.includes("取消挂单") || normalized.includes("挂单后重试") || normalized.includes("openorders") || normalized.includes("existingopenorders");
-    return hasCapacityFailure && hasOpenOrdersHint;
-  }
-  function isPostOnlyMakerRejectionFeedback(text) {
-    if (!text) return false;
-    const normalized = String(text).replace(/[\s-]+/g, "").toLowerCase();
-    const hasPostOnlyOrder = normalized.includes("postonly") || normalized.includes("只做maker") || normalized.includes("仅做maker");
-    const hasMakerExecutionConflict = /(未|无法|不能|未能).{0,8}作为maker.{0,8}(执行|成交)/.test(normalized) || /(couldnot|cannot|wasnot|isnot).{0,12}(executed|execute|filled|fill).{0,8}as(?:a)?maker/.test(normalized);
-    const hasRejection = /拒绝|驳回|reject/.test(normalized);
-    return hasPostOnlyOrder && hasMakerExecutionConflict && hasRejection;
-  }
-  var BINANCE_POST_ONLY_MAKER_REJECT_CODES = /* @__PURE__ */ new Set([-5022, 90805022]);
-  var BINANCE_MAX_OPEN_ORDERS_ERROR_CODE = 90802025;
-  function isBinancePostOnlyMakerRejectCode(code) {
-    return BINANCE_POST_ONLY_MAKER_REJECT_CODES.has(code);
-  }
-  function isBinanceMaxOpenOrdersErrorCode(code) {
-    return code === BINANCE_MAX_OPEN_ORDERS_ERROR_CODE;
-  }
-  function readConfirmedReduceOnlyRejection(mode, observation, successes) {
-    if (mode !== "CLOSE" || observation.settled !== true || successes.length !== 0) return null;
-    if (observation.diagnostics.length !== 1 || observation.apiErrors.length !== 1) return null;
-    const diagnostic = observation.diagnostics[0];
-    const apiError = observation.apiErrors[0];
-    if (!Number.isInteger(diagnostic.httpStatus) || diagnostic.httpStatus < 200 || diagnostic.httpStatus >= 300 || diagnostic.bodyKind !== "json") return null;
-    if (diagnostic.payloadSummary?.success !== false || getBinanceApiErrorCode(diagnostic.payloadSummary) !== 90802022) return null;
-    if (apiError.success !== false || apiError.code !== 90802022) return null;
-    return apiError;
-  }
-  function resolveBinanceRateLimitCooldownMs(value) {
-    if (value == null || value === "") return 1e4;
-    const seconds = Number(value);
-    return Number.isFinite(seconds) && seconds >= 0 ? seconds * 1e3 : 1e4;
-  }
-  function resolveBinanceSubmitResponseRecovery(diagnostics, apiErrors) {
-    if (!Array.isArray(diagnostics) || !Array.isArray(apiErrors)) {
-      throw new Error("下单响应恢复证据无效");
-    }
-    const rateLimitDiagnostic = diagnostics.find(({ httpStatus }) => httpStatus === 418 || httpStatus === 429);
-    const hasRateLimitCode = apiErrors.some(({ code }) => code === -1003);
-    if (rateLimitDiagnostic || hasRateLimitCode) {
-      return {
-        kind: "rate_limited",
-        cooldownMs: resolveBinanceRateLimitCooldownMs(rateLimitDiagnostic?.retryAfter)
-      };
-    }
-    if (diagnostics.some(({ httpStatus }) => httpStatus >= 500 && httpStatus <= 599)) {
-      return {
-        kind: "submit_unconfirmed",
-        cooldownMs: 3e3
-      };
-    }
-    return null;
-  }
-  function getBinanceApiErrorCode(payload) {
-    if (!payload || typeof payload !== "object" || Array.isArray(payload)) return null;
-    if (Number.isSafeInteger(payload.code)) return payload.code === 0 ? null : payload.code;
-    if (typeof payload.code !== "string" || !/^-?\d+$/.test(payload.code)) return null;
-    const code = Number(payload.code);
-    return Number.isSafeInteger(code) && code !== 0 ? code : null;
-  }
-  function isBinancePlaceOrderSuccessPayload(payload) {
-    return payload != null && typeof payload === "object" && !Array.isArray(payload) && payload.success === true && getBinanceApiErrorCode(payload) == null;
-  }
-  function readDiagnosticScalar(value) {
-    return ["string", "number", "boolean"].includes(typeof value) ? value : null;
-  }
-  function readDiagnosticMessage(value) {
-    if (typeof value !== "string") return null;
-    const normalized = value.replace(/\s+/g, " ").trim();
-    return normalized ? normalized.slice(0, 160) : null;
-  }
-  function summarizeBinancePlaceOrderPayload(payload) {
-    const payloadType = Array.isArray(payload) ? "array" : payload === null ? "null" : typeof payload;
-    if (payloadType !== "object") {
-      return {
-        payloadType,
-        payloadKeys: [],
-        dataKeys: [],
-        success: null,
-        code: null,
-        message: null
-      };
-    }
-    const data = payload.data;
-    return {
-      payloadType,
-      payloadKeys: Object.keys(payload).sort(),
-      dataKeys: data && typeof data === "object" && !Array.isArray(data) ? Object.keys(data).sort() : [],
-      success: readDiagnosticScalar(payload.success),
-      code: readDiagnosticScalar(payload.code),
-      message: readDiagnosticMessage(payload.message ?? payload.msg)
-    };
-  }
-  function formatRetryAfter(value) {
-    if (value == null || value === "") return null;
-    return /^\d+(?:\.\d+)?$/.test(String(value)) ? `Retry-After ${value}s` : `Retry-After ${value}`;
-  }
-  function formatBinancePlaceOrderResponseDiagnostic(diagnostic) {
-    const parts2 = [];
-    if (diagnostic.httpStatus != null) parts2.push(`HTTP ${diagnostic.httpStatus}`);
-    if (diagnostic.contentType) parts2.push(diagnostic.contentType);
-    const retryAfter = formatRetryAfter(diagnostic.retryAfter);
-    if (retryAfter) parts2.push(retryAfter);
-    const orderCounts = [];
-    if (diagnostic.orderCount10s != null) {
-      orderCounts.push(`X-MBX-ORDER-COUNT-10S=${diagnostic.orderCount10s}`);
-    }
-    if (diagnostic.orderCount1m != null) {
-      orderCounts.push(`X-MBX-ORDER-COUNT-1M=${diagnostic.orderCount1m}`);
-    }
-    if (orderCounts.length > 0) parts2.push(orderCounts.join(" · "));
-    if (diagnostic.usedWeight1m != null) {
-      parts2.push(`X-MBX-USED-WEIGHT-1M=${diagnostic.usedWeight1m}`);
-    }
-    if (diagnostic.bodyKind === "non_json") {
-      parts2.push("non-JSON");
-    } else if (diagnostic.bodyKind === "invalid_json") {
-      parts2.push(`JSON parse error${diagnostic.errorName ? ` ${diagnostic.errorName}` : ""}`);
-    } else if (diagnostic.bodyKind === "network_error") {
-      parts2.push(`network error${diagnostic.errorName ? ` ${diagnostic.errorName}` : ""}`);
-    } else if (diagnostic.bodyKind === "observation_error") {
-      parts2.push(`response observer error${diagnostic.errorName ? ` ${diagnostic.errorName}` : ""}`);
-    } else if (diagnostic.bodyKind === "json") {
-      const summary = diagnostic.payloadSummary;
-      if (!summary) throw new Error("下单 JSON 响应摘要缺失");
-      if (summary.success != null) parts2.push(`success=${summary.success}`);
-      if (summary.code != null) parts2.push(`code=${summary.code}`);
-      if (summary.message) parts2.push(`message=${summary.message}`);
-      if (summary.payloadKeys.length > 0) parts2.push(`keys=${summary.payloadKeys.join(",")}`);
-      else parts2.push(`JSON type=${summary.payloadType}`);
-      if (summary.dataKeys.length > 0) parts2.push(`data.keys=${summary.dataKeys.join(",")}`);
-    } else {
-      throw new Error(`未知下单响应类型：${diagnostic.bodyKind}`);
-    }
-    return parts2.join(" · ");
   }
 
   // src/shared/binance-futures-route.js
@@ -4456,6 +4477,10 @@
           deliverSaveCallbacks(api, sessionSaveChart, callbacks, onCallbackError, setTimeoutFn);
         }
         return getStats();
+      },
+      /** Hands `saveChart` back before another controller wraps it; deferred round saves stay deferred. */
+      releaseSaveChart() {
+        flushActiveBurst();
       },
       flush() {
         flushActiveBurst();
@@ -7386,6 +7411,9 @@
     if (!content) return null;
     const selects = content.querySelectorAll('.transfer-wallet_content__select [role="combobox"]');
     if (selects.length > 2) return { managed: false };
+    const from = readAccountCode(selects[0]);
+    const to = readAccountCode(selects[1]);
+    if (selects.length === 2 && to !== "FUTURE") return { managed: false, from, to };
     const coinField = content.querySelector(".transfer-coin_single-formItem .bn-select-field-input");
     const coin = coinField?.querySelector(".transfer-coin_choice .typography-subtitle1") ?? null;
     const amountInput = content.querySelector(".transfer-amount-input input");
@@ -7399,8 +7427,8 @@
     if (missing.length > 0) throw new Error(`transfer dialog lacks: ${missing.join(", ")}`);
     return {
       managed: true,
-      from: readAccountCode(selects[0]),
-      to: readAccountCode(selects[1]),
+      from,
+      to,
       coin: coin && coin.textContent.trim(),
       amountInput,
       available,
@@ -7437,8 +7465,10 @@
     const style = document2.createElement("style");
     style.id = NOTICE_STYLE_ID;
     style.textContent = `
-    [${TRANSFER_NOTICE_ATTRIBUTE}] { font-size: 0 !important; }
-    [${TRANSFER_NOTICE_ATTRIBUTE}]::after { content: attr(${TRANSFER_NOTICE_ATTRIBUTE}); font-size: 14px; }
+    [${TRANSFER_NOTICE_ATTRIBUTE}] { display: inline-block; position: relative; visibility: hidden; }
+    [${TRANSFER_NOTICE_ATTRIBUTE}]::after {
+      content: attr(${TRANSFER_NOTICE_ATTRIBUTE}); position: absolute; top: 0; left: 0; white-space: nowrap; visibility: visible;
+    }
   `;
     document2.head.appendChild(style);
   }
@@ -7741,8 +7771,8 @@
     function renderState(current, state) {
       current.available = state.available;
       const show = (text) => setTransferDialogNotice(state.available, text);
-      const { to, coin, from } = state;
-      if (to !== "FUTURE" || coin !== null && coin !== "USDT" || !TRANSFER_SOURCE_ORDER.includes(from)) {
+      const { coin, from } = state;
+      if (coin !== null && coin !== "USDT" || !TRANSFER_SOURCE_ORDER.includes(from)) {
         show(null);
         return;
       }
@@ -8071,6 +8101,7 @@
     const AUTOMATIC_USDT_REBALANCE_STATUS_ID = "jh-binance-auto-rebalance-status";
     const DEPENDENCY_ALERT_ID = "jh-binance-dependency-alert";
     const TRANSFER_WARNING_ID = "jh-binance-transfer-warning";
+    const CANCEL_FAILURE_ID = "jh-binance-cancel-failure";
     const USDT_REBALANCE_ACTION_ID = "jh-binance-usdt-rebalance-action";
     const MULTIPLIER_PRESS_FEEDBACK_ATTR = "data-jh-press-feedback";
     const ORDERBOOK_PRECISION_RECOMMENDATION_ID = "jh-binance-orderbook-precision-recommendation";
@@ -8125,7 +8156,9 @@
     const LADDER_OPTION_STORAGE_KEYS = Object.values(LADDER_MODE_OPTION_STORAGE_KEYS).flat();
     const LOCAL_POSITION_SEEN_PREFIX = "jh_binance_position_seen";
     const LADDER_SUBMIT_START_TIMEOUT_MS = 3500;
+    const LADDER_SUBMIT_FAILURE_FEEDBACK_GRACE_MS = 1e3;
     const LADDER_SUBMIT_RESPONSE_TIMEOUT_MS = 12e3;
+    const SUBMITTED_ORDER_LISTING_TIMEOUT_MS = 2e3;
     const CANCEL_FILL_EVIDENCE_TIMEOUT_MS = 3e3;
     const CLOSE_ORDERS_PREFLIGHT_MAX_PASSES = 3;
     const LADDER_ACTION_FEEDBACK_MIN_MS = 240;
@@ -8265,6 +8298,10 @@
     let activeContinuousLadderRoundProgress = null;
     let activeLadderPanelContext = null;
     let cancelCurrentSymbolOpenOrdersTask = null;
+    let pendingLadderCancel = null;
+    let ladderCancelFailure = null;
+    let recentLadderSubmissions = [];
+    let abandonedLadderSubmission = null;
     let orderbookClicksIgnoredUntil = 0;
     let cancelCurrentSymbolOpenOrdersBlocksLadderActions = false;
     let cancelNoOrdersFeedbackActive = false;
@@ -8726,8 +8763,6 @@
       ["原挂单已撤，继续阶梯挂单", "Previous orders cancelled; continuing ladder placement"],
       ["撤单已完成", "Cancellation completed"],
       ["撤单已执行，但图表保存合并失败", "Cancellation executed, but chart-save coalescing failed"],
-      ["阶梯任务运行中，请先停止阶梯挂单", "A ladder task is running; stop it first"],
-      ["连续交易运行中，请先停止阶梯挂单", "Continuous trading is running; stop it first"],
       ["正在读取账户再平衡计划", "Loading account rebalance plan"],
       ["已全部平仓", "All positions closed"],
       ["空闲", "Idle"],
@@ -8801,6 +8836,7 @@
       ["单击下单处理中", "A single order is in progress"],
       ["仓位确认暂未完成", "Position confirmation is not complete yet"],
       ["币安请求头尚未就绪", "Binance request headers are not ready"],
+      ["仓位接口仍返回持仓", "The position API still reports an open position"],
       ["仓位确认请求频率受限", "Position confirmation is rate-limited"],
       ["最新成交价样本状态异常", "Latest trade price samples are in an invalid state"],
       ["确认平仓结果时交易对已变化", "Symbol changed while confirming the close result"],
@@ -9068,6 +9104,23 @@
       setElementText(element, text);
       if (element.title !== text) element.title = text;
     }
+    function renderCancelFailureRow(element) {
+      if (!element) return;
+      const text = ladderCancelFailure?.symbol === getCurrentSymbol() ? ui(ladderCancelFailure.text) : "";
+      if (element.hidden !== (text === "")) element.hidden = text === "";
+      setElementText(element, text);
+      if (element.title !== text) element.title = text;
+    }
+    function keepLadderFailureBesideCancel(symbol, text) {
+      if (pendingLadderCancel || cancelCurrentSymbolOpenOrdersTask) setLadderCancelFailure({ symbol, text, fromLadder: true });
+    }
+    function clearKeptLadderFailure() {
+      if (ladderCancelFailure?.fromLadder) setLadderCancelFailure(null);
+    }
+    function setLadderCancelFailure(failure) {
+      ladderCancelFailure = failure;
+      renderCancelFailureRow(document.getElementById(CANCEL_FAILURE_ID));
+    }
     function renderDependencyAlertRow(element) {
       if (!element) return;
       const hidden = dependencyBreaks.length === 0;
@@ -9084,6 +9137,12 @@
       automaticUsdtRebalanceStatusText = localizeKnownUiStatus(text);
       automaticUsdtRebalanceStatusTitle = localizeKnownUiStatus(title);
       renderAutomaticUsdtRebalanceStatus(document.getElementById(AUTOMATIC_USDT_REBALANCE_STATUS_ID));
+    }
+    function clearFinishedAutomaticUsdtRebalanceStatus() {
+      const { completed, notRepeated, noTransfer, paused } = PANEL_COPY.automaticRebalance;
+      if ([completed, notRepeated, noTransfer, paused].includes(automaticUsdtRebalanceStatusText)) {
+        setAutomaticUsdtRebalanceStatus("");
+      }
     }
     function isValidMultiplier(value) {
       return /^\d+$/.test(String(value || "").trim()) && Number(value) > 0;
@@ -9334,12 +9393,31 @@
         resolveRequestStarted,
         expectation,
         blockedReason: null,
-        clientOrderId: null
+        clientOrderId: null,
+        requestStartedAt: null,
+        pendingResponses: 0,
+        acceptedAt: null,
+        abandonedAt: null
       };
       return activeLadderSubmitCapture.captureId;
     }
-    function endLadderSubmitResponseCapture(captureId) {
-      if (activeLadderSubmitCapture?.captureId === captureId) activeLadderSubmitCapture = null;
+    function endLadderSubmitResponseCapture(captureId, { stopped = false } = {}) {
+      if (activeLadderSubmitCapture?.captureId !== captureId) return;
+      const capture = activeLadderSubmitCapture;
+      activeLadderSubmitCapture = null;
+      if (stopped && capture.requestStartedAt === null && capture.blockedReason === null) {
+        capture.abandonedAt = Date.now();
+        abandonedLadderSubmission = capture;
+      }
+    }
+    function claimAbandonedLadderSubmission(requestBody) {
+      const capture = abandonedLadderSubmission;
+      if (!capture || Date.now() - capture.abandonedAt >= LADDER_SUBMIT_START_TIMEOUT_MS) return null;
+      const check = matchPlaceOrderRequest(requestBody, capture.expectation);
+      if (!check.ok || JSON.parse(requestBody).symbol !== capture.expectation.symbol) return null;
+      abandonedLadderSubmission = null;
+      capture.clientOrderId = check.clientOrderId;
+      return capture;
     }
     function readLadderSubmitResponseDiagnosticHeaders(response) {
       return {
@@ -9394,6 +9472,7 @@
       }
       if (response.ok && isBinancePlaceOrderSuccessPayload(payload)) {
         capture.apiSuccesses.push({ requestUrl });
+        capture.acceptedAt = Date.now();
       }
     }
     function trackLadderSubmitResponse(request, capture, requestUrl) {
@@ -9426,7 +9505,45 @@
         });
       });
       capture.responseObservations.push(observation);
+      capture.requestStartedAt = Date.now();
+      capture.pendingResponses += 1;
+      recentLadderSubmissions = recentLadderSubmissions.filter((submission) => submission !== capture && (isLadderSubmissionInFlight(submission) || isLadderSubmissionAwaitingList(submission) || isLadderSubmissionOutcomeUnknown(submission)));
+      recentLadderSubmissions.push(capture);
+      void observation.then(() => {
+        capture.pendingResponses -= 1;
+      });
       capture.resolveRequestStarted();
+    }
+    function isLadderSubmissionInFlight(submission) {
+      return submission.pendingResponses > 0 && Date.now() - submission.requestStartedAt < LADDER_SUBMIT_RESPONSE_TIMEOUT_MS;
+    }
+    function isLadderSubmissionAwaitingList(submission) {
+      return submission.expectation?.kind === "maker" && submission.acceptedAt !== null && Date.now() - submission.acceptedAt < SUBMITTED_ORDER_LISTING_TIMEOUT_MS && !hasLadderSubmissionEnded(submission);
+    }
+    function isLadderSubmissionOutcomeUnknown(submission) {
+      const { expectation, acceptedAt, requestStartedAt, responseDiagnostics, apiErrors, apiSuccesses } = submission;
+      return expectation?.kind === "maker" && acceptedAt === null && Date.now() - requestStartedAt < LADDER_SUBMIT_RESPONSE_TIMEOUT_MS + SUBMITTED_ORDER_LISTING_TIMEOUT_MS && !hasLadderSubmissionEnded(submission) && readConfirmedOrderRejection({ settled: true, diagnostics: responseDiagnostics, apiErrors }, apiSuccesses) === null && resolveBinanceSubmitResponseRecovery(responseDiagnostics, apiErrors)?.kind !== "rate_limited";
+    }
+    function hasLadderSubmissionEnded(submission) {
+      return recentTerminalOrders.some((order) => order.c === submission.clientOrderId);
+    }
+    function getSubmissionsAwaitingList(symbol) {
+      return recentLadderSubmissions.filter((submission) => submission.expectation?.symbol === symbol && isLadderSubmissionAwaitingList(submission));
+    }
+    function isSubmittedOrderAwaitingList(symbol) {
+      return getSubmissionsAwaitingList(symbol).length > 0;
+    }
+    function waitForLadderSubmissionsInFlight() {
+      const unstarted = abandonedLadderSubmission;
+      const startWaitMs = unstarted ? LADDER_SUBMIT_START_TIMEOUT_MS - (Date.now() - unstarted.abandonedAt) : 0;
+      if (startWaitMs <= 0 && !recentLadderSubmissions.some(isLadderSubmissionInFlight)) return null;
+      const waitForResponses = () => Promise.all(
+        recentLadderSubmissions.filter(isLadderSubmissionInFlight).map((submission) => Promise.race([
+          Promise.all(submission.responseObservations),
+          delay(LADDER_SUBMIT_RESPONSE_TIMEOUT_MS - (Date.now() - submission.requestStartedAt))
+        ]))
+      );
+      return startWaitMs > 0 ? Promise.race([unstarted.requestStarted, delay(startWaitMs)]).then(waitForResponses) : waitForResponses();
     }
     function cacheBncHeaders(snapshot) {
       const becameReady = !cachedBncHeaders;
@@ -9563,6 +9680,9 @@
         }
         if (shouldObserveResponse) {
           trackLadderSubmitResponse(request, capture, requestUrl);
+        } else if (getFetchRequestMethod(args) === "POST" && isBinancePlaceOrderRequestUrl(requestUrl)) {
+          const late = claimAbandonedLadderSubmission(requestBody);
+          if (late) trackLadderSubmitResponse(request, late, requestUrl);
         }
         return request;
       };
@@ -10383,7 +10503,7 @@
       if (getActiveTradeMode() !== "CLOSE") {
         throw new Error("确认平仓结果时下单模式已变化");
       }
-      if (!await waitForBncHeaders(context.symbol)) {
+      if (!await waitForPromiseOrAbort(waitForBncHeaders(context.symbol), abortSignal)) {
         const error = createContinuousRecoverableLadderError(
           "position_state_not_ready",
           "确认平仓结果时币安请求头尚未就绪"
@@ -10393,11 +10513,12 @@
       }
       let state;
       try {
-        state = await fetchCurrentSymbolPositionSideState(
+        state = await waitForPromiseOrAbort(fetchCurrentSymbolPositionSideState(
           context.symbol,
           context.spec.side
-        );
+        ), abortSignal);
       } catch (error) {
+        throwIfAborted(abortSignal);
         if (error?.name === "PositionPayloadContractError" || [401, 403].includes(error?.httpStatus) || error?.httpStatus >= 400 && error.httpStatus < 500 && ![418, 429].includes(error.httpStatus)) {
           throw error;
         }
@@ -10548,7 +10669,7 @@
           );
         }
         if (spec.mode === "CLOSE") {
-          await throwIfClosePositionCompleted({ spec, symbol: startSymbol });
+          await throwIfClosePositionCompleted({ spec, symbol: startSymbol }, abortSignal);
           const error = createContinuousRecoverableLadderError(
             "position_quantity_not_ready",
             "当前方向暂无可平数量"
@@ -10706,6 +10827,15 @@
       error.binanceCode = apiError.code;
       error.ladderFailureKind = "max_open_orders";
       error.safeNoSubmit = true;
+      return error;
+    }
+    function createLadderExchangeRejectionError(apiError) {
+      const parts2 = [localizedText("交易所拒单", "Order rejected by the exchange")];
+      if (apiError.message) parts2.push(apiError.message);
+      parts2.push(localizedText(`错误码 ${apiError.code}`, `Error code ${apiError.code}`));
+      const message = combineLocalizedText(parts2, " · ");
+      const error = new Error(formatLocalizedText(message, "zh-CN"));
+      error.localizedText = message;
       return error;
     }
     function createLadderReduceOnlyConflictError(apiError) {
@@ -10961,11 +11091,14 @@
       if (!capture) throw new Error("下单结果跟踪状态异常，已停止");
       return new Promise((resolve) => {
         let settled = false;
+        let failureTimer = 0;
+        let seenFailure = null;
         const finish = (result) => {
           if (settled) return;
           settled = true;
           observer.disconnect();
           window.clearTimeout(timer);
+          window.clearTimeout(failureTimer);
           resolve(result);
         };
         const readFailure = () => {
@@ -10977,19 +11110,20 @@
           });
           return acknowledgement.status === "failure" ? { status: "failure", message: acknowledgement.message } : null;
         };
-        const observer = new MutationObserver(() => {
-          const failure2 = readFailure();
-          if (failure2) finish(failure2);
-        });
-        const timer = window.setTimeout(() => finish({ status: "timeout" }), timeoutMs);
+        const observeFailure = () => {
+          if (seenFailure) return;
+          seenFailure = readFailure();
+          if (seenFailure) failureTimer = window.setTimeout(() => finish(seenFailure), LADDER_SUBMIT_FAILURE_FEEDBACK_GRACE_MS);
+        };
+        const observer = new MutationObserver(observeFailure);
+        const timer = window.setTimeout(() => finish(seenFailure ?? { status: "timeout" }), timeoutMs);
         observer.observe(document.body, {
           subtree: true,
           childList: true,
           characterData: true
         });
         capture.requestStarted.then(() => finish({ status: "request_started" }));
-        const failure = readFailure();
-        if (failure) finish(failure);
+        observeFailure();
       });
     }
     function waitForOrderFailureFeedback(previousFeedbackSnapshot, timeoutMs) {
@@ -11097,6 +11231,8 @@
         const diagnostic = capturedCodes.length === 0 ? "未捕获错误码" : `错误码 ${capturedCodes.join(", ")}`;
         throw new Error(`${failureActivity.message}（${diagnostic}）`);
       }
+      const rejection = readConfirmedOrderRejection(responseObservation, capturedApiSuccesses);
+      if (rejection) throw createLadderExchangeRejectionError(rejection);
       if (capturedApiSuccesses.length === 1) return;
       const responseDiagnostic = responseObservation.diagnostics.length === 0 ? "" : responseObservation.diagnostics.map(formatBinancePlaceOrderResponseDiagnostic).join(" | ");
       const settleHint = responseObservation.settled ? `下单请求已返回，但结果未识别${responseDiagnostic ? `：${responseDiagnostic}` : ""}` : sawBusy ? "下单按钮已恢复，但下单请求仍未返回" : "下单请求仍未返回";
@@ -11384,7 +11520,7 @@
             acknowledgementError = error;
           }
         } finally {
-          endLadderSubmitResponseCapture(submitCaptureId);
+          endLadderSubmitResponseCapture(submitCaptureId, { stopped: abortSignal?.aborted === true });
         }
         throwIfOrderRequestBlocked(submitCapture, acknowledgementError);
         const recordPlacedTaker = () => {
@@ -11518,6 +11654,12 @@
       while (done < plan.orders.length) {
         throwIfAborted(abortSignal);
         if (ladderStopRequested) break;
+        if (pendingLadderCancel) {
+          await pauseLadderForPendingCancel(progress, abortSignal);
+          previousAcknowledgedInputs = null;
+          refreshBeforeMaker = true;
+          continue;
+        }
         if (takerBudget?.remaining > 0) {
           let takerResult;
           try {
@@ -11603,7 +11745,7 @@
           );
           if (!CFG.SAFE_MODE) {
             const previousFeedback = takeOrderFeedbackSnapshot();
-            const submitCaptureId = beginLadderSubmitResponseCapture({ kind: "maker" });
+            const submitCaptureId = beginLadderSubmitResponseCapture({ kind: "maker", symbol: plan.symbol });
             const submitCapture = activeLadderSubmitCapture;
             let chartSubmitCapture = null;
             try {
@@ -11640,7 +11782,7 @@
               throwIfOrderRequestBlocked(submitCapture, null);
               acknowledgedClientOrderId = submitCapture.clientOrderId;
             } finally {
-              endLadderSubmitResponseCapture(submitCaptureId);
+              endLadderSubmitResponseCapture(submitCaptureId, { stopped: abortSignal?.aborted === true });
               if (chartSubmitCapture) {
                 try {
                   await options.chartSaveController.completeSubmitCapture(chartSubmitCapture);
@@ -11715,11 +11857,10 @@
           ...wait ? signal ? { signal } : {} : { ifAvailable: true }
         }, async (lock) => {
           if (!lock) {
-            if (reportUnavailable) {
-              const ownRebalance = ownExclusiveAccountOperationRequests > (exclusive ? 1 : 0);
-              setLadderStatus(ownRebalance ? PANEL_COPY.automaticRebalance.accountBusyThisTab : PANEL_COPY.automaticRebalance.accountBusy);
-            }
-            return { status: "not_started" };
+            const ownRebalance = ownExclusiveAccountOperationRequests > (exclusive ? 1 : 0);
+            const message = ownRebalance ? PANEL_COPY.automaticRebalance.accountBusyThisTab : PANEL_COPY.automaticRebalance.accountBusy;
+            if (reportUnavailable) setLadderStatus(message);
+            return { status: "not_started", message };
           }
           return operation();
         });
@@ -11812,6 +11953,7 @@
       let accountLockAcquired = continuousSession;
       if (continuousSession) invalidateUsdtRebalanceEligibility();
       ladderAbortController = abortController;
+      clearKeptLadderFailure();
       activeLadderActionType = actionType;
       if (continuousSession) activeContinuousLadderRoundProgress = progress;
       activeLadderPanelContext = {
@@ -11974,6 +12116,12 @@
                 progress: snapshotLadderProgress(progress)
               };
             }
+            if (isLadderStoppedError(positionError)) {
+              if (!continuousSession && isCurrentObservedSymbol(actionSymbol)) {
+                setLadderStatus(formatStoppedLadderProgress(spec.statusLabel, progress));
+              }
+              return { status: "stopped", progress: snapshotLadderProgress(progress) };
+            }
             err("安全失败后确认当前方向持仓失败:", positionError);
           }
         }
@@ -12001,7 +12149,10 @@
           localizeKnownUiStatus(e.localizedStatusTitle || e.statusTitle),
           progress
         ) : failureText;
-        if (!continuousSession) setLadderStatus(failureText, failureTitle);
+        if (!continuousSession) {
+          setLadderStatus(failureText, failureTitle);
+          keepLadderFailureBesideCancel(actionSymbol, failureText);
+        }
         return {
           status: "failed",
           error: e,
@@ -12018,13 +12169,14 @@
         activeLadderActionType = null;
         activeLadderPanelContext = null;
         ladderStopRequested = false;
+        if (pendingLadderCancel) void startPendingLadderCancel();
         if (!continuousSession) restartUsdtRebalanceEligibilityAfterTradingAction(accountLockAcquired);
         scheduleRenderPanel();
       });
       scheduleRenderPanel();
       return await ladderTask;
     }
-    async function readContinuousLadderReadiness(actionType, actionSymbol, positionCheckState) {
+    async function readContinuousLadderReadiness(actionType, actionSymbol, positionCheckState, abortSignal) {
       const spec = getLadderActionSpec2(actionType);
       if (!spec || spec.mode !== "CLOSE") {
         throw new Error("连续交易仅支持阶梯平仓");
@@ -12045,10 +12197,10 @@
         if (now >= retryAt && now - positionCheckState.checkedAt >= CONTINUOUS_CLOSE_POSITION_CHECK_MS) {
           positionCheckState.checkedAt = now;
           try {
-            await throwIfClosePositionCompleted({ spec, symbol: actionSymbol });
+            await throwIfClosePositionCompleted({ spec, symbol: actionSymbol }, abortSignal);
             positionCheckState.retryAt = 0;
           } catch (error) {
-            if (isClosePositionCompletedError(error)) throw error;
+            if (isClosePositionCompletedError(error) || isLadderStoppedError(error)) throw error;
             const recovery = resolveContinuousLadderRecovery(error);
             if (!recovery) throw error;
             positionCheckState.retryAt = Date.now() + recovery.cooldownMs;
@@ -12128,6 +12280,7 @@
       const positionCheckState = { checkedAt: Date.now(), retryAt: 0 };
       let chartSaveCoalescer = null;
       continuousLadderAbortController = abortController;
+      clearKeptLadderFailure();
       continuousChartSaveController = chartSaveCoalescer;
       activeContinuousLadderActionType = actionType;
       activeContinuousLadderProgress = continuousProgress;
@@ -12183,6 +12336,14 @@
                 outcome.reason || null,
                 outcome.titleReason || outcome.reason || null
               );
+              if (outcome.status === "failed") {
+                keepLadderFailureBesideCancel(actionSymbol, formatContinuousLadderProgress(
+                  spec.statusLabel,
+                  "failed",
+                  continuousProgress,
+                  outcome.reason
+                ));
+              }
               return outcome;
             }
             if (!recovery) {
@@ -12195,7 +12356,8 @@
                 return await readContinuousLadderReadiness(
                   actionType,
                   actionSymbol,
-                  positionCheckState
+                  positionCheckState,
+                  abortController.signal
                 );
               } catch (error) {
                 if (isClosePositionCompletedError(error)) {
@@ -12253,6 +12415,12 @@
           localizeKnownUiStatus(e?.localizedText || e?.message || localizedText("未知错误", "Unknown error")),
           localizeKnownUiStatus(e?.localizedStatusTitle || e?.statusTitle || e?.localizedText || e?.message || localizedText("未知错误", "Unknown error"))
         );
+        keepLadderFailureBesideCancel(actionSymbol, formatContinuousLadderProgress(
+          spec.statusLabel,
+          "failed",
+          continuousProgress,
+          localizeKnownUiStatus(e?.localizedText || e?.message || localizedText("未知错误", "Unknown error"))
+        ));
         return { status: "failed", error: e };
       }).finally(() => {
         stopContinuousChartSaveCoalescing(chartSaveCoalescer);
@@ -12488,6 +12656,7 @@
         }
         const currentRoot = getActiveOpenOrdersScope2();
         const cancelAllButton = findCurrentSymbolCancelAllButton(currentRoot);
+        if (!final && !cancelAllButton && isSubmittedOrderAwaitingList(symbol)) return null;
         const filterChecked = getCheckboxCheckedState(findHideOtherSymbolCheckbox(currentRoot));
         if (isFilteredCurrentSymbolOpenOrdersEmpty({
           scopeText: readOpenOrdersScopeText2(currentRoot),
@@ -12509,7 +12678,10 @@
         }
         return final ? { hasOrders: null, cancelAllButton: null } : null;
       };
-      const evidence = await waitForAccountOrdersState(readEvidence, 1600);
+      const evidence = await waitForAccountOrdersState(
+        readEvidence,
+        isSubmittedOrderAwaitingList(symbol) ? SUBMITTED_ORDER_LISTING_TIMEOUT_MS : 1600
+      );
       return evidence || readEvidence({ final: true });
     }
     function isOpenOrdersScopeConfirmedForSymbol(root, symbol) {
@@ -13455,10 +13627,32 @@
         setLadderStatus(message);
         return { ok: false, status: "symbol_changing", message };
       }
-      if (getOpenOrdersTabCount() === 0) {
-        setLadderStatus(localizedText("当前交易对无挂单", "No open orders for this symbol"));
-        return { ok: true, status: "no_orders" };
+      const unlistedSubmissions = getSubmissionsAwaitingList(symbol);
+      const unknownSubmissions = recentLadderSubmissions.filter((submission) => submission.expectation?.symbol === symbol && isLadderSubmissionOutcomeUnknown(submission));
+      const concludeNoOrders = () => {
+        if ([...unlistedSubmissions, ...unknownSubmissions].every(hasLadderSubmissionEnded)) {
+          setLadderStatus(localizedText("当前交易对无挂单", "No open orders for this symbol"));
+          return { ok: true, status: "no_orders" };
+        }
+        const message = localizedText(
+          "刚提交的订单未出现在当前委托，结果未确认，请核对当前委托和历史成交",
+          "A just-submitted order is not listed; outcome unconfirmed; check Open Orders and Trade History"
+        );
+        setLadderStatus(message);
+        return { ok: false, status: "list_not_confirmed", message };
+      };
+      if (getOpenOrdersTabCount() === 0 && unlistedSubmissions.length > 0) {
+        await waitForAccountOrdersState(
+          () => getOpenOrdersTabCount() !== 0 || !isSubmittedOrderAwaitingList(symbol),
+          SUBMITTED_ORDER_LISTING_TIMEOUT_MS
+        );
+        if (!isCurrentObservedSymbol(symbol)) {
+          const message = "读取挂单时交易对已变化";
+          setLadderStatus(message);
+          return { ok: false, status: "symbol_changed", message };
+        }
       }
+      if (getOpenOrdersTabCount() === 0) return concludeNoOrders();
       const previousAccountOrdersTabIdentity = getAccountOrdersTabIdentity2(findSelectedAccountOrdersTab2());
       let openOrdersScope = null;
       let previousOpenOrdersSubTabIdentity = null;
@@ -13473,6 +13667,7 @@
           }
           const target = findBinanceTradingViewTarget(document);
           if (!target) throw new Error("未找到图表保存接口");
+          continuousChartSaveController?.releaseSaveChart();
           chartRemovalSaveController = createTradingViewRemovalSaveController(
             target.tradingViewApi
           );
@@ -13549,10 +13744,7 @@
           setLadderStatus(message);
           return { ok: false, status: "list_not_confirmed", message };
         }
-        if (!openOrdersEvidence.hasOrders) {
-          setLadderStatus(localizedText("当前交易对无挂单", "No open orders for this symbol"));
-          return { ok: true, status: "no_orders" };
-        }
+        if (!openOrdersEvidence.hasOrders) return concludeNoOrders();
         let cancelAllButton = openOrdersEvidence.cancelAllButton;
         if (!cancelAllButton) {
           const message = "未找到当前委托的全撤按钮";
@@ -13738,27 +13930,60 @@
         setLadderStatus(message);
         return { ok: false, status: "symbol_changing", message };
       }
-      return withAccountOperationLock("shared", () => runCancelWithAccountLock(symbol, options));
+      setLadderCancelFailure(null);
+      let failure = null;
+      try {
+        const result = await withAccountOperationLock("shared", () => runCancelWithAccountLock(symbol, options));
+        if (!result.ok && result.status !== "cancelled") failure = result.message;
+        return result;
+      } catch (error) {
+        failure = error.message;
+        throw error;
+      } finally {
+        if (failure !== null && (ladderTask || continuousLadderTask)) {
+          setLadderCancelFailure({
+            symbol,
+            text: combineLocalizedText([PANEL_COPY.cancelBesideLadderFailed, localizeKnownUiStatus(failure)], "：")
+          });
+        }
+      }
+    }
+    function queueLadderCancel(symbol, options) {
+      pendingLadderCancel = { symbol, options, ...Promise.withResolvers() };
+      scheduleRenderPanel();
+      return pendingLadderCancel.promise;
+    }
+    function startPendingLadderCancel() {
+      const { symbol, options, resolve } = pendingLadderCancel;
+      pendingLadderCancel = null;
+      const task = runCancelTask(symbol, options);
+      resolve(task);
+      return task;
+    }
+    async function pauseLadderForPendingCancel(progress, abortSignal) {
+      const cancellation = await waitForPromiseOrAbort(
+        startPendingLadderCancel().catch(() => null),
+        abortSignal
+      );
+      const cleared = cancellation?.status === "cleared";
+      if (cleared) releaseLadderMakers(progress);
+      return cleared;
     }
     async function runCancelWithAccountLock(symbol, options = null) {
       if (cancelCurrentSymbolOpenOrdersTask) return cancelCurrentSymbolOpenOrdersTask;
       if (singleOrderTask) {
         return { ok: false, status: "single_order_running", message: "单击下单处理中" };
       }
-      if (ladderTask) {
-        const message = "阶梯任务运行中，请先停止阶梯挂单";
-        setLadderStatus(message);
-        return { ok: false, status: "ladder_running", message };
-      }
-      if (continuousLadderTask) {
-        const message = "连续交易运行中，请先停止阶梯挂单";
-        setLadderStatus(message);
-        return { ok: false, status: "ladder_running", message };
-      }
+      if (pendingLadderCancel) return pendingLadderCancel.promise;
+      if (ladderTask) return queueLadderCancel(symbol, options);
+      return runCancelTask(symbol, options);
+    }
+    async function runCancelTask(symbol, options) {
       clearCancelNoOrdersFeedback();
       cancelCurrentSymbolOpenOrdersBlocksLadderActions = false;
       invalidateUsdtRebalanceEligibility();
-      const task = runCancelCurrentSymbolOpenOrders(symbol, options);
+      const submissions = waitForLadderSubmissionsInFlight();
+      const task = submissions ? submissions.then(() => runCancelCurrentSymbolOpenOrders(symbol, options)) : runCancelCurrentSymbolOpenOrders(symbol, options);
       cancelCurrentSymbolOpenOrdersTask = task;
       scheduleRenderPanel();
       try {
@@ -13769,7 +13994,7 @@
         if (cancelCurrentSymbolOpenOrdersTask === task) {
           cancelCurrentSymbolOpenOrdersTask = null;
           cancelCurrentSymbolOpenOrdersBlocksLadderActions = false;
-          restartUsdtRebalanceEligibilityFromCurrentAccountState();
+          if (!ladderTask && !continuousLadderTask) restartUsdtRebalanceEligibilityFromCurrentAccountState();
         }
         scheduleRenderPanel();
       }
@@ -14177,12 +14402,19 @@
           }
         ),
         waitForRecovery: async (plan) => {
+          let ordersCleared = false;
+          const runPendingCancel = async () => {
+            if (!pendingLadderCancel) return;
+            if (await pauseLadderForPendingCancel(progress, abortSignal)) ordersCleared = true;
+          };
+          await runPendingCancel();
           let nextPositionCheckAt = Date.now() + CONTINUOUS_LADDER_RECOVERY_COOLDOWN_MS;
           await waitForContinuousLadderNextRound({
             signal: abortSignal,
             delay,
             cooldownMs: CONTINUOUS_LADDER_RECOVERY_COOLDOWN_MS,
             readReadiness: async () => {
+              await runPendingCancel();
               assertLadderExecutionContext(plan);
               const button = plan.spec.buttonGetter();
               const ready = isCloseSnapshotReady(plan.symbol) && button && button.isConnected && isVisibleElement(button) && !isSubmitButtonBusy(button);
@@ -14198,6 +14430,7 @@
               setExecutionStatus(combineLocalizedText([plan.spec.statusLabel, detail], " · "), detail);
             }
           });
+          return { ordersCleared };
         }
       });
       if (result.status === "position_closed") throw createClosePositionCompletedError();
@@ -14262,7 +14495,7 @@
         try {
           await throwIfClosePositionCompleted(plan, abortSignal);
         } catch (positionError) {
-          if (isClosePositionCompletedError(positionError)) throw positionError;
+          if (isClosePositionCompletedError(positionError) || isLadderStoppedError(positionError)) throw positionError;
           err("替换挂单失败后确认当前方向持仓失败:", positionError);
         }
       }
@@ -15113,6 +15346,11 @@
       }
       if (hadPendingTimer || wasEligible || resetFlatStatus) scheduleRenderPanel();
     }
+    function createUsdtRebalanceNotSettledError(message) {
+      const error = new Error(message);
+      error.name = "UsdtRebalanceNotSettledError";
+      return error;
+    }
     async function confirmUsdtRebalanceEligibility(epoch) {
       if (epoch !== usdtRebalanceEligibilityEpoch || document.hidden || !isFuturesTradingPage()) return false;
       if (readAccountPositionCount() !== 0 || getOpenOrdersTabCount() !== 0) return false;
@@ -15120,10 +15358,13 @@
         return false;
       }
       const symbol = getCurrentSymbol();
-      if (!symbol || !await waitForBncHeaders(symbol)) return false;
+      if (!symbol) return false;
+      const headersReady = await waitForBncHeaders(symbol);
+      if (epoch !== usdtRebalanceEligibilityEpoch) return false;
+      if (!headersReady) throw createUsdtRebalanceNotSettledError("币安请求头尚未就绪");
       const positionState = resolveAllFuturesPositionStatus(await fetchCurrentPositionsPayload());
       if (epoch !== usdtRebalanceEligibilityEpoch) return false;
-      if (positionState.status !== "flat") return false;
+      if (positionState.status !== "flat") throw createUsdtRebalanceNotSettledError("仓位接口仍返回持仓");
       assertUsdtRebalanceLocalState({ epoch });
       assertNoScriptTradingTask();
       usdtRebalanceEligible = true;
@@ -15148,8 +15389,8 @@
       task = confirmUsdtRebalanceEligibility(epoch).catch((error) => {
         if (epoch !== usdtRebalanceEligibilityEpoch) return false;
         const timedOut = error?.name === "AbortError";
-        if (timedOut && !retried) {
-          setAutomaticUsdtRebalanceStatus(PANEL_COPY.automaticRebalance.retryingAfterTimeout, void 0, true);
+        if ((timedOut || error?.name === "UsdtRebalanceNotSettledError") && !retried) {
+          if (timedOut) setAutomaticUsdtRebalanceStatus(PANEL_COPY.automaticRebalance.retryingAfterTimeout, void 0, true);
           usdtRebalanceEligibilityTimer = window.setTimeout(
             () => runUsdtRebalanceEligibilityCheck(epoch, { retried: true }),
             USDT_REBALANCE_TIMEOUT_RETRY_MS
@@ -15173,6 +15414,7 @@
         return;
       }
       invalidateUsdtRebalanceEligibility();
+      if (positionCount > 0 || openOrdersCount > 0) clearFinishedAutomaticUsdtRebalanceStatus();
       if (positionCount > 0 || openOrdersCount > 0) queueAutomaticUsdtRebalanceActivityObservation();
     }
     function restartUsdtRebalanceEligibilityAfterTradingAction(accountLockAcquired) {
@@ -15558,6 +15800,7 @@
           actionButtons: activeStopButtons
         };
       }
+      const otherModeRunning = !!activeActionType && !activeActionType.startsWith(`${tradeMode}_`);
       if (tradeMode === "OPEN") {
         return {
           optionRows: [
@@ -15565,7 +15808,7 @@
             ladderOptionRow(PANEL_COPY.field.orderCount, PANEL_COPY.tooltip.orderCount, LADDER_LEVEL_OPTIONS, getLadderLevels(tradeMode, symbol, precision), "levels", ""),
             ladderOptionRow(PANEL_COPY.field.interval, PANEL_COPY.tooltip.interval, LADDER_STEP_OPTIONS, getLadderStep(tradeMode, symbol, precision), "step", "")
           ],
-          actionButtons: [
+          actionButtons: otherModeRunning ? activeStopButtons : [
             ladderExecutionButton("OPEN_LONG", PANEL_COPY.action.openLong, "BUY", actionDisabled),
             ladderExecutionButton("OPEN_SHORT", PANEL_COPY.action.openShort, "SELL", actionDisabled)
           ]
@@ -15587,7 +15830,7 @@
           ladderOptionRow(PANEL_COPY.field.orderCount, PANEL_COPY.tooltip.orderCount, LADDER_LEVEL_OPTIONS, getLadderLevels(tradeMode, symbol, precision), "levels", ""),
           ladderOptionRow(PANEL_COPY.field.interval, PANEL_COPY.tooltip.interval, LADDER_STEP_OPTIONS, getLadderStep(tradeMode, symbol, precision), "step", "")
         ],
-        actionButtons: [
+        actionButtons: otherModeRunning ? activeStopButtons : [
           ladderExecutionButton(
             "CLOSE_LONG",
             PANEL_COPY.action.closeLong,
@@ -15612,11 +15855,10 @@
       const symbol = activeLadderPanelContext?.symbol || getCurrentSymbol();
       const precision = activeLadderPanelContext?.precision || readCurrentOrderbookPrecisionValue();
       if (body) {
-        const ladderRunning = !!ladderTask || !!continuousLadderTask;
         const singleOrderRunning = !!singleOrderTask;
-        const cancelRunning = !!cancelCurrentSymbolOpenOrdersTask;
+        const cancelRunning = !!cancelCurrentSymbolOpenOrdersTask || !!pendingLadderCancel;
         const cancelPresentation = resolveCancelSymbolButtonPresentation({
-          ladderRunning: ladderRunning || singleOrderRunning,
+          singleOrderRunning,
           cancelRunning,
           noOrdersFeedback: cancelNoOrdersFeedbackActive
         });
@@ -15652,6 +15894,8 @@
       }
       if (statusRow) {
         if (statusRow.style.visibility !== "visible") statusRow.style.visibility = "visible";
+        const minHeight = continuousLadderTask ? "36px" : "18px";
+        if (statusRow.style.minHeight !== minHeight) statusRow.style.minHeight = minHeight;
       }
       if (status) {
         const renderedText = ui(ladderStatusText);
@@ -15661,6 +15905,7 @@
       }
       renderAutomaticUsdtRebalanceStatus(panel.querySelector(`#${AUTOMATIC_USDT_REBALANCE_STATUS_ID}`));
       renderTransferWarningRow(panel.querySelector(`#${TRANSFER_WARNING_ID}`));
+      renderCancelFailureRow(panel.querySelector(`#${CANCEL_FAILURE_ID}`));
       renderDependencyAlertRow(panel.querySelector(`#${DEPENDENCY_ALERT_ID}`));
       if (rebalanceButton) {
         const shouldShow = usdtRebalanceEligible || Boolean(usdtRebalanceTask);
@@ -16006,12 +16251,13 @@
         "</div>",
         `<div id="${LADDER_BODY_ID}"></div>`,
         "</div>",
-        `<div id="${LADDER_STATUS_ROW_ID}" style="display:flex;align-items:center;height:18px;margin-top:6px;visibility:visible;color:${MUTED_TEXT_COLOR};font-size:13px;line-height:18px;white-space:nowrap;overflow:hidden;">`,
-        `<span id="${LADDER_STATUS_ID}" title="${initialStatus}" style="flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;">${initialStatus}</span>`,
+        `<div id="${LADDER_STATUS_ROW_ID}" style="display:flex;align-items:flex-start;min-height:18px;margin-top:6px;visibility:visible;color:${MUTED_TEXT_COLOR};font-size:13px;line-height:18px;overflow:hidden;">`,
+        `<span id="${LADDER_STATUS_ID}" title="${initialStatus}" style="flex:1 1 auto;min-width:0;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden;overflow-wrap:anywhere;">${initialStatus}</span>`,
         `<button id="${USDT_REBALANCE_ACTION_ID}" type="button" data-usdt-rebalance="true" hidden title="${ui(USDT_REBALANCE_COPY.tooltip)}" style="flex:0 0 auto;height:18px;margin-left:8px;padding:0;border:0;background:transparent;color:var(--color-PrimaryYellow);font-size:13px;font-weight:500;line-height:18px;cursor:pointer;">${ui(PANEL_COPY.action.accountRebalance)}</button>`,
         "</div>",
         `<div id="${AUTOMATIC_USDT_REBALANCE_STATUS_ID}" hidden style="height:18px;margin-top:6px;color:${MUTED_TEXT_COLOR};font-size:13px;line-height:18px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;"></div>`,
         `<div id="${TRANSFER_WARNING_ID}" role="alert" hidden style="height:18px;margin-top:6px;color:${INPUT_ERROR_COLOR};font-size:13px;font-weight:500;line-height:18px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;"></div>`,
+        `<div id="${CANCEL_FAILURE_ID}" role="alert" hidden style="height:18px;margin-top:6px;color:${INPUT_ERROR_COLOR};font-size:13px;font-weight:500;line-height:18px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;"></div>`,
         `<div id="${DEPENDENCY_ALERT_ID}" role="alert" hidden style="height:18px;margin-top:6px;color:${INPUT_ERROR_COLOR};font-size:13px;font-weight:500;line-height:18px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;cursor:help;"></div>`
       ].join("");
       panelPositionInvalidated = true;
@@ -16843,6 +17089,9 @@
       if (!symbol || symbol === lastObservedSymbol) return;
       lastObservedSymbol = symbol;
       clearSymbolOwnedRuntimeState(symbol);
+      if (!ladderTask && !continuousLadderTask && !singleOrderTask && !cancelCurrentSymbolOpenOrdersTask && !usdtRebalanceTask) {
+        setLadderStatus(usdtRebalanceEligible ? PANEL_COPY.state.allPositionsClosed : PANEL_COPY.state.idle);
+      }
       scheduleRenderPanel();
       queueAutoOpenLeveragePositionCheck("symbol_change");
     }

@@ -443,3 +443,66 @@ test('user can populate valid order fields in the configured safe mode without s
   expect((await readFixtureState(page)).events.filter(({ type }) => type === 'order-submitted')).toEqual([]);
   expect(errors).toEqual([]);
 });
+
+test('user sees continuous closing end with the exchange reason when the page text does not read as a failure', async ({ page }) => {
+  // Given the exchange refuses every close order while the native toast only names the rule.
+  const { errors } = await openUserscriptScenario(page, createCancelScenario({
+    positions: [{ symbol: CURRENT_SYMBOL, side: 'SHORT', quantity: '100' }],
+    ui: { tradeMode: 'CLOSE' },
+  }));
+  await page.evaluate(() => {
+    new MutationObserver(() => {
+      for (const alert of document.querySelectorAll('[role="alert"]')) {
+        if (alert.textContent === '订单提交失败') alert.textContent = '订单名义价值不得小于5。';
+      }
+    }).observe(document.body, { childList: true });
+  });
+  let requests = 0;
+  await page.route(PLACE_ORDER, async route => {
+    requests += 1;
+    await route.fulfill({ status: 200, contentType: 'application/json',
+      body: JSON.stringify({ success: false, code: '90804164', message: '订单名义价值不得小于5。' }) });
+  });
+
+  // When the user starts continuous closing.
+  await page.locator('[data-ladder-action="CLOSE_SHORT"]').click({ modifiers: ['Alt'] });
+
+  // Then the refusal ends the session after one request instead of being retried as an unknown outcome.
+  await expect(page.locator(STATUS)).toContainText('失败', { timeout: 10_000 });
+  await expect(page.locator(STATUS)).toHaveAttribute('title', /交易所拒单 · 订单名义价值不得小于5。 · 错误码 90804164/);
+  await expect(page.locator('[data-ladder-stop]')).toHaveCount(0);
+  expect(requests).toBe(1);
+  expect(errors).toEqual([]);
+});
+
+test('user completes a ladder although a toast about another contract appears before the request leaves', async ({ page }) => {
+  // Given Binance announces another contract's expired order between each click and its request.
+  const { errors } = await openUserscriptScenario(page, createCancelScenario());
+  await page.evaluate(() => {
+    const native = window.fetch;
+    window.fetch = async (...args) => {
+      if (String(args[0]).includes('/order/place-order')) {
+        const toast = document.createElement('div');
+        toast.setAttribute('role', 'alert');
+        toast.textContent = 'ETHUSDT 委托已过期';
+        document.body.append(toast);
+        // The request leaves in a later task, after the script has read the toast.
+        await new Promise(resolve => {
+          const { port1, port2 } = new MessageChannel();
+          port1.onmessage = () => { port1.close(); resolve(); };
+          port2.postMessage(null);
+        });
+      }
+      return native(...args);
+    };
+  });
+
+  // When the user starts an ordinary open-long ladder.
+  await page.locator('[data-ladder-action="OPEN_LONG"]').click();
+
+  // Then the exchange's answers decide the result and all five orders are counted.
+  await expect(page.locator(STATUS)).toContainText('已完成', { timeout: 15_000 });
+  await expect(page.locator(STATUS)).toContainText('已挂 5/5');
+  expect((await readFixtureState(page)).events.filter(({ type }) => type === 'order-submit-api-success')).toHaveLength(5);
+  expect(errors).toEqual([]);
+});

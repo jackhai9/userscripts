@@ -108,6 +108,33 @@ export function readConfirmedReduceOnlyRejection(mode, observation, successes) {
   return apiError;
 }
 
+/** Codes whose message says the exchange may still have executed the order, in their raw and web-API forms. */
+const UNKNOWN_EXECUTION_CODES = new Set([-1000, -1006, -1007, -1008, 90801000, 90801006, 90801007, 90801008]);
+
+/** Too many requests or too many new orders: nothing was placed and the same order can pass after a pause. */
+const RATE_LIMIT_CODES = new Set([-1003, -1015, 90801003, 90801015]);
+
+export function isUnknownExecutionCode(code) {
+  return UNKNOWN_EXECUTION_CODES.has(code);
+}
+
+/**
+ * The exchange's own refusal: one settled 2xx or 4xx JSON response with success=false and a definite code.
+ * HTTP 408 is a timeout and proves nothing; rate limits are recoverable and have their own path.
+ * It ends the task even when the page shows no failure text, because the same order would be refused again.
+ */
+export function readConfirmedOrderRejection(observation, successes) {
+  if (observation.settled !== true || successes.length !== 0) return null;
+  if (observation.diagnostics.length !== 1 || observation.apiErrors.length !== 1) return null;
+  const [diagnostic] = observation.diagnostics;
+  const [apiError] = observation.apiErrors;
+  if (!(diagnostic.httpStatus >= 200 && diagnostic.httpStatus < 300)
+    && !(diagnostic.httpStatus >= 400 && diagnostic.httpStatus < 500 && diagnostic.httpStatus !== 408)) return null;
+  if (diagnostic.bodyKind !== 'json' || apiError.success !== false || isUnknownExecutionCode(apiError.code)
+    || RATE_LIMIT_CODES.has(apiError.code)) return null;
+  return apiError;
+}
+
 /** Missing or unusable headers retain Binance's ten-second rate-limit backoff. */
 export function resolveBinanceRateLimitCooldownMs(value) {
   if (value == null || value === '') return 10000;
@@ -127,7 +154,7 @@ export function resolveBinanceSubmitResponseRecovery(diagnostics, apiErrors) {
   const rateLimitDiagnostic = diagnostics.find(({ httpStatus }) => (
     httpStatus === 418 || httpStatus === 429
   ));
-  const hasRateLimitCode = apiErrors.some(({ code }) => code === -1003);
+  const hasRateLimitCode = apiErrors.some(({ code }) => RATE_LIMIT_CODES.has(code));
   if (rateLimitDiagnostic || hasRateLimitCode) {
     return {
       kind: 'rate_limited',

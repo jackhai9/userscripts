@@ -22,8 +22,8 @@ Hidden documents suspend requests; navigation and settings revisions invalidate
 late responses. Repeated snapshots reconcile one arrow per stable event ID.
 Interval changes preserve the native data-completion subscription. Unsupported
 periods and non-USDT markets pause observation until a supported chart is selected.
-On 1m, 3m and 5m charts it shows the existing unsupported-period status and makes
-no Strategy31 request or arrow. Switching from a supported period hides previous
+On 1m, 3m, 5m and every other unsupported period it shows no status and makes
+no Strategy31 request or arrow (user decision, 2026-12-17). Switching from a supported period hides previous
 arrows immediately; a late response cannot restore them. Returning to a supported
 period resumes only after the native data-completion event. Other strategies keep
 their own period contracts, including Strategy27's one-second chart.
@@ -32,8 +32,8 @@ ownership. Route observation remains available after a terminal failure to
 remove presentation on departure and redraw retained status when the language
 changes; it does not restart failed business work.
 A `/zh-CN/` route displays Chinese status messages; other routes use English,
-following the shared panel locale contract. Signal counts, unsupported markets
-and intervals, client setup requirements, service availability, and terminal
+following the shared panel locale contract. Signal counts, unsupported
+markets, client setup requirements, service availability, and terminal
 failure notices retain both languages until rendering. SPA language changes
 immediately redraw the retained status, including while hidden, while a request
 is pending, or after terminal failure. This presentation update makes no request,

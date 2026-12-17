@@ -76,12 +76,9 @@ test('user restores Strategy31 status from its private position without writing 
   const f = fixture({ preferences });
   t.after(() => { f.runtime.dispose(); f.close(); });
 
-  // When the runtime renders signals and then an unsupported interval in another language
+  // When the runtime renders signals and then the page changes its language
   await f.runtime.sample();
   const status = f.document.getElementById('jh-strategy31-status');
-  f.changeInterval('1M');
-  f.finishData();
-  await f.runtime.sample();
   f.view.history.pushState({}, '', '/zh-CN/futures/BTRUSDT');
 
   // Then its position loads once and the same independent status changes without persisting anything
@@ -89,7 +86,7 @@ test('user restores Strategy31 status from its private position without writing 
   assert.equal(f.document.getElementById('jh-strategy31-status'), status);
   assert.equal(status.style.left, '120px');
   assert.equal(status.style.top, '100px');
-  assert.equal(status.textContent, '策略31：不支持的图表周期');
+  assert.equal(status.textContent, '策略 31：1 个图表信号 · 15m');
   assert.equal(status.dataset.state, 'normal');
   assert.equal(status.style.background, 'var(--color-BasicBg)');
   assert.equal(status.style.color, 'var(--color-PrimaryText)');
@@ -162,7 +159,7 @@ test('user leaves a Strategy31 drag without storing it or reviving the removed s
   const status = f.document.getElementById('jh-strategy31-status');
   assert.equal(status.style.left, '240px');
   assert.equal(status.style.top, '180px');
-  assert.equal(status.textContent, '策略31：1 个图表信号 · 15m');
+  assert.equal(status.textContent, '策略 31：1 个图表信号 · 15m');
   assert.deepEqual(f.preferenceReads, [{ key: 'strategy31StatusPosition', initial: null }]);
   assert.deepEqual(f.preferenceWrites, []);
 });
@@ -243,7 +240,7 @@ test('user clears a stopped Strategy31 notice after SPA navigation without resta
   t.after(() => { f.runtime.dispose(); f.close(); });
   f.payload.schema_version = 0;
   await f.runtime.sample();
-  assert.equal(f.document.getElementById('jh-strategy31-status').textContent, 'Strategy31 stopped: invalid chart or signal data');
+  assert.equal(f.document.getElementById('jh-strategy31-status').textContent, 'Strategy 31 stopped: invalid chart or signal data');
   assert.equal(f.requests.length, 1);
   // When SPA navigation leaves the trading page after the sampling timer has stopped
   f.view.history.pushState({}, '', '/en/futures/');
@@ -290,7 +287,7 @@ test('user clears Strategy31 from the futures landing page and resumes on a trad
   t.after(() => { f.runtime.dispose(); f.close(); });
   await f.runtime.sample();
   assert.equal(f.overlay.markers().length, 1);
-  assert.equal(f.document.getElementById('jh-strategy31-status').textContent, 'Strategy31: 1 chart signals · 15m');
+  assert.equal(f.document.getElementById('jh-strategy31-status').textContent, 'Strategy 31: 1 chart signals · 15m');
   // When navigation leaves the trading route while its native chart remains mounted
   f.dom.reconfigure({ url: 'https://www.binance.com/en/futures/' });
   await f.runtime.sample();
@@ -306,7 +303,7 @@ test('user clears Strategy31 from the futures landing page and resumes on a trad
   // Then the observer acquires fresh signals and restores its overlay arrow
   assert.equal(f.requests.length, 2);
   assert.equal(f.overlay.markers().length, 1);
-  assert.equal(f.document.getElementById('jh-strategy31-status').textContent, 'Strategy31: 1 chart signals · 15m');
+  assert.equal(f.document.getElementById('jh-strategy31-status').textContent, 'Strategy 31: 1 chart signals · 15m');
 });
 
 test('user aborts pending signals on leaving a trading page without late UI resurrection', async (t) => {
@@ -342,7 +339,7 @@ test('user aborts pending signals on leaving a trading page without late UI resu
   assert.equal(f.requests.length, 3);
   assert.equal(f.requests[2].signal.aborted, false);
   assert.equal(f.overlay.markers().length, 1);
-  assert.equal(f.document.getElementById('jh-strategy31-status').textContent, 'Strategy31: 1 chart signals · 15m');
+  assert.equal(f.document.getElementById('jh-strategy31-status').textContent, 'Strategy 31: 1 chart signals · 15m');
 });
 
 test('user clears the landing-page overlay immediately while a chart owner is busy', async (t) => {
@@ -392,7 +389,7 @@ test('user resumes signals after returning from an unsupported monthly interval'
   f.changeInterval('1M');
   f.finishData();
   await f.runtime.sample();
-  assert.equal(f.document.getElementById('jh-strategy31-status').textContent, 'Strategy31: unsupported interval');
+  assert.equal(f.document.getElementById('jh-strategy31-status'), null);
   f.changeInterval('15');
   f.finishData();
   await f.runtime.sample();
@@ -460,7 +457,7 @@ test('user sees no USDT signals on a USDC chart and can resume a supported marke
   assert.equal(f.created.length, 0);
   assert.equal(f.exports.length, 0);
   assert.equal(f.requests.length, 0);
-  assert.equal(f.document.getElementById('jh-strategy31-status').textContent, 'Strategy31: unsupported market');
+  assert.equal(f.document.getElementById('jh-strategy31-status').textContent, 'Strategy 31: unsupported market');
   f.dom.reconfigure({ url: 'https://www.binance.com/en/futures/BTRUSDT' });
   f.setSymbol('BTRUSDT@PRICETYPE=LAST');
   await f.runtime.sample();
@@ -565,11 +562,11 @@ for (const period of [
     await f.runtime.sample();
     await f.runtime.sample();
 
-    // Then unsupported status appears without requesting signals or chart candles
+    // Then no status appears, without requesting signals or chart candles
     assert.equal(f.requests.length, 0);
     assert.equal(f.exports.length, 0);
     assert.equal(f.overlay.markers().length, 0);
-    assert.equal(f.document.getElementById('jh-strategy31-status').textContent, 'Strategy31: unsupported interval');
+    assert.equal(f.document.getElementById('jh-strategy31-status'), null);
   });
 
   test(`user hides Strategy31 arrows immediately on ${period.timeframe} and rejects a late fifteen-minute response`, async (t) => {
@@ -602,7 +599,7 @@ for (const period of [
     // Then the late response cannot restore the arrow or start a short-period request
     assert.equal(f.requests.length, 2);
     assert.equal(f.overlay.markers().length, 0);
-    assert.equal(f.document.getElementById('jh-strategy31-status').textContent, 'Strategy31: unsupported interval');
+    assert.equal(f.document.getElementById('jh-strategy31-status'), null);
 
     // When the chart returns to fifteen minutes with its own data-completion event
     f.hold(null);
@@ -615,7 +612,7 @@ for (const period of [
     assert.equal(f.requests[2].path, '/v1/strategy31/events?symbol=BTR%2FUSDT%3AUSDT&timeframe=15m&limit=200');
     assert.equal(f.overlay.markers().length, 1);
     assert.equal(f.overlay.markers()[0].dataset.markerId, f.payload.events[0].id);
-    assert.equal(f.document.getElementById('jh-strategy31-status').textContent, 'Strategy31: 1 chart signals · 15m');
+    assert.equal(f.document.getElementById('jh-strategy31-status').textContent, 'Strategy 31: 1 chart signals · 15m');
   });
 }
 
@@ -639,7 +636,7 @@ for (const period of [
     assert.equal(f.overlay.markers().length, 1);
     assert.equal(f.overlay.markers()[0].dataset.markerId, f.payload.events[0].id);
     assert.equal(f.overlay.markers()[0].getAttribute('transform'), 'translate(0 491)');
-    assert.equal(f.document.getElementById('jh-strategy31-status').textContent, `Strategy31: 1 chart signals · ${period.timeframe}`);
+    assert.equal(f.document.getElementById('jh-strategy31-status').textContent, `Strategy 31: 1 chart signals · ${period.timeframe}`);
     assert.equal(f.created.length, 0);
   });
 }

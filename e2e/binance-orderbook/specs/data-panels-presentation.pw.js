@@ -68,7 +68,7 @@ test('user retains both data panels and expanded details through ten simulated b
   await expect(trading.locator('[data-metric="funding"] .td-spark-button')).toHaveAttribute('aria-expanded', 'true');
   await expect(cmc.locator('[data-expand-metric="fdv"]')).toHaveAttribute('aria-expanded', 'true');
   await expect(cmc.locator('#jh-binance-cmc-data-panel-explanation-fdv')).toBeVisible();
-  expect(fixture.requests).toHaveLength(10);
+  expect(fixture.requests).toHaveLength(11);
   expect(fixture.gmRequests).toHaveLength(3);
   expect(fixture.errors).toEqual([]);
   await page.screenshot({ path: testInfo.outputPath('background-panels-en.png'), fullPage: true });
@@ -130,6 +130,38 @@ test('user switches both real panels between Chinese and English while retaining
   await expect(trading.locator('[data-role="funding-period"]')).toHaveText('Current · 4h');
   await expect(trading.locator('#jh-binance-trading-data-panel-close')).toHaveAttribute('aria-label', 'Close');
   await expect(cmc.locator('#jh-binance-cmc-data-panel-refresh')).toHaveAttribute('aria-label', 'Refresh');
+  expect(fixture.errors).toEqual([]);
+});
+
+test('user reads long values in one line and without a horizontal scrollbar', async ({ page, context }) => {
+  // Given a six-decimal negative funding rate and a nine-digit open interest that just fell (POWERUSDT, 2026-12-17).
+  const dataset = presentationDataset();
+  dataset.premiumIndex.lastFundingRate = '-0.00024656';
+  const history = dataset.openInterestHist;
+  history.at(-1).sumOpenInterest = '114640000';
+  history.at(-2).sumOpenInterest = '120000000';
+  const fixture = await createDataPanelsFixture(context, { dataset });
+
+  // When both values are shown in the trading panel.
+  await fixture.open(page, { panels: ['trading'] });
+  const trading = page.locator('#jh-binance-trading-data-panel');
+  await expect(trading.locator('[data-role="current-funding"]')).toHaveText('-0.024656%');
+  await expect(trading.locator('[data-metric="oi"] .td-number')).toContainText('1.1464亿');
+
+  // Then neither value leaves its cell and the signal dot stays on the line of its number.
+  const layout = await trading.evaluate((panel) => {
+    const body = panel.querySelector('#jh-binance-trading-data-panel-body');
+    const right = (element) => element.getBoundingClientRect().right;
+    const funding = panel.querySelector('[data-role="current-funding"]');
+    const number = panel.querySelector('[data-metric="oi"] .td-number').getBoundingClientRect();
+    const dot = panel.querySelector('[data-metric="oi"] .td-dot').getBoundingClientRect();
+    return {
+      horizontalOverflow: body.scrollWidth - body.clientWidth,
+      fundingInside: right(funding) <= right(funding.closest('td')),
+      dotOnNumberLine: dot.top >= number.top && dot.bottom <= number.bottom,
+    };
+  });
+  expect(layout).toEqual({ horizontalOverflow: 0, fundingInside: true, dotOnNumberLine: true });
   expect(fixture.errors).toEqual([]);
 });
 

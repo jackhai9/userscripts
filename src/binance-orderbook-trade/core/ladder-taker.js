@@ -1,6 +1,7 @@
 import {
   ceilQtyByNotional, compareDecimalStrings, floorDecimalToStep, maxDecimalString, multiplyDecimalByRatio, normalizeDecimalString,
 } from './decimal.js';
+import { isUnknownExecutionCode } from './order-feedback.js';
 import { formatLocalizedText } from '../../shared/ui-locale.js';
 
 export const LADDER_TAKER_PERCENTS = Object.freeze([0, 20, 50, 80]);
@@ -51,9 +52,6 @@ export function returnUnspentTakerOrders(carry, count) {
   carry.units = Math.min(carry.units + count * 100, 100);
 }
 
-/** Codes whose message says the exchange may still have executed the order. */
-const UNKNOWN_EXECUTION_CODES = new Set([-1000, -1006, -1007, -1008]);
-
 /**
  * True only for one settled 2xx JSON response with success=false and a definite rejection code.
  * Anything else (5xx, a timeout code, several responses) may have created the market order.
@@ -64,7 +62,7 @@ export function isConfirmedTakerRejection({ responseDiagnostics, apiErrors, apiS
   const [apiError] = apiErrors;
   return Number.isInteger(diagnostic.httpStatus) && diagnostic.httpStatus >= 200 && diagnostic.httpStatus < 300
     && diagnostic.bodyKind === 'json' && diagnostic.payloadSummary?.success === false
-    && apiError.success === false && Number.isInteger(apiError.code) && !UNKNOWN_EXECUTION_CODES.has(apiError.code);
+    && apiError.success === false && Number.isInteger(apiError.code) && !isUnknownExecutionCode(apiError.code);
 }
 
 export function validateMarketOrderQty(qty, { minQty, stepSize, maxQty }) {

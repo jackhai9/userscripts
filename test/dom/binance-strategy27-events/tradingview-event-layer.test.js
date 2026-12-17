@@ -508,3 +508,24 @@ test('user receives a bounded failure when neither the exact nor a previous cand
   layer.clear();
   host.close();
 });
+
+test('user sees an event that arrived in a hidden tab after returning to the chart', async (t) => {
+  // Given the chart tab is hidden while its gateway connection stays active
+  const fixture = createChartDom();
+  t.after(() => fixture.dom.window.close());
+  let hidden = true;
+  Object.defineProperty(fixture.dom.window.document, 'hidden', { configurable: true, get: () => hidden });
+  const layer = eventLayer(fixture);
+
+  // When the event is delivered once and the user returns before the next context tick
+  const accepted = await layer.renderOpened('background', annotation(), 11_000);
+  assert.equal(fixture.markers().length, 0);
+  hidden = false;
+  await layer.reconcile();
+
+  // Then the event was retained and its arrow is drawn without another delivery
+  assert.equal(accepted, true);
+  assert.equal(layer.size, 1);
+  assert.deepEqual(fixture.markers().map(node => node.dataset.markerId), ['event:background']);
+  layer.clear();
+});

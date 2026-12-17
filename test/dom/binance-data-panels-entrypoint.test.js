@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
-  createDataPanelHost, tradingDataset, completeTradingBatch, cmcDetail, completeCmcData, afterDataMediaResponseTurn,
+  createContractTypeFetch, createDataPanelHost, tradingDataset, completeTradingBatch, cmcDetail, completeCmcData, afterDataMediaResponseTurn,
 } from '../helpers/data-media-migration-host.js';
 
 async function activateTrading(host, dataset = tradingDataset(Date.now()), options) {
@@ -283,4 +283,188 @@ test('user can refresh CMC data from the cached asset mapping without losing the
   assert.equal(host.element('symbol').textContent, 'BTC');
   assert.equal(host.element('rows').querySelector('[data-metric="profile"] [data-role="metric-value"]').textContent, '95%');
   assert.equal(host.network.requests.filter(request => request.url.pathname.endsWith('/map')).length, 1);
+});
+
+// Binance answers the same query with either status (both observed on 2026-12-17).
+for (const status of [400, 200]) {
+  test(`user sees the basis of a stock contract after Binance rejects the crypto contract type with HTTP ${status}`, { timeout: 5_000 }, async t => {
+    // Given Binance lists TSLAUSDT under its own contract type
+    const host = createDataPanelHost(t, 'trading', { path: '/zh-CN/futures/TSLAUSDT' });
+    const dataset = tradingDataset(Date.now(), { symbol: 'TSLAUSDT' });
+    const basisRequests = () => host.network.requests.filter(request => request.url.pathname.endsWith('/basis'));
+    await host.start();
+
+    // When the first basis request is answered with the invalid-contract-type error
+    await activateTrading(host, { ...dataset, basis: { code: -4104, msg: 'Invalid contract type.' } }, { symbol: 'TSLAUSDT', status: { basis: status } });
+    const second = await host.network.waitForRequest(request => !request.settled && request.url.pathname.endsWith('/basis'));
+    second.respond(dataset.basis);
+    await afterDataMediaResponseTurn();
+
+    // Then the row shows the stock contract's basis
+    assert.deepEqual(basisRequests().map(request => request.url.searchParams.get('contractType')), ['PERPETUAL', 'TRADIFI_PERPETUAL']);
+    assert.equal(host.panel().querySelector('[data-metric="basis"] .td-number').textContent, '+1.00%');
+
+    // When the next five-minute history is requested
+    host.clock.tick(305_000);
+    await host.network.waitForRequest(request => !request.settled && request.url.pathname.endsWith('/basis'));
+
+    // Then the accepted contract type is requested directly
+    assert.equal(basisRequests().length, 3);
+    assert.equal(basisRequests()[2].url.searchParams.get('contractType'), 'TRADIFI_PERPETUAL');
+  });
+}
+
+test('user keeps receiving the other metrics when one history request never answers', { timeout: 5_000 }, async t => {
+  // Given every history endpoint answers except open interest
+  const host = createDataPanelHost(t, 'trading');
+  await host.start();
+  host.network.requests[0].respond({ serverTime: Date.now() });
+  await host.network.waitForRequest(request => request.url.pathname.endsWith('/fundingRate'));
+  const dataset = tradingDataset(Date.now());
+  const stalled = host.network.requests.find(request => request.url.pathname.endsWith('/openInterestHist'));
+  for (const request of host.network.requests.filter(request => !request.settled && request !== stalled)) {
+    request.respond(dataset[request.url.pathname.split('/').at(-1)]);
+  }
+  await afterDataMediaResponseTurn();
+
+  // When the silent request reaches its fifteen-second limit
+  host.clock.tick(14_999);
+  assert.equal(stalled.settled, false);
+  host.clock.tick(1);
+  await afterDataMediaResponseTurn();
+
+  // Then only that metric reports a failure and the next attempt fills it in
+  assert.equal(stalled.aborted, true);
+  assert.equal(host.panel().querySelector('[data-metric="oi"] .td-data-status').textContent, '加载失败');
+  assert.equal(host.panel().querySelector('[data-metric="basis"] .td-number').textContent, '+1.00%');
+  host.clock.tick(10_000);
+  const retry = await host.network.waitForRequest(request => !request.settled && request.url.pathname.endsWith('/openInterestHist'));
+  assert.notEqual(retry, stalled);
+  await completeTradingBatch(host, dataset);
+  await afterDataMediaResponseTurn();
+  assert.equal(host.panel().querySelector('[data-metric="oi"] .td-number').textContent, '200万 ▲');
+});
+
+test('user keeps the last CMC values with a failure note when a refresh fails', { timeout: 5_000 }, async t => {
+  // Given the CMC panel shows a complete snapshot
+  const host = createDataPanelHost(t, 'cmc');
+  await host.start();
+  await completeCmcData(host);
+  const rows = host.element('rows').textContent;
+  const times = host.element('footer').querySelector('.cmc-times').textContent;
+
+  // When the next scheduled refresh fails on the API and on the page fallback
+  host.clock.tick(30_000);
+  (await host.network.waitForRequest(request => !request.settled && request.url.pathname.endsWith('/detail'))).fail('error');
+  (await host.network.waitForRequest(request => !request.settled && request.url.pathname.includes('/currencies/'))).fail('error');
+  await afterDataMediaResponseTurn();
+
+  // Then the old values keep their own fetch time and the failure is visible
+  assert.equal(host.element('rows').textContent, rows);
+  assert.equal(host.element('footer').querySelector('.cmc-times').textContent, times);
+  assert.equal(host.element('footer').querySelector('[role="status"]').textContent, '更新失败，显示上次数据');
+
+  // When the following refresh succeeds
+  host.clock.tick(30_000);
+  await completeCmcData(host, cmcDetail(), { map: false });
+  await afterDataMediaResponseTurn();
+
+  // Then the failure note is gone
+  assert.equal(host.element('footer').querySelector('[role="status"]'), null);
+});
+
+test('user can repeat a CMC asset lookup by hand after it stopped for an unknown asset', { timeout: 5_000 }, async t => {
+  // Given CMC answered that no active asset matches this contract
+  const host = createDataPanelHost(t, 'cmc');
+  await host.start();
+  (await host.network.waitForRequest(request => !request.settled)).respond({ data: [] });
+  await afterDataMediaResponseTurn();
+
+  // When several refresh intervals and a tab switch pass
+  host.clock.tick(120_000);
+  host.setHidden(true);
+  host.setHidden(false);
+  host.clock.tick(0);
+
+  // Then the same question is not sent again until the user presses refresh
+  assert.equal(host.network.requests.length, 1);
+  assert.match(host.element('rows').textContent, /CMC symbol not found: BTC/);
+  host.element('refresh').click();
+  await host.network.waitForRequest(request => !request.settled);
+  assert.equal(host.network.requests.length, 2);
+});
+
+test('user sees the Baby Doge Coin data on its million-unit contract', { timeout: 5_000 }, async t => {
+  // Given the CMC lookup cannot resolve the token behind 1MBABYDOGEUSDT
+  const host = createDataPanelHost(t, 'cmc', { path: '/zh-CN/futures/1MBABYDOGEUSDT' });
+
+  // When the panel loads that contract
+  await host.start();
+  await completeCmcData(host, cmcDetail({ id: 10407, symbol: 'BabyDoge' }), { map: false });
+
+  // Then the known asset is read directly
+  assert.equal(host.element('symbol').textContent, 'BabyDoge #1');
+  assert.equal(host.network.requests.some(request => request.url.pathname.endsWith('/map')), false);
+});
+
+test('user gets the CMC lookup repeated after a provider error without an asset list', { timeout: 5_000 }, async t => {
+  // Given the map endpoint answers with an error object instead of assets
+  const host = createDataPanelHost(t, 'cmc');
+  await host.start();
+  (await host.network.waitForRequest(request => !request.settled)).respond({ status: { error_code: '1008', error_message: 'Try again later' } });
+  await afterDataMediaResponseTurn();
+
+  // When the normal refresh interval passes
+  host.clock.tick(30_000);
+
+  // Then the lookup is sent again
+  await host.network.waitForRequest(request => !request.settled);
+  assert.equal(host.network.requests.length, 2);
+  assert.equal(host.network.requests[1].url.pathname.endsWith('/map'), true);
+});
+
+for (const status of [400, 200]) {
+  test(`user sees no CMC panel on a stock contract and gets it back on a coin, with HTTP ${status} for the wrong type`, { timeout: 5_000 }, async t => {
+    // Given the page opens on a stock contract whose ticker an unrelated coin may share.
+    const contractTypes = createContractTypeFetch({ tradFi: ['TSLAUSDT'], status });
+    const host = createDataPanelHost(t, 'cmc', { path: '/zh-CN/futures/TSLAUSDT', contractTypes });
+    await host.start();
+
+    // When Binance names the contract type.
+    await host.rendered(panel => panel === null);
+
+    // Then CoinMarketCap is never asked, not even after the refresh interval.
+    host.clock.tick(60_000);
+    assert.equal(host.network.requests.length, 0);
+    assert.deepEqual(contractTypes.requests, ['TSLAUSDT']);
+
+    // When the user opens a coin contract and then returns to the stock.
+    host.navigate('/zh-CN/futures/BTCUSDT');
+    await completeCmcData(host);
+    const coinPanel = host.panel();
+    host.navigate('/zh-CN/futures/TSLAUSDT');
+    await host.rendered(panel => panel === null);
+
+    // Then the coin has its data and the known stock is not asked about again.
+    assert.notEqual(coinPanel, null);
+    assert.deepEqual(contractTypes.requests, ['TSLAUSDT', 'BTCUSDT']);
+  });
+}
+
+test('user sees the CMC failure and a later retry when the contract type cannot be read', { timeout: 5_000 }, async t => {
+  // Given Binance limits the first contract-type request.
+  const contractTypes = createContractTypeFetch();
+  const answers = [Response.json({ code: -1003, msg: 'Too many requests' }, { status: 429 })];
+  const fetch = async url => answers.shift() ?? contractTypes.fetch(url);
+  const host = createDataPanelHost(t, 'cmc', { contractTypes: { fetch } });
+
+  // When the panel loads and its refresh interval passes.
+  await host.start();
+  await host.rendered(panel => panel?.textContent.includes('Binance contract type HTTP 429'));
+  assert.equal(host.network.requests.length, 0);
+  host.clock.tick(30_000);
+  await completeCmcData(host);
+
+  // Then the data appears.
+  assert.equal(host.element('rows').querySelector('.cmc-error-title'), null);
 });

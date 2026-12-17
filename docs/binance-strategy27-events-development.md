@@ -108,7 +108,8 @@ Manual clear remains available and does not dismiss a terminal error.
   created panels restore the saved choice before measuring their position;
   language and event updates do not change it. Only a user toggle writes the
   preference, and other already open panels keep their current state.
-- The small status notice is a separate draggable view. It uses an opaque
+- The small status notice is a separate draggable view. It is hidden on every chart
+  interval other than one second (user decision, 2026-12-17). It uses an opaque
   Binance-theme surface and text (`--color-BasicBg`, `--color-PrimaryText`) for
   both normal and inactive messages, following the page theme.
   Its initial position is near the chart's upper-right corner; dragging stores
@@ -133,6 +134,10 @@ to CSS-pixel coordinates. A missing candle is hidden, never snapped to another
 bar by the renderer. Strategy27 alone owns the three-second exact/prior-candle
 placement policy; Strategy29 and Strategy31 retain their existing exact-time
 projection rules.
+
+The gateway delivers each event once, also while the tab is hidden and the renderer
+cannot draw. A resolved marker is therefore retained and listed in the panel even when
+it is not drawn yet; the next context tick after the tab returns draws it.
 
 `triggered_at_ms` is the trigger bucket's start boundary. The browser requires
 `trigger_snapshot.bucket_start_ms` to equal it; the bucket end remains the

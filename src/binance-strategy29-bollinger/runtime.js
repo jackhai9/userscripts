@@ -40,8 +40,12 @@ export function installStrategy29(view, remoteAdapters = null) {
     }
     notice.textContent = formatLocalizedText(COPY.upgradeClient, resolveUiLocaleFromPathname(view.location.pathname));
   }
+  /** A runtime failure is permanent; a chart failure ends when the monitor starts a new chart context. */
   function showFailure() {
-    if (!failed || !document.body) return;
+    const chartFailure = monitor.chartFailure;
+    const copy = failed ?? (chartFailure === null ? null : COPY.chartStopped(chartFailure));
+    if (copy === null) { document.getElementById(noticeId)?.remove(); return; }
+    if (!document.body) return;
     let notice = document.getElementById(noticeId);
     if (!notice) {
       notice = document.createElement('div');
@@ -50,7 +54,7 @@ export function installStrategy29(view, remoteAdapters = null) {
       notice.style.cssText = `position:fixed;left:16px;bottom:16px;z-index:${BINANCE_SCRIPT_LAYERS.status};max-width:420px;padding:10px;background:${BINANCE_THEME.warningSurface};color:${BINANCE_THEME.text};border:1px solid ${BINANCE_THEME.yellow};font:13px sans-serif;pointer-events:none`;
       document.body.append(notice);
     }
-    notice.textContent = formatLocalizedText(failed, resolveUiLocaleFromPathname(view.location.pathname));
+    notice.textContent = formatLocalizedText(copy, resolveUiLocaleFromPathname(view.location.pathname));
   }
   const monitor = createBollingerMonitor({
     document,
@@ -78,9 +82,10 @@ export function installStrategy29(view, remoteAdapters = null) {
     if (failed) { showFailure(); return; }
     ensureSpaRouteChangePatched(view);
     void remoteSummary?.sample(Date.now());
-    if (!isFuturesTradingPathname(view.location.pathname)) { monitor.stop(); return; }
+    if (!isFuturesTradingPathname(view.location.pathname)) { monitor.stop(); showFailure(); return; }
     // Job boundary: unexpected synchronization errors stop this observer only.
     void monitor.tick().catch(error => fail(COPY.localStopped(error.message)));
+    showFailure();
   }
   function resume() {
     if (disposed || failed || document.hidden) return;

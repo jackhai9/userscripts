@@ -241,6 +241,7 @@ for (const kind of ['trading', 'cmc']) {
 
       // When BFCache restoration and repeated page events identify the same page session
       pageEvent(host, 'pageshow');
+      await afterDataMediaResponseTurn();
       assert.equal(host.network.requests.length, before + 1);
       pageEvent(host, 'pageshow');
       host.setHidden(hidden);
@@ -307,6 +308,7 @@ for (const kind of ['trading', 'cmc']) {
     // When the user first visits the restored page
     host.setHidden(false);
     pageEvent(host, 'pageshow');
+    await afterDataMediaResponseTurn();
 
     // Then that first visible activation starts just one initial provider request
     assert.equal(host.network.requests.length, 1);

@@ -133,6 +133,7 @@ for (const kind of ['trading', 'cmc']) {
 
     // When background navigation replaces Bitcoin and completes the Ethereum responses
     host.navigate('/zh-CN/futures/ETHUSDT');
+    await afterDataMediaResponseTurn();
     assert.equal(host.network.requests.filter(request => !request.settled
       && (request.url.pathname.endsWith('/time') || request.url.searchParams.get('symbol') === 'ETH')).length, 1);
     if (kind === 'trading') {
@@ -305,8 +306,10 @@ test('user keeps a CMC failure visible across tab switches until the next refres
   assert.equal(host.element('rows').textContent, error);
   assert.equal(host.network.requests.length, 1);
   host.clock.tick(19_999);
+  await afterDataMediaResponseTurn();
   assert.equal(host.network.requests.length, 1);
   host.clock.tick(1);
+  await afterDataMediaResponseTurn();
   assert.equal(host.network.requests.length, 2);
 });
 
@@ -403,8 +406,8 @@ test('user discards a historical response from an expired background cycle and f
   const old = tradingDataset(Date.now(), { oi: 9_000_000 });
   host.setHidden(true);
 
-  // When the old response arrives only after its entire publication window has expired
-  host.clock.tick(300_000);
+  // When a frozen background tab delivers the old response only after its entire publication window has expired
+  host.clock.setTime(Date.now() + 300_000);
   pending.forEach(request => request.respond(old[request.url.pathname.split('/').at(-1)]));
   await afterDataMediaResponseTurn();
 
@@ -451,7 +454,7 @@ test('user discards an initial history batch delayed beyond its publication wind
 
   // When initial history arrives after the background tab has crossed two publication windows
   host.setHidden(true);
-  host.clock.tick(605_000);
+  host.clock.setTime(Date.now() + 605_000);
   pending.forEach(request => request.respond(old[request.url.pathname.split('/').at(-1)]));
   await afterDataMediaResponseTurn();
 

@@ -256,7 +256,8 @@ export function createTradingViewEventLayer(target, {
     const existing = registry.get(eventId);
     if (existing) {
       existing.observedAtMs = observedAtMs;
-      return overlay.render(markers(), { isCurrent: isChartCurrent });
+      overlay.render(markers(), { isCurrent: isChartCurrent });
+      return true;
     }
     if (annotation.markerShape === null) return true;
     const requestedGeneration = renderGeneration;
@@ -270,9 +271,10 @@ export function createTradingViewEventLayer(target, {
       const marker = { id: `event:${eventId}`, time: point.time, price: point.price,
         shape: annotation.markerShape, color: annotation.markerColor, size: 18, anchor: 'tip',
         type: 'ordinary', direction: annotation.markerShape === 'arrow_up' ? 'bullish' : 'bearish' };
-      if (!overlay.render([...markers(), marker], { isCurrent: isChartCurrent })) return false;
-      // Retain the first accepted point and style; later facts never move it.
+      // Retain the first accepted point and style; later facts never move it. The event is kept even when a
+      // hidden tab or a busy chart cannot draw now, because it is delivered once; reconcile() draws it later.
       registry.set(eventId, { marker, observedAtMs });
+      overlay.render(markers(), { isCurrent: isChartCurrent });
       return true;
     } finally {
       if (pendingRenders.get(eventId) === controller) pendingRenders.delete(eventId);

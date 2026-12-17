@@ -41,7 +41,7 @@ test('user observes that Chinese panel translates retained status and signals an
     f.controller.renderStatus(status);
     f.controller.addEvents(events.events, events.observed_at_ms);
     // Then user observes that Chinese panel translates retained status and signals and switches to English without losing rows
-    assert.match(f.panel.textContent, /Strategy 29 汇总/);
+    assert.match(f.panel.textContent, /策略 29 汇总/);
     assert.match(f.panel.textContent, /最近处理状态/);
     assert.match(f.panel.textContent, /看跌预警/);
     assert.match(f.panel.textContent, /全局通知/);

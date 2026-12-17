@@ -182,8 +182,8 @@ for (const resolution of ['1', '3', '5']) {
     await installScript(page);
     await page.clock.runFor(10000);
 
-    // Then the observer remains unsupported without any gateway, candle export or drawing operation
-    await expect(page.locator('#jh-strategy31-status')).toHaveText('Strategy31: unsupported interval');
+    // Then the observer shows nothing and stays without any gateway, candle export or drawing operation
+    await expect(page.locator('#jh-strategy31-status')).toHaveCount(0);
     await expect(page.frameLocator('iframe').locator('[data-marker-id]')).toHaveCount(0);
     expect(await page.evaluate(() => window.__STRATEGY31_PERIOD_FIXTURE__.snapshot())).toEqual({
       requests: [], exports: 0, nativeCalls: { create: 0, remove: 0, save: 0 },
@@ -197,7 +197,7 @@ test('user hides a fifteen-minute Strategy31 arrow on five minutes and resumes o
   const evidence = await openHost(page, '15');
   await installScript(page);
   const markers = page.frameLocator('iframe').locator('[data-marker-id]');
-  await expect(page.locator('#jh-strategy31-status')).toHaveText('Strategy31: 1 chart signals · 15m');
+  await expect(page.locator('#jh-strategy31-status')).toHaveText('Strategy 31: 1 chart signals · 15m');
   await expect(markers).toHaveAttribute('data-marker-id', '31_2_spec_v1:BTR/USDT:USDT:15m:900000');
   await expect(markers).toHaveAttribute('transform', 'translate(120 220)');
   await page.screenshot({ path: testInfo.outputPath('strategy31-fifteen-minute.png') });
@@ -227,9 +227,9 @@ test('user hides a fifteen-minute Strategy31 arrow on five minutes and resumes o
   });
   await page.clock.runFor(10000);
 
-  // Then no late arrow or five-minute request returns and the existing unsupported status is visible
+  // Then no late arrow or five-minute request returns and no status is visible
   await expect(markers).toHaveCount(0);
-  await expect(page.locator('#jh-strategy31-status')).toHaveText('Strategy31: unsupported interval');
+  await expect(page.locator('#jh-strategy31-status')).toHaveCount(0);
   expect((await page.evaluate(() => window.__STRATEGY31_PERIOD_FIXTURE__.snapshot())).requests).toEqual(['15m', '15m']);
   await page.screenshot({ path: testInfo.outputPath('strategy31-five-minute-unsupported.png') });
 
@@ -244,7 +244,7 @@ test('user hides a fifteen-minute Strategy31 arrow on five minutes and resumes o
   }
 
   // Then every supported period produces a fresh request and the final arrow stays on its exact candle
-  await expect(page.locator('#jh-strategy31-status')).toHaveText('Strategy31: 1 chart signals · 4h');
+  await expect(page.locator('#jh-strategy31-status')).toHaveText('Strategy 31: 1 chart signals · 4h');
   await expect(markers).toHaveAttribute('data-marker-id', '31_2_spec_v1:BTR/USDT:USDT:4h:14400000');
   await expect(markers).toHaveAttribute('transform', 'translate(120 220)');
   expect(await page.evaluate(() => window.__STRATEGY31_PERIOD_FIXTURE__.snapshot())).toEqual({

@@ -3,7 +3,7 @@
 // @namespace    binance.trading.data
 // @icon         data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2064%2064%22%3E%3Crect%20width%3D%2264%22%20height%3D%2264%22%20rx%3D%2214%22%20fill%3D%22%23f0b90b%22%2F%3E%3Ctext%20x%3D%2232%22%20y%3D%2249%22%20text-anchor%3D%22middle%22%20font-family%3D%22Arial%2C%20sans-serif%22%20font-size%3D%2242%22%20font-weight%3D%22800%22%20fill%3D%22%23111827%22%3EJ%3C%2Ftext%3E%3C%2Fsvg%3E
 // @icon64       data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2064%2064%22%3E%3Crect%20width%3D%2264%22%20height%3D%2264%22%20rx%3D%2214%22%20fill%3D%22%23f0b90b%22%2F%3E%3Ctext%20x%3D%2232%22%20y%3D%2249%22%20text-anchor%3D%22middle%22%20font-family%3D%22Arial%2C%20sans-serif%22%20font-size%3D%2242%22%20font-weight%3D%22800%22%20fill%3D%22%23111827%22%3EJ%3C%2Ftext%3E%3C%2Fsvg%3E
-// @version      1.2.12
+// @version      1.2.13
 // @author       jackhai9
 // @description  Bilingual futures metrics with historical trends, current funding, settlement countdown, and indicator signals.
 // @match        https://www.binance.com/*/futures/*
@@ -16,6 +16,7 @@
 // @grant        none
 // ==/UserScript==
 
+import { isInvalidContractTypeAnswer, TRADIFI_CONTRACT_TYPE } from '../shared/binance-contract-type.js';
 import {
   isFuturesTradingPathname,
   parseFuturesTradingSymbolFromPathname,
@@ -58,7 +59,9 @@ import { BINANCE_SCRIPT_LAYERS } from '../shared/binance-layers.js';
   const CURRENT_FUNDING_REFRESH_MS = 15_000;
   const BACKGROUND_FUNDING_REFRESH_MS = 60_000;
   const FUNDING_REQUEST_TIMEOUT_MS = 10_000;
+  const HISTORY_REQUEST_TIMEOUT_MS = 15_000;
   const CLOCK_REQUEST_TIMEOUT_MS = 5_000;
+  const CLOCK_RETRY_DELAYS = [15_000, 30_000, 60_000]; // the last one repeats until a sample succeeds
   const CLOCK_MAX_ROUND_TRIP_MS = 2_000;
 
   const API_BASE = 'https://www.binance.com';
@@ -110,7 +113,18 @@ import { BINANCE_SCRIPT_LAYERS } from '../shared/binance-layers.js';
     const href = url.toString();
     try {
       const resp = await fetch(href, { signal });
-      if (!resp.ok) throw Object.assign(new Error(`HTTP ${resp.status}`), { status: resp.status });
+      if (!resp.ok) {
+        const error = Object.assign(new Error(`HTTP ${resp.status}`), { status: resp.status });
+        if (resp.status === 400) {
+          try {
+            error.code = (await resp.json()).code;
+          } catch (bodyError) {
+            // Without a JSON body the status alone describes the failure.
+            if (bodyError.name !== 'SyntaxError') throw bodyError;
+          }
+        }
+        throw error;
+      }
       return await resp.json();
     } catch (e1) {
       if (signal.aborted || e1.name === 'AbortError') throw e1;
@@ -139,11 +153,45 @@ import { BINANCE_SCRIPT_LAYERS } from '../shared/binance-layers.js';
   function fetchTakerRatio(symbol, signal) {
     return fetchJson(API_PATHS.takerRatio, { symbol, period: DEFAULT_PERIOD, limit: DATA_LIMIT }, signal);
   }
-  function fetchBasis(symbol, signal) {
-    return fetchJson(API_PATHS.basis, { pair: symbol, period: DEFAULT_PERIOD, limit: DATA_LIMIT, contractType: 'PERPETUAL' }, signal);
+  const basisContractTypes = new Map();
+
+  /**
+   * Stock and commodity contracts have their own contract type, and `exchangeInfo` (about 1.2 MB) would be the
+   * only other source for it. Binance names the wrong type in its answer, so one rejected request decides.
+   */
+  async function fetchBasis(symbol, signal) {
+    const request = async contractType => {
+      const answer = await fetchJson(API_PATHS.basis, { pair: symbol, period: DEFAULT_PERIOD, limit: DATA_LIMIT, contractType }, signal);
+      if (isInvalidContractTypeAnswer(answer)) throw Object.assign(new Error(answer.msg), { code: answer.code });
+      return answer;
+    };
+    try {
+      return await request(basisContractTypes.get(symbol) ?? 'PERPETUAL');
+    } catch (error) {
+      if (!isInvalidContractTypeAnswer(error) || basisContractTypes.has(symbol)) throw error;
+      const rows = await request(TRADIFI_CONTRACT_TYPE);
+      basisContractTypes.set(symbol, TRADIFI_CONTRACT_TYPE);
+      return rows;
+    }
   }
   function fetchFundingRate(symbol, signal) {
     return fetchJson(API_PATHS.fundingRate, { symbol, limit: FUNDING_HISTORY_LIMIT }, signal);
+  }
+
+  /** A connection that never answers must fail like any other request, or the whole batch would wait for it. */
+  async function withHistoryTimeout(signal, request) {
+    const controller = new AbortController();
+    const forwardAbort = () => controller.abort(signal.reason);
+    signal.addEventListener('abort', forwardAbort, { once: true });
+    const timeout = setTimeout(() => {
+      controller.abort(new DOMException('History request timed out', 'TimeoutError'));
+    }, HISTORY_REQUEST_TIMEOUT_MS);
+    try {
+      return await request(controller.signal);
+    } finally {
+      clearTimeout(timeout);
+      signal.removeEventListener('abort', forwardAbort);
+    }
   }
 
   // key -> fetcher 映射
@@ -163,6 +211,7 @@ import { BINANCE_SCRIPT_LAYERS } from '../shared/binance-layers.js';
   let sessionGeneration = 0;
   let clockRequestId = 0;
   let serverTimeRequest = null;
+  let serverTimeRetryTimer = null;
   let historyController = null;
 
   function currentSession() {
@@ -177,8 +226,10 @@ import { BINANCE_SCRIPT_LAYERS } from '../shared/binance-layers.js';
       && isActiveTradingPage();
   }
 
-  async function syncServerTime(session) {
+  async function syncServerTime(session, failures = 0) {
     const requestId = ++clockRequestId;
+    clearTimeout(serverTimeRetryTimer);
+    serverTimeRetryTimer = null;
     const startedAt = Date.now();
     const request = { controller: new AbortController(), timeout: null };
     serverTimeRequest = request;
@@ -203,6 +254,9 @@ import { BINANCE_SCRIPT_LAYERS } from '../shared/binance-layers.js';
       err('获取服务器时间失败，使用本地时间', e.message);
       serverOffset = 0;
       clockCalibrated = false;
+      // The hourly sample alone would leave the countdown unavailable for up to an hour.
+      const delay = CLOCK_RETRY_DELAYS[Math.min(failures, CLOCK_RETRY_DELAYS.length - 1)];
+      serverTimeRetryTimer = setTimeout(() => { void syncServerTime(session, failures + 1); }, delay);
     } finally {
       clearTimeout(request.timeout);
       if (serverTimeRequest === request) serverTimeRequest = null;
@@ -231,7 +285,7 @@ import { BINANCE_SCRIPT_LAYERS } from '../shared/binance-layers.js';
   async function fetchPeriodData(symbol, keys, signal) {
     signal.throwIfAborted();
     if (!keys || keys.length === 0) return {};
-    var fetchers = keys.map(async function (k) { return parseHistory(k, await FETCHER_MAP[k](symbol, signal), symbol); });
+    var fetchers = keys.map(async function (k) { return parseHistory(k, await withHistoryTimeout(signal, s => FETCHER_MAP[k](symbol, s)), symbol); });
     var results = await Promise.allSettled(fetchers);
     signal.throwIfAborted();
     const aborted = results.find(result => result.status === 'rejected' && result.reason.name === 'AbortError');
@@ -259,7 +313,7 @@ import { BINANCE_SCRIPT_LAYERS } from '../shared/binance-layers.js';
   async function fetchFundingRateData(symbol, signal) {
     var backup = dataCache[symbol] || {};
     try {
-      var data = parseHistory('fundingRate', await fetchFundingRate(symbol, signal), symbol);
+      var data = parseHistory('fundingRate', await withHistoryTimeout(signal, s => fetchFundingRate(symbol, s)), symbol);
       signal.throwIfAborted();
       return { data: data, cached: false, error: null };
     } catch (e) {
@@ -845,6 +899,7 @@ import { BINANCE_SCRIPT_LAYERS } from '../shared/binance-layers.js';
     clearTimeout(retryTimer);  retryTimer = null;
     stopDisplayClock();
     if (serverTimeTimer) { clearInterval(serverTimeTimer); serverTimeTimer = null; }
+    clearTimeout(serverTimeRetryTimer); serverTimeRetryTimer = null;
     if (serverTimeRequest) {
       clearTimeout(serverTimeRequest.timeout);
       serverTimeRequest.controller.abort();

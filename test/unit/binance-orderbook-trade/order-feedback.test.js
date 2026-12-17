@@ -13,6 +13,7 @@ import {
   isPostOnlyMakerRejectionFeedback,
   isPotentialOrderFeedbackText,
   isReduceOnlyOpenOrdersConflictFeedback,
+  readConfirmedOrderRejection,
   readConfirmedReduceOnlyRejection,
   resolveBinanceSubmitResponseRecovery,
   summarizeBinancePlaceOrderPayload,
@@ -70,6 +71,12 @@ test('user gets the defined recovery policy for rate limits and server uncertain
       kind: 'rate_limited',
       cooldownMs: 10000,
     } },
+    ...[-1015, 90801003, 90801015].map(code => ({ read: resolveBinanceSubmitResponseRecovery, args: [[
+      { httpStatus: 200, retryAfter: null },
+    ], [{ code }]], expected: {
+      kind: 'rate_limited',
+      cooldownMs: 10000,
+    } })),
     { read: resolveBinanceSubmitResponseRecovery, args: [[
       { httpStatus: 503, retryAfter: null },
     ], []], expected: {
@@ -576,3 +583,28 @@ for (const { name, diagnostic, expectedError } of [
     assert.throws(format, expectedError);
   });
 }
+
+test('user sees an order refused only when one settled response says so with a definite code', () => {
+  // Given one exchange refusal and the same evidence made uncertain in one respect each
+  const apiError = { success: false, code: 90804164, message: 'Notional too small' };
+  const refusal = { settled: true, diagnostics: [{ httpStatus: 200, bodyKind: 'json' }], apiErrors: [apiError] };
+  const withStatus = httpStatus => ({ ...refusal, diagnostics: [{ httpStatus, bodyKind: 'json' }] });
+  const withCode = code => ({ ...refusal, apiErrors: [{ ...apiError, code }] });
+  const uncertain = [
+    { ...refusal, settled: false },
+    { ...refusal, diagnostics: [refusal.diagnostics[0], refusal.diagnostics[0]] },
+    { ...refusal, apiErrors: [] },
+    { ...refusal, apiErrors: [{ ...apiError, success: null }] },
+    { ...refusal, diagnostics: [{ httpStatus: 200, bodyKind: 'invalid_json' }] },
+    ...[null, 302, 408, 503].map(withStatus),
+    ...[-1000, -1006, -1007, -1008, 90801007, -1003, -1015, 90801003, 90801015].map(withCode),
+  ];
+
+  // When each observation is classified
+  const definite = [refusal, withStatus(400)].map(observation => readConfirmedOrderRejection(observation, []));
+  const others = [...uncertain.map(observation => readConfirmedOrderRejection(observation, [])), readConfirmedOrderRejection(refusal, [{}])];
+
+  // Then only the definite refusals end the order and every uncertain outcome stays unconfirmed
+  assert.deepEqual(definite, [apiError, apiError]);
+  assert.deepEqual(others, others.map(() => null));
+});

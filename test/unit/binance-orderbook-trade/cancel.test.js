@@ -30,12 +30,12 @@ import {
 } from '../../../src/shared/ui-locale.js';
 
 test('user sees cancellation availability and completion in the action button', () => {
-  // Given idle, running, completed-empty, and ladder-blocked cancellation states.
+  // Given idle, running, completed-empty, and single-order-blocked cancellation states.
   const states = [
-    { ladderRunning: false, cancelRunning: false, noOrdersFeedback: false },
-    { ladderRunning: false, cancelRunning: true, noOrdersFeedback: false },
-    { ladderRunning: false, cancelRunning: false, noOrdersFeedback: true },
-    { ladderRunning: true, cancelRunning: false, noOrdersFeedback: true },
+    { singleOrderRunning: false, cancelRunning: false, noOrdersFeedback: false },
+    { singleOrderRunning: false, cancelRunning: true, noOrdersFeedback: false },
+    { singleOrderRunning: false, cancelRunning: false, noOrdersFeedback: true },
+    { singleOrderRunning: true, cancelRunning: false, noOrdersFeedback: true },
   ];
 
   // When the cancel button derives availability and localized labels.

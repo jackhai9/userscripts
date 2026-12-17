@@ -3,7 +3,7 @@
 // @namespace    binance.coinmarketcap.data
 // @icon         data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2064%2064%22%3E%3Crect%20width%3D%2264%22%20height%3D%2264%22%20rx%3D%2214%22%20fill%3D%22%23f0b90b%22%2F%3E%3Ctext%20x%3D%2232%22%20y%3D%2249%22%20text-anchor%3D%22middle%22%20font-family%3D%22Arial%2C%20sans-serif%22%20font-size%3D%2242%22%20font-weight%3D%22800%22%20fill%3D%22%23111827%22%3EJ%3C%2Ftext%3E%3C%2Fsvg%3E
 // @icon64       data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2064%2064%22%3E%3Crect%20width%3D%2264%22%20height%3D%2264%22%20rx%3D%2214%22%20fill%3D%22%23f0b90b%22%2F%3E%3Ctext%20x%3D%2232%22%20y%3D%2249%22%20text-anchor%3D%22middle%22%20font-family%3D%22Arial%2C%20sans-serif%22%20font-size%3D%2242%22%20font-weight%3D%22800%22%20fill%3D%22%23111827%22%3EJ%3C%2Ftext%3E%3C%2Fsvg%3E
-// @version      0.3.4
+// @version      0.3.5
 // @author       jackhai9
 // @description  Show localized CoinMarketCap valuation, supply, and metric interpretations on Binance futures pages
 // @match        https://www.binance.com/*/futures/*
@@ -27,6 +27,7 @@ import {
   ensureSpaRouteChangePatched,
   installSpaRouteChangeListener,
 } from '../shared/spa-route-change.js';
+import { isInvalidContractTypeAnswer, TRADIFI_CONTRACT_TYPE } from '../shared/binance-contract-type.js';
 import { buildCmcMetricRows, numberOrNull, summarizeCmcStance } from './metrics.js';
 import { CMC_COPY, formatLocalizedText, resolveUiLocaleFromPathname } from './ui-copy.js';
 import { cmcPanelStyles } from './panel-styles.js';
@@ -50,8 +51,13 @@ import { calculateDataPanelLayout, DATA_PANEL_LAYOUT_EVENT, DATA_PANEL_WIDTHS, h
   const CMC_DETAIL_API = 'https://api.coinmarketcap.com/data-api/v3/cryptocurrency/detail';
   const CMC_HOLDER_API = 'https://dapi.coinmarketcap.com/dex-stats/v3/dexer/crypto-holder/show_holders';
 
+  const CONTRACT_TYPE_API = '/futures/data/basis';
+  const CONTRACT_TYPE_TIMEOUT_MS = 15_000;
+
   const ASSET_OVERRIDES = {
     RAVE: { id: 38967, symbol: 'RAVE', slug: 'ravedao' },
+    // The map endpoint returns only an inactive namesake for this symbol.
+    '1MBABYDOGE': { id: 10407, symbol: 'BabyDoge', slug: 'baby-doge-coin' },
   };
 
   let panelClosed = false;
@@ -68,9 +74,12 @@ import { calculateDataPanelLayout, DATA_PANEL_LAYOUT_EVENT, DATA_PANEL_WIDTHS, h
   let refreshEpoch = 0;
   let refreshController = null;
   let lastRowsHtml = '';
+  let shownSnapshot = null; // last complete result of this route session: { data, fetchedAt }
+  let assetLookupFailed = false;
   let lastPath = location.pathname;
   let expandedMetricId = null;
   const assetCache = Object.create(null);
+  const tradFiContracts = new Map(); // symbol -> whether it is a stock or commodity contract
 
   function uiText(value) {
     return formatLocalizedText(value, resolveUiLocaleFromPathname(location.pathname));
@@ -90,6 +99,25 @@ import { calculateDataPanelLayout, DATA_PANEL_LAYOUT_EVENT, DATA_PANEL_WIDTHS, h
     if (!isActiveTradingPage() || activePath !== location.pathname) {
       throw new DOMException('CMC refresh is no longer active', 'AbortError');
     }
+  }
+
+  /**
+   * A stock or commodity contract can share its ticker with an unrelated coin, so CMC is asked only about
+   * other contracts. An unreadable answer fails the refresh like any other request.
+   */
+  async function isTradFiContract(symbol, signal) {
+    if (tradFiContracts.has(symbol)) return tradFiContracts.get(symbol);
+    const params = new URLSearchParams({ pair: symbol, contractType: TRADIFI_CONTRACT_TYPE, period: '5m', limit: '1' });
+    const response = await fetch(CONTRACT_TYPE_API + '?' + params.toString(), {
+      signal: AbortSignal.any([signal, AbortSignal.timeout(CONTRACT_TYPE_TIMEOUT_MS)]),
+    });
+    const answer = await response.json();
+    assertRefreshActive(signal);
+    if (!Array.isArray(answer) && !isInvalidContractTypeAnswer(answer)) {
+      throw new Error('Binance contract type HTTP ' + response.status);
+    }
+    tradFiContracts.set(symbol, Array.isArray(answer));
+    return tradFiContracts.get(symbol);
   }
 
   function baseAssetFromSymbol(symbol) {
@@ -156,6 +184,9 @@ import { calculateDataPanelLayout, DATA_PANEL_LAYOUT_EVENT, DATA_PANEL_WIDTHS, h
       })
       : [];
     if (matches.length !== 1) {
+      // A completed lookup without one exact asset gives the same answer every time; only a manual refresh repeats it.
+      // A response without the asset list is a provider failure and is retried.
+      assetLookupFailed = Array.isArray(payload && payload.data);
       throw new Error(
         matches.length > 1
           ? 'CMC symbol ambiguous: ' + cmcSymbol
@@ -483,7 +514,8 @@ import { calculateDataPanelLayout, DATA_PANEL_LAYOUT_EVENT, DATA_PANEL_WIDTHS, h
     stanceEl.title = stance.detail;
   }
 
-  function renderData(symbol, data) {
+  /** `failure` marks an earlier result that stays visible because the newest refresh failed. */
+  function renderData(symbol, data, fetchedAt, failure = null) {
     const panel = ensurePanel();
     const symbolEl = panel.querySelector('#' + PANEL_ID + '-symbol');
     const rowsEl = panel.querySelector('#' + PANEL_ID + '-rows');
@@ -518,7 +550,7 @@ import { calculateDataPanelLayout, DATA_PANEL_LAYOUT_EVENT, DATA_PANEL_WIDTHS, h
       rowsEl.innerHTML = lastRowsHtml;
     }
     if (footerEl) {
-      lastUpdateTs = Date.now();
+      lastUpdateTs = fetchedAt;
       const cmcClock = data.lastUpdated ? formatClock(Date.parse(data.lastUpdated)) : '--';
       const sourceLabel = uiText(data.source === 'page-snapshot' ? CMC_COPY.page : CMC_COPY.api);
       footerEl.innerHTML = [
@@ -526,6 +558,7 @@ import { calculateDataPanelLayout, DATA_PANEL_LAYOUT_EVENT, DATA_PANEL_WIDTHS, h
           '<a href="', escapeHtml(data.url), '" target="_blank" rel="noopener noreferrer">', escapeHtml(sourceLabel), '</a>',
           '<span class="cmc-times"><span title="', escapeHtml(uiText(CMC_COPY.dataTime)), '">CMC ', cmcClock, '</span> / <span title="', escapeHtml(uiText(CMC_COPY.fetchedTime)), '">', escapeHtml(uiText(CMC_COPY.fetched)), ' ', formatClock(lastUpdateTs), '</span></span>',
         '</div>',
+        failure === null ? '' : '<div class="cmc-error-title" role="status" title="' + escapeHtml(failure) + '">' + escapeHtml(uiText(CMC_COPY.refreshFailed)) + '</div>',
       ].join('');
     }
   }
@@ -553,14 +586,22 @@ import { calculateDataPanelLayout, DATA_PANEL_LAYOUT_EVENT, DATA_PANEL_WIDTHS, h
     clearTimeout(refreshTimer);
     refreshTimer = null;
     inFlightSymbol = symbol;
-    if (!silent || !lastRowsHtml) renderLoading(symbol);
+    assetLookupFailed = false;
+    if (tradFiContracts.get(symbol) !== true && (!silent || !lastRowsHtml)) renderLoading(symbol);
     try {
+      if (await isTradFiContract(symbol, controller.signal)) {
+        if (refreshIsCurrent()) removePanel();
+        return;
+      }
       const data = await fetchCmcData(symbol, controller.signal);
       if (!refreshIsCurrent()) return;
-      renderData(symbol, data);
+      shownSnapshot = { data, fetchedAt: Date.now() };
+      renderData(symbol, data, shownSnapshot.fetchedAt);
     } catch (error) {
       if (!refreshIsCurrent() || error.name === 'AbortError') return;
-      renderError(symbol, error && error.message ? error.message : String(error));
+      const message = error && error.message ? error.message : String(error);
+      if (shownSnapshot) renderData(symbol, shownSnapshot.data, shownSnapshot.fetchedAt, message);
+      else renderError(symbol, message);
     } finally {
       if (refreshController === controller) refreshController = null;
       if (refreshIsCurrent()) {
@@ -575,7 +616,8 @@ import { calculateDataPanelLayout, DATA_PANEL_LAYOUT_EVENT, DATA_PANEL_WIDTHS, h
   function scheduleDataRefresh() {
     clearTimeout(refreshTimer);
     refreshTimer = null;
-    if (!isActiveTradingPage() || activePath !== location.pathname || inFlightSymbol || lastRefreshCompletedAt === null) return;
+    if (!isActiveTradingPage() || activePath !== location.pathname || inFlightSymbol || lastRefreshCompletedAt === null
+      || assetLookupFailed || tradFiContracts.get(getCurrentSymbol()) === true) return;
     const interval = document.hidden ? BACKGROUND_REFRESH_MS : REFRESH_MS;
     const delay = Math.max(0, lastRefreshCompletedAt + interval - Date.now());
     refreshTimer = setTimeout(function () {
@@ -593,7 +635,6 @@ import { calculateDataPanelLayout, DATA_PANEL_LAYOUT_EVENT, DATA_PANEL_WIDTHS, h
     stopDataLoop();
     activePath = location.pathname;
     lastPath = location.pathname;
-    ensurePanel();
     refreshForCurrentSymbol(true, false);
   }
 
@@ -605,6 +646,8 @@ import { calculateDataPanelLayout, DATA_PANEL_LAYOUT_EVENT, DATA_PANEL_WIDTHS, h
       refreshController = null;
     }
     inFlightSymbol = null;
+    shownSnapshot = null;
+    assetLookupFailed = false;
     lastRefreshCompletedAt = null;
     clearTimeout(refreshTimer);
     refreshTimer = null;

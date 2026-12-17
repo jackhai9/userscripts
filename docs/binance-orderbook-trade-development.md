@@ -839,6 +839,21 @@ The user decided on 2026-12-17 that three actions need one click. Every other na
   contract and its Basic orders. The older question without a contract, a synthetic click on the panel button and a
   changed symbol leave the confirmation to the user. Because Binance reveals the inserted dialog through CSS alone,
   the script polls its visibility every 25 ms until it is seen.
+  A running ladder does not have to be stopped (user decision, 2026-12-17). Both workflows operate the native
+  order list and dialogs, so the ladder finishes its current order, pauses while the cancellation runs, and
+  then places its remaining orders from the current book; between two continuous rounds the cancellation starts
+  at once and the next round waits for it. A reduce-only recovery wait also pauses for it, and a confirmed clear
+  replaces the recovery's own replacement. A click during the last order, or before a stop or failure, still
+  runs after the ladder ended. Every cancellation first waits for place-order requests that have no response yet
+  (at most 12 seconds), including one whose native click preceded Stop and whose request starts up to 3.5 seconds
+  later, because Stop ends a ladder without its last response. A maker accepted within the last two
+  seconds, or one whose outcome is unknown, must be listed or ended before the result can be `当前交易对无挂单`;
+  otherwise the cancellation fails and asks the user to check Open Orders and Trade History. Stop ends a paused ladder without ending the cancellation. After a confirmed
+  clear the round no longer prices beyond its cancelled makers; after any other result it still does. A failed
+  cancellation never ends the ladder, and its reason has its own row (`jh-binance-cancel-failure`) because
+  ladder progress replaces the status. A failed ladder's reason moves there as well when a
+  cancellation follows it. The row is cleared by the next cancel click, a ladder's
+  reason also by the next ladder start, and it is hidden on other contracts.
 - **Account rebalance (panel).** The click reads and executes the plan without a preview.
 - **Transfer (Binance's dialog).** The conditions are under *Native Transfer Dialog Assistant*.
 
@@ -878,7 +893,10 @@ timeout retries the check once after 3 seconds with a localized
 cancels the retry like the first check, and a check from an older window never
 overwrites the status of a newer one. A second timeout reports
 `自动再平衡资格检查失败：Binance 请求超时` (English on English pages) instead of the
-browser's raw abort text and waits for the next account change. On 2026-11-13 a
+browser's raw abort text and waits for the next account change. Missing request
+headers and a position API that still reports the closed position after the counters
+reached zero use the same single retry, because no later counter change would repeat
+the check; the second result is reported with its reason. On 2026-11-13 a
 QUSDT tab showed the raw `signal is aborted without reason` after one slow
 response, while other tabs had already rebalanced the account.
 
@@ -1010,6 +1028,8 @@ User-facing failures must preserve the observed reason instead of collapsing mul
 
 Ladder order acknowledgement uses two deadlines with different semantics. The script allows 3.5 seconds for the click to start the exact Binance place-order request. After that fetch is observed, it waits up to 12 seconds for the same response because Binance documents a 10-second matching-engine processing boundary. A normal response ends the wait immediately; this is not a fixed per-order delay. A response that remains unknown after the response deadline is terminal and must not be retried automatically because the original order may already exist.
 
+Binance's order toasts are not scoped to a contract or an order, so a toast about another order can appear between the click and its request. A failure toast seen before the request therefore waits one second: a request that starts within it decides the result, otherwise the toast is reported as the page's own refusal. One settled 2xx or 4xx JSON response with `success=false` and a definite code is the exchange's refusal and ends the task with `交易所拒单`, its message and code, even when the page text does not read as a failure. Codes that leave the execution open (`-1000`, `-1006`, `-1007`, `-1008` and their `9080xxxx` forms) and HTTP 408 stay unconfirmed; `-1003` and `-1015` in both forms use the rate-limit recovery. The `9080xxxx` forms of these codes are inferred from `90802022`, `90802025` and `90804164` and have not been observed. The established reduce-only, capacity, maker-price and rate-limit recoveries are evaluated first, and an ordinary ladder's existing replacement of same-direction orders still applies when the refusal's message says that open orders hold the balance or quantity.
+
 Every observed place-order response keeps a sanitized diagnostic contract: HTTP status, Content-Type, `Retry-After`, `X-MBX-ORDER-COUNT-10S`, `X-MBX-ORDER-COUNT-1M`, `X-MBX-USED-WEIGHT-1M`, JSON parse status, top-level response keys, `data` field names, `success`, `code`, and the bounded error message. Never retain request headers, request bodies, authentication values, order IDs, prices, quantities, or response `data` values. Unknown outcomes remain terminal; diagnostics identify the upstream response but do not authorize retries.
 
 Continuous ladder trading is available only for close actions through `Option/Alt + click`; an ordinary click remains one round. A round is the complete existing ladder-close workflow, including any scoped same-direction replacement and cleanup. After a completed round, the runner must observe the same symbol, close mode, current precision, and native close button as ready before starting a full one-second cooldown. It must validate readiness again after the cooldown; losing readiness restarts the wait and a new full cooldown. Every new round must rebuild its plan from the latest panel profile and live trading context. A failed, stopped, or interrupted round ends the continuous session.
@@ -1019,6 +1039,13 @@ An already clicked ladder or single-order task may continue when Chrome hides th
 Ladder input synchronization normally has a 1200 ms foreground observation budget. If any foreground observation gap reaches 180 ms (including the first and last gaps), an unsuccessful base window receives one supplemental window ending 1200 ms after the original foreground deadline. This gap is an observation policy, not proof of the cause of a browser stall. Supplemental observations use separate 100 ms timer tasks and retain the same field state machine, 180 ms stability requirements, independent observations, and five-write limit per input identity. Late callbacks cannot renew the budget, and visibility changes cannot extend a granted supplement. Ordinary hidden waits retain their observation-count budget; single-order and action-button waits do not opt in. Stop and the existing pre-submit context, Maker, button, price, and quantity checks remain required. The three-second recovery after a safe pre-submit input failure is unchanged.
 
 Continuous-session feedback stays in the shared ladder status row and uses `连续阶梯平多` / `连续阶梯平空` as the stable action name. The action, phase, and counters are separated with ` · ` instead of concatenating `连续` after the ordinary ladder label. `2/3 轮` means two rounds completed out of three started, `本轮 1/3 笔` reports the active or latest partial plan, and `累计 7 笔` reports all confirmed submissions across the session. Confirmed cancellations are appended only when greater than zero. The active round must combine its live progress with the completed-round aggregate; ordinary single-round status text must never overwrite the continuous-session identity. Round outcomes must expose a detached progress snapshot so a terminal continuous summary cannot be overwritten by the latest single-round message.
+
+The status shows at most two lines, with the full text in its tooltip. A continuous session keeps the two-line
+height for its whole duration, because its progress alternates between one and two lines and each change would
+move the page. Switching the contract clears the previous contract's result when no script task runs; a task
+that the switch interrupts still reports its own end. Once the account has a position or an open order, the
+finished automatic-rebalance notices (completed, no transfer needed, not repeated, paused) are removed, while
+failure reasons stay.
 
 A session waiting for readiness, stopping, or failing before its first recorded
 round has `lastRound: null`. Its status shows zero rounds and zero confirmed
@@ -1156,7 +1183,9 @@ scope, and state-based browser evidence are specified in
 ## Native Transfer Dialog Assistant
 
 `transfer-dialog/assistant.js` assists Binance's own transfer dialog (`.bn-modal.transfer-warp`) when the
-target is USD-M Futures and the coin is USDT. Every other route stays native.
+target is USD-M Futures and the coin is USDT. Every other route stays native. A transfer out of Futures shows
+the available balance behind a plain label without `.transfer-available-label` (observed on 2026-12-17 after
+the user swapped the accounts), so only the two account names are read there.
 
 - **Balance text.** The native text starts at `0` and stays there until the dialog's requests settle, so a
   loading label covers it through a data attribute and CSS. The React-owned text is never edited.

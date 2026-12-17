@@ -3,7 +3,7 @@
 // @namespace    binance.trading.data
 // @icon         data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2064%2064%22%3E%3Crect%20width%3D%2264%22%20height%3D%2264%22%20rx%3D%2214%22%20fill%3D%22%23f0b90b%22%2F%3E%3Ctext%20x%3D%2232%22%20y%3D%2249%22%20text-anchor%3D%22middle%22%20font-family%3D%22Arial%2C%20sans-serif%22%20font-size%3D%2242%22%20font-weight%3D%22800%22%20fill%3D%22%23111827%22%3EJ%3C%2Ftext%3E%3C%2Fsvg%3E
 // @icon64       data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2064%2064%22%3E%3Crect%20width%3D%2264%22%20height%3D%2264%22%20rx%3D%2214%22%20fill%3D%22%23f0b90b%22%2F%3E%3Ctext%20x%3D%2232%22%20y%3D%2249%22%20text-anchor%3D%22middle%22%20font-family%3D%22Arial%2C%20sans-serif%22%20font-size%3D%2242%22%20font-weight%3D%22800%22%20fill%3D%22%23111827%22%3EJ%3C%2Ftext%3E%3C%2Fsvg%3E
-// @version      1.2.12
+// @version      1.2.13
 // @author       jackhai9
 // @description  Bilingual futures metrics with historical trends, current funding, settlement countdown, and indicator signals.
 // @match        https://www.binance.com/*/futures/*
@@ -16,6 +16,12 @@
 // @grant        none
 // ==/UserScript==
 (() => {
+  // src/shared/binance-contract-type.js
+  var TRADIFI_CONTRACT_TYPE = "TRADIFI_PERPETUAL";
+  function isInvalidContractTypeAnswer(payload) {
+    return payload?.code === -4104;
+  }
+
   // src/shared/binance-symbol.js
   var BINANCE_SYMBOL_CHARACTERS = "\\p{L}\\p{N}_";
   var SYMBOL_PATTERN = new RegExp(`^[${BINANCE_SYMBOL_CHARACTERS}]+$`, "u");
@@ -718,9 +724,9 @@ ${item.value}`;
     ${scope} button:focus-visible { outline: 2px solid var(--td-focus); outline-offset: 2px; }
     ${scope} #${PANEL_ID}-body { min-height: 0; overflow: auto; overscroll-behavior: contain; }
     ${scope} table { width: 100%; table-layout: fixed; border-collapse: collapse; }
-    ${scope} .td-name-col { width: 37%; }
-    ${scope} .td-trend-col { width: 28%; }
-    ${scope} .td-value-col { width: 35%; }
+    ${scope} .td-name-col { width: 33%; }
+    ${scope} .td-trend-col { width: 26%; }
+    ${scope} .td-value-col { width: 41%; }
     ${scope} thead { position: sticky; top: 0; z-index: 1; background: var(--td-head); }
     ${scope} thead th { color: var(--td-muted); font-size: 11px; font-weight: 500; padding: 4px; text-align: left; }
     ${scope} thead th:nth-child(2) { text-align: center; }
@@ -1128,7 +1134,9 @@ ${formatHistoryTime(time, locale)}` };
     const CURRENT_FUNDING_REFRESH_MS = 15e3;
     const BACKGROUND_FUNDING_REFRESH_MS = 6e4;
     const FUNDING_REQUEST_TIMEOUT_MS = 1e4;
+    const HISTORY_REQUEST_TIMEOUT_MS = 15e3;
     const CLOCK_REQUEST_TIMEOUT_MS = 5e3;
+    const CLOCK_RETRY_DELAYS = [15e3, 3e4, 6e4];
     const CLOCK_MAX_ROUND_TRIP_MS = 2e3;
     const API_BASE = "https://www.binance.com";
     const API_PATHS = {
@@ -1169,7 +1177,17 @@ ${formatHistoryTime(time, locale)}` };
       const href = url.toString();
       try {
         const resp = await fetch(href, { signal });
-        if (!resp.ok) throw Object.assign(new Error(`HTTP ${resp.status}`), { status: resp.status });
+        if (!resp.ok) {
+          const error = Object.assign(new Error(`HTTP ${resp.status}`), { status: resp.status });
+          if (resp.status === 400) {
+            try {
+              error.code = (await resp.json()).code;
+            } catch (bodyError) {
+              if (bodyError.name !== "SyntaxError") throw bodyError;
+            }
+          }
+          throw error;
+        }
         return await resp.json();
       } catch (e1) {
         if (signal.aborted || e1.name === "AbortError") throw e1;
@@ -1195,11 +1213,38 @@ ${formatHistoryTime(time, locale)}` };
     function fetchTakerRatio(symbol, signal) {
       return fetchJson(API_PATHS.takerRatio, { symbol, period: DEFAULT_PERIOD, limit: DATA_LIMIT }, signal);
     }
-    function fetchBasis(symbol, signal) {
-      return fetchJson(API_PATHS.basis, { pair: symbol, period: DEFAULT_PERIOD, limit: DATA_LIMIT, contractType: "PERPETUAL" }, signal);
+    const basisContractTypes = /* @__PURE__ */ new Map();
+    async function fetchBasis(symbol, signal) {
+      const request = async (contractType) => {
+        const answer = await fetchJson(API_PATHS.basis, { pair: symbol, period: DEFAULT_PERIOD, limit: DATA_LIMIT, contractType }, signal);
+        if (isInvalidContractTypeAnswer(answer)) throw Object.assign(new Error(answer.msg), { code: answer.code });
+        return answer;
+      };
+      try {
+        return await request(basisContractTypes.get(symbol) ?? "PERPETUAL");
+      } catch (error) {
+        if (!isInvalidContractTypeAnswer(error) || basisContractTypes.has(symbol)) throw error;
+        const rows = await request(TRADIFI_CONTRACT_TYPE);
+        basisContractTypes.set(symbol, TRADIFI_CONTRACT_TYPE);
+        return rows;
+      }
     }
     function fetchFundingRate(symbol, signal) {
       return fetchJson(API_PATHS.fundingRate, { symbol, limit: FUNDING_HISTORY_LIMIT }, signal);
+    }
+    async function withHistoryTimeout(signal, request) {
+      const controller = new AbortController();
+      const forwardAbort = () => controller.abort(signal.reason);
+      signal.addEventListener("abort", forwardAbort, { once: true });
+      const timeout = setTimeout(() => {
+        controller.abort(new DOMException("History request timed out", "TimeoutError"));
+      }, HISTORY_REQUEST_TIMEOUT_MS);
+      try {
+        return await request(controller.signal);
+      } finally {
+        clearTimeout(timeout);
+        signal.removeEventListener("abort", forwardAbort);
+      }
     }
     const FETCHER_MAP = {
       openInterest: fetchOpenInterest,
@@ -1214,6 +1259,7 @@ ${formatHistoryTime(time, locale)}` };
     let sessionGeneration = 0;
     let clockRequestId = 0;
     let serverTimeRequest = null;
+    let serverTimeRetryTimer = null;
     let historyController = null;
     function currentSession() {
       return { generation: sessionGeneration, path: location.pathname, symbol: getCurrentSymbol(), historyController };
@@ -1221,8 +1267,10 @@ ${formatHistoryTime(time, locale)}` };
     function sessionIsCurrent(session) {
       return session.generation === sessionGeneration && session.path === location.pathname && session.path === activePath && session.symbol === getCurrentSymbol() && isActiveTradingPage();
     }
-    async function syncServerTime(session) {
+    async function syncServerTime(session, failures = 0) {
       const requestId = ++clockRequestId;
+      clearTimeout(serverTimeRetryTimer);
+      serverTimeRetryTimer = null;
       const startedAt = Date.now();
       const request = { controller: new AbortController(), timeout: null };
       serverTimeRequest = request;
@@ -1246,6 +1294,10 @@ ${formatHistoryTime(time, locale)}` };
         err("获取服务器时间失败，使用本地时间", e.message);
         serverOffset = 0;
         clockCalibrated = false;
+        const delay = CLOCK_RETRY_DELAYS[Math.min(failures, CLOCK_RETRY_DELAYS.length - 1)];
+        serverTimeRetryTimer = setTimeout(() => {
+          void syncServerTime(session, failures + 1);
+        }, delay);
       } finally {
         clearTimeout(request.timeout);
         if (serverTimeRequest === request) serverTimeRequest = null;
@@ -1267,7 +1319,7 @@ ${formatHistoryTime(time, locale)}` };
       signal.throwIfAborted();
       if (!keys || keys.length === 0) return {};
       var fetchers = keys.map(async function(k) {
-        return parseHistory(k, await FETCHER_MAP[k](symbol, signal), symbol);
+        return parseHistory(k, await withHistoryTimeout(signal, (s) => FETCHER_MAP[k](symbol, s)), symbol);
       });
       var results = await Promise.allSettled(fetchers);
       signal.throwIfAborted();
@@ -1293,7 +1345,7 @@ ${formatHistoryTime(time, locale)}` };
     async function fetchFundingRateData(symbol, signal) {
       var backup = dataCache[symbol] || {};
       try {
-        var data = parseHistory("fundingRate", await fetchFundingRate(symbol, signal), symbol);
+        var data = parseHistory("fundingRate", await withHistoryTimeout(signal, (s) => fetchFundingRate(symbol, s)), symbol);
         signal.throwIfAborted();
         return { data, cached: false, error: null };
       } catch (e) {
@@ -1800,6 +1852,8 @@ ${formatHistoryTime(time, locale)}` };
         clearInterval(serverTimeTimer);
         serverTimeTimer = null;
       }
+      clearTimeout(serverTimeRetryTimer);
+      serverTimeRetryTimer = null;
       if (serverTimeRequest) {
         clearTimeout(serverTimeRequest.timeout);
         serverTimeRequest.controller.abort();

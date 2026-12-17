@@ -305,6 +305,10 @@ export function createTradingViewContinuousSaveController(
       }
       return getStats();
     },
+    /** Hands `saveChart` back before another controller wraps it; deferred round saves stay deferred. */
+    releaseSaveChart() {
+      flushActiveBurst();
+    },
     flush() {
       flushActiveBurst();
       if (activeSubmitCapture) finishSubmitCapture(activeSubmitCapture, 'flushed');

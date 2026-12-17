@@ -3,7 +3,7 @@
 // @namespace    binance.strategy31.volume-reversal
 // @icon         data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2064%2064%22%3E%3Crect%20width%3D%2264%22%20height%3D%2264%22%20rx%3D%2214%22%20fill%3D%22%23f0b90b%22%2F%3E%3Ctext%20x%3D%2232%22%20y%3D%2249%22%20text-anchor%3D%22middle%22%20font-family%3D%22Arial%2C%20sans-serif%22%20font-size%3D%2242%22%20font-weight%3D%22800%22%20fill%3D%22%23111827%22%3EJ%3C%2Ftext%3E%3C%2Fsvg%3E
 // @icon64       data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2064%2064%22%3E%3Crect%20width%3D%2264%22%20height%3D%2264%22%20rx%3D%2214%22%20fill%3D%22%23f0b90b%22%2F%3E%3Ctext%20x%3D%2232%22%20y%3D%2249%22%20text-anchor%3D%22middle%22%20font-family%3D%22Arial%2C%20sans-serif%22%20font-size%3D%2242%22%20font-weight%3D%22800%22%20fill%3D%22%23111827%22%3EJ%3C%2Ftext%3E%3C%2Fsvg%3E
-// @version      0.1.15
+// @version      0.1.16
 // @author       jackhai9
 // @description  Confirmed red-to-green volume signals from CorsairQuant
 // @match        https://www.binance.com/*/futures/*
@@ -970,12 +970,11 @@
 
   // src/binance-strategy31-volume-reversal/runtime.js
   var STATUS_COPY = Object.freeze({
-    unsupportedMarket: localizedText("策略31：不支持的交易市场", "Strategy31: unsupported market"),
-    unsupportedInterval: localizedText("策略31：不支持的图表周期", "Strategy31: unsupported interval"),
-    updateClient: localizedText("策略31：请更新 CorsairQuant 信号客户端", "Strategy31: update CorsairQuant signal client"),
-    configureClient: localizedText("策略31：请配置 CorsairQuant 信号客户端", "Strategy31: configure CorsairQuant signal client"),
-    unavailable: localizedText("策略31：信号服务不可用", "Strategy31: signal service unavailable"),
-    stopped: localizedText("策略31已停止：图表或信号数据无效", "Strategy31 stopped: invalid chart or signal data")
+    unsupportedMarket: localizedText("策略 31：不支持的交易市场", "Strategy 31: unsupported market"),
+    updateClient: localizedText("策略 31：请更新 CorsairQuant 信号客户端", "Strategy 31: update CorsairQuant signal client"),
+    configureClient: localizedText("策略 31：请配置 CorsairQuant 信号客户端", "Strategy 31: configure CorsairQuant signal client"),
+    unavailable: localizedText("策略 31：信号服务不可用", "Strategy 31: signal service unavailable"),
+    stopped: localizedText("策略 31 已停止：图表或信号数据无效", "Strategy 31 stopped: invalid chart or signal data")
   });
   function installStrategy31(view, { getValue, setValue }) {
     const key = Symbol.for("jh-userscripts.strategy31");
@@ -1055,7 +1054,7 @@
       if (!/^\d+(?:S|H|D|W)?$/i.test(String(resolution))) {
         retire();
         cleanup();
-        notice(STATUS_COPY.unsupportedInterval);
+        status.hide();
         return;
       }
       const seconds = tradingViewResolutionToSeconds(resolution);
@@ -1063,7 +1062,7 @@
       if (!timeframe) {
         retire();
         cleanup();
-        notice(STATUS_COPY.unsupportedInterval);
+        status.hide();
         return;
       }
       if (context && (context.target.chart !== chart || context.target.routeSymbol !== route || context.target.chartRoot !== base.chartRoot || context.target.tradingViewApi !== base.tradingViewApi || context.target.resolution !== resolution || context.revision !== context.session.revision)) retire();
@@ -1118,8 +1117,8 @@
         const visible = signals.filter((signal) => loadedTimes.has(signal.time));
         const rendered = await candidate.layer.render(visible, { isCurrent: requestCurrent });
         if (rendered && requestCurrent()) notice(localizedText(
-          `策略31：${visible.length} 个图表信号 · ${timeframe}`,
-          `Strategy31: ${visible.length} chart signals · ${timeframe}`
+          `策略 31：${visible.length} 个图表信号 · ${timeframe}`,
+          `Strategy 31: ${visible.length} chart signals · ${timeframe}`
         ));
       } finally {
         if (inflight === controller) inflight = null;

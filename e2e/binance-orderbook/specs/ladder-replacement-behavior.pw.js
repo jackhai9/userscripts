@@ -860,3 +860,28 @@ test('user neither recounts nor re-clicks close orders a preflight pass already 
   expect(state.events.filter(({ type }) => type === 'order-submitted')).toHaveLength(5);
   expect(host.errors).toEqual([]);
 });
+
+test('user sees a close ladder stopped when Stop arrives during the position check after a failed replacement', async ({ page }) => {
+  // Given a preflight cancellation is in flight and later position requests never answer.
+  const direction = ACTIONS.find(({ action }) => action === 'CLOSE_SHORT');
+  const scenario = scenarioFor(direction, { orders: replacementOrders(direction, '33.3') });
+  const host = await openUserscriptScenario(page, scenario, { replacementStream: true, holdRowCancelResponses: true });
+  const farthest = scenario.orders.find(({ id }) => id === 'same-direction-extra');
+  await page.locator('[data-ladder-action="CLOSE_SHORT"]').click();
+  await expect.poll(() => host.pendingCancelOrderIds(), { timeout: 12000 }).toEqual([farthest.orderId]);
+  const held = [];
+  await page.route('**/bapi/futures/v6/private/future/user-data/user-position', route => { held.push(route); });
+
+  // When the cancellation fails and the user presses Stop while the position is being checked.
+  host.releaseCancelResponse(farthest.orderId, { status: 200, body: LIVE_UNKNOWN_ORDER_BODY });
+  await expect.poll(() => held.length, { timeout: 15_000 }).toBeGreaterThan(0);
+  await page.locator('[data-ladder-stop]').click();
+
+  // Then the task reads as stopped, not failed, and no order was submitted.
+  const status = page.locator('#jh-binance-ladder-status');
+  await expect(status).toContainText('阶梯平空已停止');
+  await expect(status).not.toContainText('失败');
+  expect((await readFixtureState(page)).events.filter(({ type }) => type === 'order-submitted')).toEqual([]);
+  await Promise.all(held.map(route => route.abort()));
+  expect(host.errors).toEqual([]);
+});
