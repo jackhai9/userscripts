@@ -760,10 +760,22 @@ export function renderBinanceFuturesFixture(scenario) {
         const extraAction = scenario.host.dialogMode === 'extraAction'
           ? '<button type="button" data-dialog-action="extra">稍后</button>'
           : '';
-        root.innerHTML = '<div role="dialog"><div class="bn-modal-title">确定取消全部订单？</div>' +
+        const question = scenario.host.cancelQuestion === 'counted'
+          ? '您确定要取消 ' + scope.symbol + ' 的全部 ' + scope.orderIds.length + ' 个未成交基础订单吗？'
+          : '确定取消全部订单？';
+        // Binance inserts the dialog hidden and reveals it through CSS alone, without a DOM mutation.
+        if (scenario.host.dialogRevealDelayMs > 0) {
+          root.animate([{ visibility: 'hidden' }, { visibility: 'hidden' }], { duration: scenario.host.dialogRevealDelayMs });
+        }
+        root.innerHTML = '<div role="dialog"><div class="bn-modal-title">' + question + '</div>' +
           '<button type="button" data-dialog-action="cancel">取消</button>' +
           '<button type="button"' + primaryClass + ' data-dialog-action="confirm"><span>确认</span></button>' +
           extraAction + '</div>';
+        if (scenario.host.confirmEnableDelayMs > 0) {
+          const confirm = root.querySelector('[data-dialog-action="confirm"]');
+          confirm.setAttribute('aria-disabled', 'true');
+          setTimeout(() => confirm.removeAttribute('aria-disabled'), scenario.host.confirmEnableDelayMs);
+        }
         document.body.append(root);
         document.addEventListener('keydown', handleDialogKeydown);
         attachDialogHandlers(root, scope);

@@ -17,6 +17,13 @@ export function findTransferDialog(document) {
   return document.querySelector(TRANSFER_DIALOG_SELECTOR);
 }
 
+/** The only primary footer button, once Binance accepts the entered amount; otherwise `null`. */
+function readConfirmButton(dialog) {
+  const buttons = dialog.querySelectorAll('.bn-modal-footer button.bn-button__primary');
+  if (buttons.length !== 1 || buttons[0].disabled || buttons[0].getAttribute('aria-disabled') === 'true') return null;
+  return buttons[0];
+}
+
 /**
  * Reads the mounted dialog, or returns `null` while its content is still being built. Accounts other
  * than the known ones read as `null`; the caller leaves those routes alone. The coin reads as `null`
@@ -48,6 +55,8 @@ export function readTransferDialog(dialog) {
     amountInput,
     available,
     availableText: available.textContent.replace(/\s*USDT\s*$/, '').trim(),
+    confirmButton: readConfirmButton(dialog),
+    hasError: Array.from(content.querySelectorAll('.bn-formItem-errMsg')).some((element) => element.textContent.trim() !== ''),
   };
 }
 

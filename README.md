@@ -29,7 +29,7 @@ This repository is the source of truth and distribution point for the scripts. G
 
 - Scripts are readable and intentionally not minified.
 - Binance-related scripts do not store API keys and do not request withdrawal permissions.
-- Order-entry helpers do not replace Binance's own final confirmations or platform risk controls.
+- The orderbook script confirms two Binance dialogs for the user: cancelling the current contract's Basic orders from its panel, and the USDT transfer it filled in after a plain click on the transfer button (Option/Alt+click leaves it to you). It does not replace platform risk controls.
 - Validate behavior with small size and non-critical positions before using trading-page helpers.
 - Confirm `@updateURL` and `@downloadURL` point to this repository's raw install URLs before installing.
 

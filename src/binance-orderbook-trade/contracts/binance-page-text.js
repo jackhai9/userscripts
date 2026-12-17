@@ -93,7 +93,11 @@ export function matchesBinancePageText(value, labels) {
 
 /** Binance interpolates the visible Basic-order count and the filtered contract into one question. */
 export function matchesCancelAllQuestion(value, symbol) {
-  if (matchesBinancePageText(value, BINANCE_PAGE_TEXT.cancelAllDialog)) return true;
+  return matchesBinancePageText(value, BINANCE_PAGE_TEXT.cancelAllDialog) || namesCancelAllContract(value, symbol);
+}
+
+/** Only this question proves by itself which orders its confirm button cancels. */
+export function namesCancelAllContract(value, symbol) {
   const text = normalizeBinancePageText(value);
   const match = /^您确定要取消 (\S+) 的全部 [1-9]\d* 个未成交基础订单吗？$/u.exec(text)
     || /^Are you sure you want to cancel all [1-9]\d* Basic open orders for (\S+)\?$/.exec(text);

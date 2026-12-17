@@ -3,7 +3,7 @@
 // @namespace    binance.orderbook.trade
 // @icon         data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2064%2064%22%3E%3Crect%20width%3D%2264%22%20height%3D%2264%22%20rx%3D%2214%22%20fill%3D%22%23f0b90b%22%2F%3E%3Ctext%20x%3D%2232%22%20y%3D%2249%22%20text-anchor%3D%22middle%22%20font-family%3D%22Arial%2C%20sans-serif%22%20font-size%3D%2242%22%20font-weight%3D%22800%22%20fill%3D%22%23111827%22%3EJ%3C%2Ftext%3E%3C%2Fsvg%3E
 // @icon64       data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2064%2064%22%3E%3Crect%20width%3D%2264%22%20height%3D%2264%22%20rx%3D%2214%22%20fill%3D%22%23f0b90b%22%2F%3E%3Ctext%20x%3D%2232%22%20y%3D%2249%22%20text-anchor%3D%22middle%22%20font-family%3D%22Arial%2C%20sans-serif%22%20font-size%3D%2242%22%20font-weight%3D%22800%22%20fill%3D%22%23111827%22%3EJ%3C%2Ftext%3E%3C%2Fsvg%3E
-// @version      2.7.309
+// @version      2.7.310
 // @author       jackhai9
 // @description  单击订单簿价格，按当前开仓/平仓 tab 自动填数量并执行下单，内置数量倍率面板
 // @match        https://www.binance.com/*/futures/*
@@ -107,7 +107,9 @@
     return labels.some((label) => normalizeForComparison(label) === normalized);
   }
   function matchesCancelAllQuestion(value, symbol) {
-    if (matchesBinancePageText(value, BINANCE_PAGE_TEXT.cancelAllDialog)) return true;
+    return matchesBinancePageText(value, BINANCE_PAGE_TEXT.cancelAllDialog) || namesCancelAllContract(value, symbol);
+  }
+  function namesCancelAllContract(value, symbol) {
     const text = normalizeBinancePageText(value);
     const match = /^您确定要取消 (\S+) 的全部 [1-9]\d* 个未成交基础订单吗？$/u.exec(text) || /^Are you sure you want to cancel all [1-9]\d* Basic open orders for (\S+)\?$/.exec(text);
     return match !== null && match[1] === symbol;
@@ -255,14 +257,10 @@
       decrementMultiplier: localizedText("减少倍数", "Decrease multiplier"),
       incrementMultiplier: localizedText("增加倍数", "Increase multiplier")
     }),
-    rebalanceDialog: freezeCopy({
-      accountHeading: localizedText("账户", "Account"),
-      currentHeading: localizedText("当前 (USDT)", "Current (USDT)"),
-      targetHeading: localizedText("目标 (USDT)", "Target (USDT)"),
-      transferHeading: localizedText("划转计划", "Transfer Plan"),
-      cancel: localizedText("取消", "Cancel"),
-      confirm: localizedText("确认再平衡", "Confirm Rebalance")
-    }),
+    transferResultUnknown: localizedText(
+      "划转结果未知，请核对余额；下次打开划转不会自动确认",
+      "Transfer result unknown; check the balances. The next transfer will not be confirmed automatically"
+    ),
     automaticRebalance: freezeCopy({
       waitingForFlat: localizedText("自动再平衡：等待账户持续无持仓、无挂单", "Automatic USDT transfer: waiting for stable flat account"),
       waitingForAccess: localizedText("自动再平衡：等待账户操作完成", "Automatic USDT transfer: waiting for account access"),
@@ -287,7 +285,6 @@
       tradingTaskRunning: localizedText("当前仍有交易任务运行", "A trading task is still running"),
       identityUnverified: localizedText("账户身份或模式不受支持或尚未核实", "Unsupported or unverified account identity"),
       identityChanged: localizedText("账户身份已变化", "Account identity changed"),
-      identityChangedAfterConfirmation: localizedText("确认后账户身份已变化", "Account identity changed after confirmation"),
       flatRequired: localizedText("全账户持仓和当前委托必须为零", "Account-wide positions and open orders must be zero"),
       accountNotFlat: localizedText("全账户仍有持仓或当前委托", "Positions or open orders still exist in the account"),
       invalidRecord: localizedText("自动再平衡记录无效", "Invalid automatic rebalance episode"),
@@ -335,12 +332,6 @@
     return localizedText(
       `将资金、现货和 U 本位账户的 USDT 按 ${ratio} 分配`,
       `Allocate USDT across Funding, Spot, and USDⓈ-M Futures accounts at a ${ratio} ratio`
-    );
-  }
-  function formatUsdtRebalanceTargetSummary(percents) {
-    return localizedText(
-      `目标分配：资金 ${percents.FUNDING}% / 现货 ${percents.MAIN}% / U本位 ${percents.UMFUTURE}%`,
-      `Target allocation: Funding ${percents.FUNDING}% / Spot ${percents.MAIN}% / USDⓈ-M Futures ${percents.UMFUTURE}%`
     );
   }
   function formatUsdtRebalanceAllocatedStatus(ratio) {
@@ -452,8 +443,8 @@
     "transfer-dialog": Object.freeze({
       label: localizedText("划转弹窗辅助", "Transfer dialog assistant"),
       consequence: localizedText(
-        "不会自动选择账户和填写金额，币安原生划转仍可手动使用；划转前请核对账户和金额",
-        "the source account and amount are not filled in; Binance's own transfer dialog still works by hand. Check the account and amount before transferring"
+        "不会自动选择账户、填写金额或确认，币安原生划转仍可手动使用；划转前请核对账户和金额",
+        "the source account and amount are not filled in or confirmed; Binance's own transfer dialog still works by hand. Check the account and amount before transferring"
       ),
       reasons: Object.freeze({
         "dialog-request": localizedText("弹窗余额请求", "dialog balance request"),
@@ -461,7 +452,9 @@
         "wallet-response": localizedText("账户余额格式", "wallet balance format"),
         "available-balance": localizedText("可用资产显示", "available balance display"),
         "source-select": localizedText("转出账户选择", "source account selection"),
-        "amount-input": localizedText("金额输入框", "amount input")
+        "amount-input": localizedText("金额输入框", "amount input"),
+        "confirm-button": localizedText("确认按钮", "confirm button"),
+        "confirm-request": localizedText("自动确认的划转请求", "automatically confirmed transfer request")
       })
     })
   });
@@ -5981,10 +5974,10 @@
       })
     };
   }
-  function hasCancellationQuestion(dialog, isVisibleElement, symbol) {
+  function hasCancellationQuestion(dialog, isVisibleElement, symbol, matches = matchesCancelAllQuestion) {
     const walker = dialog.ownerDocument.createTreeWalker(dialog, dialog.ownerDocument.defaultView.NodeFilter.SHOW_TEXT);
     for (let text = walker.nextNode(); text; text = walker.nextNode()) {
-      if (matchesCancelAllQuestion(text.nodeValue, symbol) && !text.parentElement.closest("button") && isVisibleElement(text.parentElement)) return true;
+      if (matches(text.nodeValue, symbol) && !text.parentElement.closest("button") && isVisibleElement(text.parentElement)) return true;
     }
     return false;
   }
@@ -6001,7 +5994,12 @@
     }
     const confirmButton = primaryButtons[0];
     const cancelButton = buttons.find((button) => button !== confirmButton);
-    return { dialog, confirmButton, cancelButton };
+    return {
+      dialog,
+      confirmButton,
+      cancelButton,
+      namesContract: hasCancellationQuestion(dialog, isVisibleElement, symbol, namesCancelAllContract)
+    };
   }
   function findBinanceCancelAllDialog(document2, isVisibleElement, symbol) {
     const contracts = Array.from(document2.querySelectorAll(CANCEL_ALL_DIALOG_CANDIDATE_SELECTOR)).map((dialog) => getDialogContract(dialog, isVisibleElement, symbol)).filter(Boolean);
@@ -6044,7 +6042,7 @@
       subtree: true,
       childList: true,
       attributes: true,
-      attributeFilter: ["class", "style", "role", "aria-hidden", "hidden"]
+      attributeFilter: ["class", "style", "role", "aria-hidden", "hidden", "disabled", "aria-disabled"]
     });
     return {
       get version() {
@@ -6818,298 +6816,6 @@
     removeHeaderToolbarItem(document2, LEGEND_TOOLBAR_ITEM.id);
   }
 
-  // src/binance-orderbook-trade/dom/usdt-rebalance-dialog.js
-  var USDT_REBALANCE_DIALOG_ID = "jh-binance-usdt-rebalance-dialog";
-  var STYLE_ID2 = "jh-binance-usdt-rebalance-dialog-style";
-  function assertText(value, field) {
-    if (typeof value !== "string" || value.trim() === "") {
-      throw new Error(`Invalid USDT rebalance dialog ${field}`);
-    }
-  }
-  function assertModel(model) {
-    if (!model || !Array.isArray(model.balanceRows) || !Array.isArray(model.transferRows)) {
-      throw new Error("Invalid USDT rebalance dialog model");
-    }
-    for (const field of [
-      "title",
-      "targetSummary",
-      "accountHeading",
-      "currentHeading",
-      "targetHeading",
-      "transferHeading",
-      "question",
-      "cancelLabel",
-      "confirmLabel"
-    ]) {
-      assertText(model[field], field);
-    }
-    for (const row of model.balanceRows) {
-      assertText(row?.account, "balance account");
-      assertText(row?.current, "current balance");
-      assertText(row?.target, "target balance");
-    }
-    if (model.transferRows.length === 0) {
-      throw new Error("USDT rebalance dialog requires at least one transfer");
-    }
-    for (const row of model.transferRows) {
-      assertText(row?.route, "transfer route");
-      assertText(row?.amount, "transfer amount");
-    }
-  }
-  function appendTextElement(document2, parent, tagName, className, text) {
-    const element = document2.createElement(tagName);
-    element.className = className;
-    element.textContent = text;
-    parent.appendChild(element);
-    return element;
-  }
-  function installDialogStyle(document2) {
-    if (document2.getElementById(STYLE_ID2)) return;
-    const style = document2.createElement("style");
-    style.id = STYLE_ID2;
-    style.textContent = `
-    #${USDT_REBALANCE_DIALOG_ID} {
-      box-sizing: border-box;
-      width: min(440px, calc(100vw - 32px));
-      max-height: calc(100vh - 32px);
-      margin: auto;
-      padding: 0;
-      overflow: hidden;
-      border: 1px solid var(--color-InputLine);
-      border-radius: 12px;
-      background: var(--color-BasicBg);
-      color: var(--color-PrimaryText);
-      box-shadow: 0 8px 32px ${BINANCE_THEME.shadow};
-      font-family: BinancePlex, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, sans-serif;
-      font-size: 14px;
-      line-height: 20px;
-    }
-    #${USDT_REBALANCE_DIALOG_ID}::backdrop {
-      background: ${BINANCE_THEME.mask};
-    }
-    #${USDT_REBALANCE_DIALOG_ID} .jh-rebalance-dialog-header {
-      padding: 20px 24px 12px;
-      font-size: 20px;
-      font-weight: 600;
-      line-height: 28px;
-    }
-    #${USDT_REBALANCE_DIALOG_ID} .jh-rebalance-dialog-body {
-      max-height: calc(100vh - 190px);
-      padding: 0 24px;
-      overflow: auto;
-    }
-    #${USDT_REBALANCE_DIALOG_ID} .jh-rebalance-dialog-summary {
-      margin-bottom: 16px;
-      color: var(--color-SecondaryText);
-    }
-    #${USDT_REBALANCE_DIALOG_ID} .jh-rebalance-dialog-table {
-      display: grid;
-      grid-template-columns: minmax(0, 1fr) minmax(92px, auto) minmax(92px, auto);
-      gap: 0;
-      overflow: hidden;
-      border: 1px solid var(--color-InputLine);
-      border-radius: 8px;
-    }
-    #${USDT_REBALANCE_DIALOG_ID} .jh-rebalance-dialog-cell {
-      min-width: 0;
-      padding: 9px 10px;
-      overflow: hidden;
-      border-bottom: 1px solid var(--color-InputLine);
-      white-space: nowrap;
-      text-overflow: ellipsis;
-    }
-    #${USDT_REBALANCE_DIALOG_ID} .jh-rebalance-dialog-cell:nth-last-child(-n + 3) {
-      border-bottom: 0;
-    }
-    #${USDT_REBALANCE_DIALOG_ID} .jh-rebalance-dialog-cell--heading {
-      background: var(--color-Input);
-      color: var(--color-TertiaryText);
-      font-size: 12px;
-      font-weight: 500;
-    }
-    #${USDT_REBALANCE_DIALOG_ID} .jh-rebalance-dialog-cell--number {
-      text-align: right;
-      font-variant-numeric: tabular-nums;
-    }
-    #${USDT_REBALANCE_DIALOG_ID} .jh-rebalance-dialog-section-title {
-      margin: 18px 0 8px;
-      font-weight: 500;
-    }
-    #${USDT_REBALANCE_DIALOG_ID} .jh-rebalance-dialog-transfer {
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      gap: 16px;
-      padding: 8px 0;
-      border-bottom: 1px solid var(--color-InputLine);
-    }
-    #${USDT_REBALANCE_DIALOG_ID} .jh-rebalance-dialog-transfer:last-child {
-      border-bottom: 0;
-    }
-    #${USDT_REBALANCE_DIALOG_ID} .jh-rebalance-dialog-transfer-amount {
-      flex: 0 0 auto;
-      font-weight: 500;
-      font-variant-numeric: tabular-nums;
-    }
-    #${USDT_REBALANCE_DIALOG_ID} .jh-rebalance-dialog-question {
-      margin-top: 14px;
-      color: var(--color-SecondaryText);
-    }
-    #${USDT_REBALANCE_DIALOG_ID} .jh-rebalance-dialog-footer {
-      display: grid;
-      grid-template-columns: repeat(2, minmax(0, 1fr));
-      gap: 12px;
-      padding: 20px 24px 24px;
-    }
-    #${USDT_REBALANCE_DIALOG_ID} .jh-rebalance-dialog-button {
-      height: 40px;
-      border-radius: 8px;
-      font-size: 14px;
-      font-weight: 500;
-      cursor: pointer;
-    }
-    #${USDT_REBALANCE_DIALOG_ID} .jh-rebalance-dialog-button--cancel {
-      border: 1px solid var(--color-InputLine);
-      background: var(--color-BasicBg);
-      color: var(--color-PrimaryText);
-    }
-    #${USDT_REBALANCE_DIALOG_ID} .jh-rebalance-dialog-button--confirm {
-      border: 1px solid var(--color-PrimaryYellow);
-      background: var(--color-PrimaryYellow);
-      color: var(--color-TextOnYellow);
-    }
-  `;
-    (document2.head || document2.documentElement).appendChild(style);
-  }
-  function showUsdtRebalanceDialog(document2, model) {
-    assertModel(model);
-    if (document2.getElementById(USDT_REBALANCE_DIALOG_ID)) {
-      throw new Error("USDT rebalance dialog is already open");
-    }
-    installDialogStyle(document2);
-    const dialog = document2.createElement("dialog");
-    dialog.id = USDT_REBALANCE_DIALOG_ID;
-    dialog.setAttribute("aria-labelledby", `${USDT_REBALANCE_DIALOG_ID}-title`);
-    const title = appendTextElement(
-      document2,
-      dialog,
-      "div",
-      "jh-rebalance-dialog-header",
-      model.title
-    );
-    title.id = `${USDT_REBALANCE_DIALOG_ID}-title`;
-    const body = document2.createElement("div");
-    body.className = "jh-rebalance-dialog-body";
-    dialog.appendChild(body);
-    appendTextElement(
-      document2,
-      body,
-      "div",
-      "jh-rebalance-dialog-summary",
-      model.targetSummary
-    );
-    const table = document2.createElement("div");
-    table.className = "jh-rebalance-dialog-table";
-    table.setAttribute("role", "table");
-    body.appendChild(table);
-    for (const heading of [model.accountHeading, model.currentHeading, model.targetHeading]) {
-      appendTextElement(
-        document2,
-        table,
-        "div",
-        "jh-rebalance-dialog-cell jh-rebalance-dialog-cell--heading",
-        heading
-      ).setAttribute("role", "columnheader");
-    }
-    for (const row of model.balanceRows) {
-      appendTextElement(document2, table, "div", "jh-rebalance-dialog-cell", row.account).setAttribute("role", "cell");
-      appendTextElement(
-        document2,
-        table,
-        "div",
-        "jh-rebalance-dialog-cell jh-rebalance-dialog-cell--number",
-        row.current
-      ).setAttribute("role", "cell");
-      appendTextElement(
-        document2,
-        table,
-        "div",
-        "jh-rebalance-dialog-cell jh-rebalance-dialog-cell--number",
-        row.target
-      ).setAttribute("role", "cell");
-    }
-    appendTextElement(
-      document2,
-      body,
-      "div",
-      "jh-rebalance-dialog-section-title",
-      model.transferHeading
-    );
-    const transfers = document2.createElement("div");
-    body.appendChild(transfers);
-    for (const row of model.transferRows) {
-      const transfer = document2.createElement("div");
-      transfer.className = "jh-rebalance-dialog-transfer";
-      appendTextElement(document2, transfer, "span", "jh-rebalance-dialog-transfer-route", row.route);
-      appendTextElement(
-        document2,
-        transfer,
-        "span",
-        "jh-rebalance-dialog-transfer-amount",
-        row.amount
-      );
-      transfers.appendChild(transfer);
-    }
-    appendTextElement(
-      document2,
-      body,
-      "div",
-      "jh-rebalance-dialog-question",
-      model.question
-    );
-    const footer = document2.createElement("div");
-    footer.className = "jh-rebalance-dialog-footer";
-    dialog.appendChild(footer);
-    const cancelButton = appendTextElement(
-      document2,
-      footer,
-      "button",
-      "jh-rebalance-dialog-button jh-rebalance-dialog-button--cancel",
-      model.cancelLabel
-    );
-    cancelButton.type = "button";
-    cancelButton.dataset.rebalanceDialogAction = "cancel";
-    const confirmButton = appendTextElement(
-      document2,
-      footer,
-      "button",
-      "jh-rebalance-dialog-button jh-rebalance-dialog-button--confirm",
-      model.confirmLabel
-    );
-    confirmButton.type = "button";
-    confirmButton.dataset.rebalanceDialogAction = "confirm";
-    document2.body.appendChild(dialog);
-    dialog.showModal();
-    cancelButton.focus();
-    return new Promise((resolve) => {
-      let settled = false;
-      const finish = (confirmed) => {
-        if (settled) return;
-        settled = true;
-        if (dialog.open) dialog.close();
-        dialog.remove();
-        resolve(confirmed);
-      };
-      cancelButton.addEventListener("click", () => finish(false));
-      confirmButton.addEventListener("click", () => finish(true));
-      dialog.addEventListener("cancel", (event) => {
-        event.preventDefault();
-        finish(false);
-      });
-      dialog.addEventListener("close", () => finish(false));
-    });
-  }
-
   // src/binance-orderbook-trade/dom/panel-placement-observer.js
   function createPanelPlacementObserver(document2, {
     panelId,
@@ -7670,6 +7376,11 @@
   function findTransferDialog(document2) {
     return document2.querySelector(TRANSFER_DIALOG_SELECTOR);
   }
+  function readConfirmButton(dialog) {
+    const buttons = dialog.querySelectorAll(".bn-modal-footer button.bn-button__primary");
+    if (buttons.length !== 1 || buttons[0].disabled || buttons[0].getAttribute("aria-disabled") === "true") return null;
+    return buttons[0];
+  }
   function readTransferDialog(dialog) {
     const content = dialog.querySelector(".transfer-content");
     if (!content) return null;
@@ -7693,7 +7404,9 @@
       coin: coin && coin.textContent.trim(),
       amountInput,
       available,
-      availableText: available.textContent.replace(/\s*USDT\s*$/, "").trim()
+      availableText: available.textContent.replace(/\s*USDT\s*$/, "").trim(),
+      confirmButton: readConfirmButton(dialog),
+      hasError: Array.from(content.querySelectorAll(".bn-formItem-errMsg")).some((element) => element.textContent.trim() !== "")
     };
   }
   function findSelectableSources(dialog, code) {
@@ -7753,6 +7466,11 @@
   var DIALOG_REPLACE_MS = 2e3;
   var WALLET_REQUEST_GRACE_MS = 3e3;
   var COIN_GRACE_MS = 2e4;
+  var AUTO_CONFIRM_OPEN_MS = 1e4;
+  var AUTO_CONFIRM_MAX_MS = 2e4;
+  var CONFIRM_READY_GRACE_MS = 5e3;
+  var CONFIRM_REQUEST_GRACE_MS = 5e3;
+  var TRANSFER_RESPONSE_MAX_MS = 3e4;
   async function readPayload(response) {
     if (!response.ok) throw new Error(`HTTP ${response.status}`);
     const payload = await response.json();
@@ -7767,12 +7485,18 @@
     readStorageKey,
     copy,
     onContractBreak,
-    onError
+    onError,
+    runTransfer,
+    onAutoConfirmed,
+    onUnknownTransfer
   }) {
     const { document: document2 } = view;
     const reported = /* @__PURE__ */ new Set();
     let session = null;
     let sessionCount = 0;
+    let confirmRequestedAt = null;
+    const unanswered = /* @__PURE__ */ new Set();
+    let resultUnknown = false;
     function report(reason, error) {
       if (reported.has(reason)) return;
       reported.add(reason);
@@ -7804,7 +7528,13 @@
         sourceTimer: null,
         available: null
       });
-      current.observer.observe(dialog, { subtree: true, childList: true, characterData: true });
+      current.observer.observe(dialog, {
+        subtree: true,
+        childList: true,
+        characterData: true,
+        attributes: true,
+        attributeFilter: ["aria-disabled", "disabled"]
+      });
       current.observer.observe(document2.body, { childList: true });
     }
     function followDialog(current, dialog) {
@@ -7815,6 +7545,70 @@
       }
       endSession(current);
       return false;
+    }
+    function setResultUnknown(unknown) {
+      resultUnknown = unknown;
+      onUnknownTransfer(unknown);
+    }
+    function takeAutoConfirm() {
+      const requestedAt = confirmRequestedAt;
+      confirmRequestedAt = null;
+      if (requestedAt === null || view.performance.now() - requestedAt > AUTO_CONFIRM_OPEN_MS) return null;
+      if (unanswered.size > 0) return null;
+      if (resultUnknown) {
+        setResultUnknown(false);
+        return null;
+      }
+      return {
+        deadline: requestedAt + AUTO_CONFIRM_MAX_MS,
+        source: null,
+        amount: null,
+        pending: false,
+        clicked: false,
+        settled: false,
+        finish: null
+      };
+    }
+    function releaseAutoConfirm() {
+      confirmRequestedAt = null;
+      if (session?.auto && (!session.auto.clicked || session.auto.settled)) session.auto = null;
+    }
+    function readConfirmable(current, auto) {
+      if (current.ended || current.auto !== auto || current.manual || view.performance.now() > auto.deadline) return null;
+      const state = current.dialog.isConnected ? readTransferDialog(current.dialog) : null;
+      const ready = state?.managed && state.confirmButton && !state.hasError && state.to === "FUTURE" && state.coin === "USDT" && state.from === auto.source && current.settledSource === auto.source && compareDecimalStrings(state.amountInput.value, auto.amount) === 0 && compareDecimalStrings(state.availableText, auto.amount) >= 0;
+      return ready ? state.confirmButton : null;
+    }
+    function confirmWhenReady(current) {
+      const { auto } = current;
+      if (!auto || auto.amount === null || auto.pending || auto.clicked || !readConfirmable(current, auto)) return;
+      auto.pending = true;
+      runTransfer(async () => {
+        auto.pending = false;
+        const button = readConfirmable(current, auto);
+        if (!button) return;
+        const result = new Promise((resolve) => {
+          auto.finish = (outcome2) => {
+            auto.settled = true;
+            resolve(outcome2);
+          };
+        });
+        auto.clicked = true;
+        unanswered.add(auto);
+        const requestTimer = view.setTimeout(() => {
+          report("confirm-request", "the confirm button sent no transfer request");
+          auto.finish("unknown");
+        }, CONFIRM_REQUEST_GRACE_MS);
+        auto.requestSent = () => view.clearTimeout(requestTimer);
+        button.click();
+        const outcome = await result;
+        view.clearTimeout(requestTimer);
+        unanswered.delete(auto);
+        if (outcome === "success") onAutoConfirmed();
+        if (outcome === "unknown") setResultUnknown(true);
+      }).then((result) => {
+        if (result?.status === "not_started") current.auto = null;
+      }).catch(onError);
     }
     function ensureSession() {
       const dialog = findTransferDialog(document2);
@@ -7830,7 +7624,8 @@
         residual: void 0,
         shared: null,
         batch: null,
-        batchRequested: false
+        batchRequested: false,
+        auto: takeAutoConfirm()
       };
       current.onManual = (event) => {
         if (!current.dialog.isConnected) endSession(current);
@@ -7878,10 +7673,27 @@
       current.filled = true;
       setTransferDialogAmount(state.amountInput, amount);
       view.setTimeout(() => {
-        if (!current.ended && !current.manual && compareDecimalStrings(state.amountInput.value, amount) !== 0) {
+        if (current.ended || current.manual) return;
+        if (compareDecimalStrings(state.amountInput.value, amount) !== 0) {
           report("amount-input", `wrote ${amount}, dialog kept "${state.amountInput.value}"`);
+          return;
         }
+        armAutoConfirm(current, state.from, amount);
       }, 0);
+    }
+    function armAutoConfirm(current, source, amount) {
+      const { auto } = current;
+      if (!auto || auto.amount !== null) return;
+      Object.assign(auto, { source, amount });
+      view.setTimeout(() => {
+        if (current.ended || current.auto !== auto || auto.clicked || auto.pending || !current.dialog.isConnected) return;
+        current.auto = null;
+        const state = readTransferDialog(current.dialog);
+        if (state?.confirmButton === null && !state.hasError) {
+          report("confirm-button", `the confirm button stayed unavailable for ${amount}`);
+        }
+      }, CONFIRM_READY_GRACE_MS);
+      confirmWhenReady(current);
     }
     function awaitAvailable(current, source, expected) {
       if (current.settleTimer !== null) return;
@@ -7996,8 +7808,10 @@
         report("dialog-structure", error);
         return;
       }
-      if (state?.managed) renderState(current, state);
-      else if (state && current.available) setTransferDialogNotice(current.available, null);
+      if (state?.managed) {
+        renderState(current, state);
+        confirmWhenReady(current);
+      } else if (state && current.available) setTransferDialogNotice(current.available, null);
     }
     function renderSoon(current) {
       queueMicrotask(() => render(current));
@@ -8044,9 +7858,41 @@
       }).then(() => render(current));
       return request;
     }
-    function observeTransfer(current, body, response) {
+    async function readTransferOutcome(response) {
+      try {
+        const { ok, body } = await response.then(async (value) => ({ ok: value.ok, body: await value.clone().json() }));
+        if (!ok || typeof body?.success !== "boolean") return "unknown";
+        return body.success ? "success" : "rejected";
+      } catch {
+        return "unknown";
+      }
+    }
+    async function trackTransfer(response) {
+      const transfer = {};
+      unanswered.add(transfer);
+      const outcome = await new Promise((resolve) => {
+        const timer = view.setTimeout(() => resolve("unknown"), TRANSFER_RESPONSE_MAX_MS);
+        void readTransferOutcome(response).then((value) => {
+          view.clearTimeout(timer);
+          resolve(value);
+        });
+      });
+      unanswered.delete(transfer);
+      if (outcome === "unknown") setResultUnknown(true);
+      return outcome;
+    }
+    function matchesConfirmed(auto, body) {
+      const { asset, amount, kindType } = JSON.parse(body);
+      return asset === "USDT" && kindType === `${auto.source}_FUTURE` && compareDecimalStrings(String(amount), auto.amount) === 0;
+    }
+    function observeTransfer(current, body, response, outcome) {
       const balances = current.wallets?.balances ?? {};
+      const { auto } = current;
       endSession(current);
+      if (auto?.clicked) {
+        auto.requestSent();
+        void outcome.then(auto.finish);
+      }
       response.then(readPayload).then(async () => {
         const { asset, amount, kindType } = JSON.parse(body);
         const source = kindType.split("_")[0];
@@ -8058,7 +7904,12 @@
       }).catch(onError);
     }
     document2.addEventListener("click", (event) => {
-      if (!event.target.closest?.(TRANSFER_BUTTON_SELECTOR)) return;
+      const opening = !!event.target.closest?.(TRANSFER_BUTTON_SELECTOR);
+      if (event.isTrusted && event.detail <= 1) {
+        releaseAutoConfirm();
+        if (opening && !event.altKey) confirmRequestedAt = view.performance.now();
+      }
+      if (!opening) return;
       const before = sessionCount;
       const check = (seen) => view.setTimeout(() => {
         const opened = document2.querySelector('.bn-modal [role="dialog"]');
@@ -8068,6 +7919,11 @@
       }, DIALOG_REQUEST_GRACE_MS);
       check(null);
     }, true);
+    for (const type of ["pointerdown", "keydown"]) {
+      document2.addEventListener(type, (event) => {
+        if (event.isTrusted) releaseAutoConfirm();
+      }, true);
+    }
     return {
       /** Sends one page request, sharing or observing it when it belongs to the open dialog. */
       request({ url, method, body, send }) {
@@ -8075,18 +7931,28 @@
         const { origin, pathname } = new URL(url, view.location.href);
         if (origin !== view.location.origin || !PATHS.includes(pathname)) return send();
         const current = ensureSession();
-        if (!current || current.ended) return send();
+        const transfers = pathname === TRANSFER_PATH && method === "POST";
+        if (!current || current.ended) {
+          const request2 = send();
+          if (transfers) void trackTransfer(request2.then((response) => response.clone()));
+          return request2;
+        }
         if (pathname === RESIDUAL_PATH && method === "POST" && body === '{"asset":"USDT"}') {
           renderSoon(current);
           return requestResidual(current, body, send);
+        }
+        if (transfers && current.auto?.clicked && !matchesConfirmed(current.auto, body)) {
+          report("confirm-request", "the confirmed transfer differs from the filled one");
+          current.auto.finish("rejected");
+          return Promise.reject(new TypeError("Transfer request blocked"));
         }
         const request = send();
         const observe = () => request.then((response) => response.clone());
         if (pathname === WALLET_PATH && method === "GET") {
           observeWallet(current, observe());
           renderSoon(current);
-        } else if (pathname === TRANSFER_PATH && method === "POST") {
-          observeTransfer(current, body, observe());
+        } else if (transfers) {
+          observeTransfer(current, body, observe(), trackTransfer(observe()));
         }
         return request;
       },
@@ -8204,6 +8070,7 @@
     const LADDER_STATUS_ROW_ID = "jh-binance-ladder-status-row";
     const AUTOMATIC_USDT_REBALANCE_STATUS_ID = "jh-binance-auto-rebalance-status";
     const DEPENDENCY_ALERT_ID = "jh-binance-dependency-alert";
+    const TRANSFER_WARNING_ID = "jh-binance-transfer-warning";
     const USDT_REBALANCE_ACTION_ID = "jh-binance-usdt-rebalance-action";
     const MULTIPLIER_PRESS_FEEDBACK_ATTR = "data-jh-press-feedback";
     const ORDERBOOK_PRECISION_RECOMMENDATION_ID = "jh-binance-orderbook-precision-recommendation";
@@ -8271,6 +8138,8 @@
     const CANCEL_OPEN_ORDERS_CLEAR_SETTLE_MS = 1200;
     const ROW_CANCEL_DIALOG_CLOSE_TIMEOUT_MS = 6e4;
     const CANCEL_DIALOG_DISCOVERY_TIMEOUT_MS = 1800;
+    const CANCEL_DIALOG_VISIBLE_POLL_MS = 25;
+    const AUTO_CONFIRM_CLICK_GUARD_MS = 1e3;
     const CANCEL_NO_ORDERS_FEEDBACK_MS = 600;
     const CHART_ORDERS_MENU_TIMEOUT_MS = 1800;
     const CHART_ORDERS_MENU_POLL_MS = 50;
@@ -8297,7 +8166,6 @@
     const USDT_REBALANCE_RATIO = formatUsdtRebalanceRatio(USDT_REBALANCE_TARGET_PERCENTS);
     const USDT_REBALANCE_COPY = Object.freeze({
       allocated: formatUsdtRebalanceAllocatedStatus(USDT_REBALANCE_RATIO),
-      targetSummary: formatUsdtRebalanceTargetSummary(USDT_REBALANCE_TARGET_PERCENTS),
       tooltip: formatUsdtRebalanceTooltip(USDT_REBALANCE_RATIO)
     });
     const LADDER_OPEN_QTY_READY_TIMEOUT_MS = 1200;
@@ -8397,6 +8265,7 @@
     let activeContinuousLadderRoundProgress = null;
     let activeLadderPanelContext = null;
     let cancelCurrentSymbolOpenOrdersTask = null;
+    let orderbookClicksIgnoredUntil = 0;
     let cancelCurrentSymbolOpenOrdersBlocksLadderActions = false;
     let cancelNoOrdersFeedbackActive = false;
     let cancelNoOrdersFeedbackTimer = 0;
@@ -8408,6 +8277,7 @@
     let ladderStatusText = PANEL_COPY.state.idle;
     let ladderStatusTitle = PANEL_COPY.state.idle;
     let automaticUsdtRebalanceStatusText = "";
+    let transferResultUnknown = false;
     let automaticUsdtRebalanceStatusTitle = "";
     let usdtRebalanceEligibilityTimer = 0;
     let usdtRebalanceEligibilityEpoch = 0;
@@ -8859,7 +8729,6 @@
       ["阶梯任务运行中，请先停止阶梯挂单", "A ladder task is running; stop it first"],
       ["连续交易运行中，请先停止阶梯挂单", "Continuous trading is running; stop it first"],
       ["正在读取账户再平衡计划", "Loading account rebalance plan"],
-      ["账户再平衡已取消", "Account rebalance cancelled"],
       ["已全部平仓", "All positions closed"],
       ["空闲", "Idle"],
       ["单击下单未执行：交易对正在切换", "Single order not placed: symbol is changing"],
@@ -9191,6 +9060,13 @@
       setElementText(element, text);
       if (element.title !== title) element.title = title;
       if (element.hidden !== (text === "")) element.hidden = text === "";
+    }
+    function renderTransferWarningRow(element) {
+      if (!element) return;
+      if (element.hidden === transferResultUnknown) element.hidden = !transferResultUnknown;
+      const text = transferResultUnknown ? ui(PANEL_COPY.transferResultUnknown) : "";
+      setElementText(element, text);
+      if (element.title !== text) element.title = text;
     }
     function renderDependencyAlertRow(element) {
       if (!element) return;
@@ -9625,6 +9501,12 @@
         failed: () => ui(TRANSFER_DIALOG_COPY.failed)
       },
       onContractBreak: reportDependencyBreak("transfer-dialog"),
+      runTransfer: (operation) => withAccountOperationLock("shared", operation),
+      onAutoConfirmed: ignoreOrderbookClicksAfterAutoConfirm,
+      onUnknownTransfer: (unknown) => {
+        transferResultUnknown = unknown;
+        renderTransferWarningRow(document.getElementById(TRANSFER_WARNING_ID));
+      },
       onError: (error) => {
         err("划转金额未自动填写:", error);
         if (ladderTask || continuousLadderTask || singleOrderTask || cancelCurrentSymbolOpenOrdersTask) return;
@@ -13337,9 +13219,13 @@
         }
       };
     }
-    async function waitForBinanceCancelAllDialogDecision(watcher, lifecycleSignal, onDialogSeen) {
+    function ignoreOrderbookClicksAfterAutoConfirm() {
+      orderbookClicksIgnoredUntil = performance.now() + AUTO_CONFIRM_CLICK_GUARD_MS;
+    }
+    async function waitForBinanceCancelAllDialogDecision(watcher, lifecycleSignal, onDialogSeen, { symbol, autoConfirm }) {
       const discoveryDeadline = Date.now() + CANCEL_DIALOG_DISCOVERY_TIMEOUT_MS;
       let reportedDialog = false;
+      let autoConfirmed = false;
       while (true) {
         const observedVersion = watcher.dialogSignal.version;
         if (lifecycleSignal.aborted) return { status: "aborted" };
@@ -13347,9 +13233,17 @@
         const contract = watcher.inspectDialog();
         if (contract) {
           watcher.seenDialog = true;
-          if (!reportedDialog) {
+          const confirming = autoConfirm && contract.namesContract && !autoConfirmed && watcher.action === null && !contract.confirmButton.disabled && contract.confirmButton.getAttribute("aria-disabled") !== "true" && isCurrentObservedSymbol(symbol);
+          if (!reportedDialog || confirming) {
             reportedDialog = true;
-            onDialogSeen();
+            onDialogSeen(confirming);
+          }
+          if (confirming) {
+            autoConfirmed = true;
+            ignoreOrderbookClicksAfterAutoConfirm();
+            contract.confirmButton.click();
+            if (watcher.error === null && watcher.action !== "confirmed") return { status: "not_found" };
+            continue;
           }
         }
         const status = resolveCancelDialogDecision({
@@ -13362,7 +13256,8 @@
         });
         if (status !== "waiting") return { status };
         const remainingDiscoveryMs = watcher.seenDialog ? null : Math.max(0, discoveryDeadline - Date.now());
-        await watcher.dialogSignal.waitForChange(observedVersion, remainingDiscoveryMs);
+        const waitMs = autoConfirm && !watcher.seenDialog ? Math.min(remainingDiscoveryMs, CANCEL_DIALOG_VISIBLE_POLL_MS) : remainingDiscoveryMs;
+        await watcher.dialogSignal.waitForChange(observedVersion, waitMs);
       }
     }
     function getBinanceChartOrdersTarget2() {
@@ -13719,7 +13614,8 @@
           dialogDecision = await waitForBinanceCancelAllDialogDecision(
             dialogDecisionWatcher.watcher,
             dialogDecisionWatcher.lifecycleSignal,
-            () => setLadderStatus(localizedText("撤单确认弹窗已打开", "Cancellation confirmation opened"))
+            (confirming) => setLadderStatus(confirming ? localizedText("正在撤单", "Cancelling orders") : localizedText("撤单确认弹窗已打开", "Cancellation confirmation opened")),
+            { symbol, autoConfirm: options?.autoConfirm === true }
           );
         } catch (error) {
           restoreTemporaryUiState = false;
@@ -14943,37 +14839,6 @@
     function planUsdtRebalance(balances) {
       return buildUsdtRebalancePlan(balances, USDT_REBALANCE_TARGET_PERCENTS);
     }
-    function buildUsdtRebalanceDialogModel(plan) {
-      const accountLabels = {
-        FUNDING: localizedText("资金", "Funding"),
-        MAIN: localizedText("现货", "Spot"),
-        UMFUTURE: localizedText("U本位合约", "USDⓈ-M Futures")
-      };
-      const accountCodes = ["FUNDING", "MAIN", "UMFUTURE"];
-      return {
-        title: ui(PANEL_COPY.action.accountRebalance),
-        targetSummary: ui(USDT_REBALANCE_COPY.targetSummary),
-        accountHeading: ui(PANEL_COPY.rebalanceDialog.accountHeading),
-        currentHeading: ui(PANEL_COPY.rebalanceDialog.currentHeading),
-        targetHeading: ui(PANEL_COPY.rebalanceDialog.targetHeading),
-        transferHeading: ui(PANEL_COPY.rebalanceDialog.transferHeading),
-        balanceRows: accountCodes.map((accountCode) => ({
-          account: ui(accountLabels[accountCode]),
-          current: plan.before[accountCode],
-          target: plan.targets[accountCode]
-        })),
-        transferRows: plan.transfers.map((transfer) => ({
-          route: `${ui(accountLabels[transfer.from])} → ${ui(accountLabels[transfer.to])}`,
-          amount: `${transfer.amount} USDT`
-        })),
-        question: ui(localizedText(
-          `确认执行 ${plan.transfers.length} 笔划转？`,
-          `Confirm ${plan.transfers.length} transfer${plan.transfers.length === 1 ? "" : "s"}?`
-        )),
-        cancelLabel: ui(PANEL_COPY.rebalanceDialog.cancel),
-        confirmLabel: ui(PANEL_COPY.rebalanceDialog.confirm)
-      };
-    }
     async function submitUsdtRebalanceTransfer(transfer) {
       const payload = await fetchUsdtRebalanceBapi(BINANCE_WALLET_TRANSFER_BAPI_PATH, {
         method: "POST",
@@ -14997,28 +14862,20 @@
       }
     }
     async function runUsdtRebalance() {
-      let plan = null;
       setLadderStatus(localizedText("正在读取账户再平衡计划", "Loading account rebalance plan"));
+      let plan = null;
       try {
-        const previewAccountKey = await readUsdtRebalanceAccountKey();
         assertNoScriptTradingTask();
-        await assertUsdtRebalanceTradingState();
-        assertNoScriptTradingTask();
-        const initialBalances = await readCurrentUsdtRebalanceBalances();
-        plan = planUsdtRebalance(initialBalances);
-        if (plan.transfers.length === 0) {
-          usdtRebalanceEligible = false;
-          setLadderStatus(USDT_REBALANCE_COPY.allocated);
-          return { status: "already_balanced", plan };
-        }
-        if (!await showUsdtRebalanceDialog(document, buildUsdtRebalanceDialogModel(plan))) {
-          setLadderStatus(localizedText("账户再平衡已取消", "Account rebalance cancelled"));
-          return { status: "cancelled", plan };
-        }
         return await withAccountOperationLock("exclusive", async () => {
           const accountKey = await readUsdtRebalanceAccountKey();
-          if (accountKey !== previewAccountKey) throw new Error("Account identity changed after confirmation");
           readUsdtRebalanceEpisode(accountKey);
+          await assertUsdtRebalanceTradingState({ allowHidden: true });
+          plan = planUsdtRebalance(await readCurrentUsdtRebalanceBalances());
+          if (plan.transfers.length === 0) {
+            usdtRebalanceEligible = false;
+            setLadderStatus(USDT_REBALANCE_COPY.allocated);
+            return { status: "already_balanced", plan };
+          }
           return executeUsdtRebalancePlan(plan, accountKey, { allowHidden: true });
         });
       } catch (error) {
@@ -15803,6 +15660,7 @@
         if (status.title !== renderedTitle) status.title = renderedTitle;
       }
       renderAutomaticUsdtRebalanceStatus(panel.querySelector(`#${AUTOMATIC_USDT_REBALANCE_STATUS_ID}`));
+      renderTransferWarningRow(panel.querySelector(`#${TRANSFER_WARNING_ID}`));
       renderDependencyAlertRow(panel.querySelector(`#${DEPENDENCY_ALERT_ID}`));
       if (rebalanceButton) {
         const shouldShow = usdtRebalanceEligible || Boolean(usdtRebalanceTask);
@@ -16153,6 +16011,7 @@
         `<button id="${USDT_REBALANCE_ACTION_ID}" type="button" data-usdt-rebalance="true" hidden title="${ui(USDT_REBALANCE_COPY.tooltip)}" style="flex:0 0 auto;height:18px;margin-left:8px;padding:0;border:0;background:transparent;color:var(--color-PrimaryYellow);font-size:13px;font-weight:500;line-height:18px;cursor:pointer;">${ui(PANEL_COPY.action.accountRebalance)}</button>`,
         "</div>",
         `<div id="${AUTOMATIC_USDT_REBALANCE_STATUS_ID}" hidden style="height:18px;margin-top:6px;color:${MUTED_TEXT_COLOR};font-size:13px;line-height:18px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;"></div>`,
+        `<div id="${TRANSFER_WARNING_ID}" role="alert" hidden style="height:18px;margin-top:6px;color:${INPUT_ERROR_COLOR};font-size:13px;font-weight:500;line-height:18px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;"></div>`,
         `<div id="${DEPENDENCY_ALERT_ID}" role="alert" hidden style="height:18px;margin-top:6px;color:${INPUT_ERROR_COLOR};font-size:13px;font-weight:500;line-height:18px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;cursor:help;"></div>`
       ].join("");
       panelPositionInvalidated = true;
@@ -16319,7 +16178,7 @@
         const cancelSymbolBtn = target.closest("[data-ladder-cancel-symbol]");
         if (cancelSymbolBtn) {
           if (cancelSymbolBtn.disabled || cancelSymbolBtn.getAttribute("aria-disabled") === "true") return;
-          cancelCurrentSymbolOpenOrders();
+          cancelCurrentSymbolOpenOrders({ autoConfirm: event.isTrusted });
           return;
         }
         const rebalanceBtn = target.closest("[data-usdt-rebalance]");
@@ -16746,6 +16605,10 @@
         const priceNode = findClickedPriceNode(e.target);
         if (!priceNode) return;
         if (!e.isTrusted) return;
+        if (performance.now() < orderbookClicksIgnoredUntil) {
+          setLadderStatus(localizedText("单击下单未执行：确认弹窗刚自动关闭", "Single order not placed: a dialog was just confirmed automatically"));
+          return;
+        }
         const clickedSymbol = getCurrentSymbol();
         if (!isCurrentObservedSymbol(clickedSymbol)) {
           warn("交易对正在切换，已忽略本次点击");

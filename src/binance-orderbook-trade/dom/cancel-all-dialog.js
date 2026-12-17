@@ -1,4 +1,4 @@
-import { matchesCancelAllQuestion } from '../contracts/binance-page-text.js';
+import { matchesCancelAllQuestion, namesCancelAllContract } from '../contracts/binance-page-text.js';
 import {
   throwIfAborted,
   waitForPromiseOrAbort,
@@ -31,10 +31,10 @@ export function readCancelDialogDiagnostics(document, isVisibleElement, symbol) 
 }
 
 /** The generic modal title also appears above other cancellation scopes. Match the question itself. */
-function hasCancellationQuestion(dialog, isVisibleElement, symbol) {
+function hasCancellationQuestion(dialog, isVisibleElement, symbol, matches = matchesCancelAllQuestion) {
   const walker = dialog.ownerDocument.createTreeWalker(dialog, dialog.ownerDocument.defaultView.NodeFilter.SHOW_TEXT);
   for (let text = walker.nextNode(); text; text = walker.nextNode()) {
-    if (matchesCancelAllQuestion(text.nodeValue, symbol)
+    if (matches(text.nodeValue, symbol)
       && !text.parentElement.closest('button') && isVisibleElement(text.parentElement)) return true;
   }
   return false;
@@ -54,7 +54,12 @@ function getDialogContract(dialog, isVisibleElement, symbol) {
   }
   const confirmButton = primaryButtons[0];
   const cancelButton = buttons.find((button) => button !== confirmButton);
-  return { dialog, confirmButton, cancelButton };
+  return {
+    dialog,
+    confirmButton,
+    cancelButton,
+    namesContract: hasCancellationQuestion(dialog, isVisibleElement, symbol, namesCancelAllContract),
+  };
 }
 
 export function findBinanceCancelAllDialog(document, isVisibleElement, symbol) {
@@ -114,7 +119,7 @@ export function createDialogMutationSignal(document) {
     subtree: true,
     childList: true,
     attributes: true,
-    attributeFilter: ['class', 'style', 'role', 'aria-hidden', 'hidden'],
+    attributeFilter: ['class', 'style', 'role', 'aria-hidden', 'hidden', 'disabled', 'aria-disabled'],
   });
 
   return {

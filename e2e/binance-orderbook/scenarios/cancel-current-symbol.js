@@ -59,6 +59,10 @@ export function createCancelScenario(overrides = {}) {
       clearMode: 'capturedScope',
       chartOrdersPopoverCloseMode: 'normal',
       orderDrawingEvents: false,
+      // 'counted' names the contract and its Basic orders; 'static' is the older question without a contract.
+      cancelQuestion: 'static',
+      dialogRevealDelayMs: 0,
+      confirmEnableDelayMs: 0,
       submitFeedbackDelayMs: 0,
       submitButtonBusyMs: 0,
       submitButtonBusyAttribute: 'data-loading',
@@ -96,6 +100,9 @@ export function createCancelScenario(overrides = {}) {
     },
   };
 
+  if (!['static', 'counted'].includes(scenario.host.cancelQuestion)) {
+    throw new Error(`Unsupported cancellation question: ${scenario.host.cancelQuestion}`);
+  }
   if (!['positions', 'openOrders', 'history'].includes(scenario.ui.accountTab)) {
     throw new Error(`Unsupported account tab: ${scenario.ui.accountTab}`);
   }

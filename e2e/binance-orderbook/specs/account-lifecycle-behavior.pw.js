@@ -362,7 +362,7 @@ for (const [name, response] of [
   });
 }
 
-test('user previews balances published during qualification instead of an earlier account snapshot', async ({ page }) => {
+test('user rebalances from balances published during qualification instead of an earlier account snapshot', async ({ page }) => {
   // Given already balanced accounts begin their flat qualification window.
   const host = await openSettledAccount(page);
   await host.setNativeOrders([]);
@@ -379,21 +379,16 @@ test('user previews balances published during qualification instead of an earlie
   expect(automaticWalletReads).toBe(1);
   await host.expectNoTradingActions();
 
-  // When the user opens the now-eligible account preview.
-  // Funding gains what Spot and Futures lose, so the preview must plan exactly 1 and 2 USDT.
+  // When the user starts the now-eligible rebalance.
+  // Funding gains what Spot and Futures lose, so the plan must move exactly 1 and 2 USDT.
   const published = shiftedFromTarget({ FUNDING: '3', MAIN: '-1', UMFUTURE: '-2' });
   host.api.setBalances(published);
   await page.locator(ACTION).evaluate(button => button.click());
-  const dialog = page.getByRole('dialog', { name: '账户再平衡' });
 
-  // Then the reviewed plan uses the newly published balances and remains unexecuted.
-  await expect(dialog).toBeVisible();
-  await expect(dialog.locator('.jh-rebalance-dialog-transfer-amount')).toHaveText(['1 USDT', '2 USDT']);
-  expect(host.api.snapshot().requests.filter(request => request.pathname === ACCOUNT_PATHS.wallets).length)
-    .toBe(automaticWalletReads + 1);
-  expect(host.api.snapshot().balances).toEqual(published);
-  await dialog.getByRole('button', { name: '取消', exact: true }).evaluate(button => button.click());
-  await host.expectNoTradingActions();
+  // Then the executed plan uses the newly published balances.
+  await expect(page.locator('#jh-binance-ladder-status')).toHaveText('账户再平衡已完成 · 2/2 笔');
+  expect(host.api.snapshot().requests.filter(request => request.pathname === ACCOUNT_PATHS.transfer)
+    .map(({ body }) => body.amount)).toEqual(['1', '2']);
 });
 
 test('user regains account rebalance eligibility after cancelling with no orders', async ({ page }) => {
