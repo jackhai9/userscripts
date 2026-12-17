@@ -234,6 +234,37 @@ test('user transferring to another account keeps the native dialog unchanged', a
   assert.equal(page.window.localStorage.getItem(KEY), null);
 });
 
+for (const [moment, hold] of [['after the part was filled in', false], ['while the balance loads', true]]) {
+  test(`user who swaps the accounts ${moment} gets the native dialog without an alert`, async () => {
+    // Given the dialog is open for a transfer into Futures.
+    const page = openPage({ balances: FUNDED });
+    const release = hold ? page.api.hold('balance') : () => {};
+    page.open();
+    await settle();
+
+    // When the user swaps the direction and every response has arrived.
+    page.window.document.querySelector('.transfer-warp [data-convert]').click();
+    await settle();
+    const swapped = page.view();
+    release();
+    await settle();
+    await page.advance(20_000);
+
+    // Then the Futures balance is shown natively and nothing is filled in or reported.
+    assert.equal(swapped.notice, null);
+    assert.deepEqual(page.view(), { from: 'U本位合约账户', available: '5 USDT', notice: null, amount: hold ? '' : '2' });
+    assert.deepEqual([page.breaks, page.errors], [[], []]);
+
+    // When the user swaps back.
+    page.window.document.querySelector('.transfer-warp [data-convert]').click();
+    await settle();
+
+    // Then the balance of the first direction is readable again.
+    assert.deepEqual([page.view().from, page.view().available, page.view().notice], ['现货', '10 USDT', null]);
+    assert.deepEqual([page.breaks, page.errors], [[], []]);
+  });
+}
+
 test('user keeps a usable dialog and sees one alert when Binance renames its structure', async () => {
   // Given a dialog whose amount field was renamed
   const page = openPage({ balances: FUNDED, host: { structure: 'renamed-amount' } });

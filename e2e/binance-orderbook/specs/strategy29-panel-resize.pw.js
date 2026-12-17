@@ -126,7 +126,7 @@ test('user receives same-size summary updates without forced geometry while nati
 
   // Then the translated content remains visible, event identities survive, and only the drag saved coordinates.
   await expectInsideViewport(page);
-  await expect(page.locator('#jh-strategy29-summary-panel header strong')).toHaveText('Strategy 29 汇总');
+  await expect(page.locator('#jh-strategy29-summary-panel header strong')).toHaveText('策略 29 汇总');
   expect(await page.locator('[data-role=remote-event]').evaluateAll(nodes => nodes.map(node => node.dataset.eventId)))
     .toEqual(events.events.toSorted((left, right) => right.bar_close_ms - left.bar_close_ms || right.sequence - left.sequence).map(event => event.event_id));
   expect(await page.evaluate(() => window.panelEvidence.positions.length)).toBe(1);

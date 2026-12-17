@@ -1195,8 +1195,8 @@ test('user sees a paused automatic check when new orders invalidate a pending tr
   await page.clock.runFor(32);
   await page.evaluate(() => window.__RELEASE_TRANSFER_LOCK__());
 
-  // Then the obsolete request is cancelled and the visible waiting state ends.
-  await expectAutomaticStatus(page, '自动再平衡已暂停：执行条件已变化');
+  // Then the obsolete request is cancelled and the trading account shows no rebalance notice.
+  await expect(page.locator('#jh-binance-auto-rebalance-status')).toBeHidden();
   await expect.poll(() => page.evaluate(async () => (await navigator.locks.query()).pending.length)).toBe(0);
   expect(transfers(api)).toEqual([]);
   expect(api.snapshot().balances).toEqual(EXCESS);
@@ -1223,3 +1223,40 @@ test('user cannot start a manual rebalance after the stored episode becomes inva
   expect(await page.evaluate(prefix => localStorage.getItem(Object.keys(localStorage).find(k => k.startsWith(prefix))), PREFIX))
     .toBe('{"version":1,"status":"unknown"}');
 });
+
+for (const lag of [
+  { label: 'catches up', lagging: 1 },
+  { label: 'never catches up', lagging: 2 },
+]) {
+  test(`user gets a second automatic check when the position API ${lag.label} with the empty account`, async ({ page }) => {
+    // Given the account counters reach zero while the position API still returns the closed position.
+    const api = createAccountRebalanceApi(EXCESS);
+    const { errors } = await openAutomatic(page, api);
+    let requests = 0;
+    await page.route('**/bapi/futures/v6/private/future/user-data/user-position', async route => {
+      requests += 1;
+      if (requests > lag.lagging) return route.fallback();
+      await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ success: true, data: [
+        { symbol: CURRENT_SYMBOL, positionSide: 'LONG', positionAmount: '1' },
+      ] }) });
+    });
+
+    // When the first check sees the old position and three more seconds pass.
+    await becomeFlat(page);
+    await expect.poll(() => requests).toBe(1);
+    await expectAutomaticStatus(page, '自动再平衡：等待账户持续无持仓、无挂单');
+    expect(transfers(api)).toEqual([]);
+    await page.clock.runFor(3000);
+    await expect.poll(() => requests).toBeGreaterThan(1);
+
+    // Then the allocation runs once the API agrees, and otherwise the reason is shown.
+    if (lag.lagging === 1) {
+      await expectAutomaticStatus(page, '已自动进行账户再平衡');
+      expect(transfers(api).map(r => r.body)).toEqual(EXCESS_TRANSFERS);
+    } else {
+      await expectAutomaticStatus(page, '自动再平衡资格检查失败：仓位接口仍返回持仓', '仓位接口仍返回持仓');
+      expect(transfers(api)).toEqual([]);
+    }
+    expect(errors).toEqual([]);
+  });
+}

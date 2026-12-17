@@ -114,6 +114,7 @@ export function createBollingerMonitor({
         }),
         detector: createIncrementalBollingerSignalDetector(),
         failed: false,
+        failureMessage: null,
         cleanupPending: false,
         lastProcessedClosedBarsWindowKey: null,
         lastProcessedClosedBarsContentSnapshot: null,
@@ -213,6 +214,7 @@ export function createBollingerMonitor({
         unreadableFields.push(key);
       }
     }
+    context.failureMessage = details.message ?? details.name ?? (error === null ? 'null' : typeof error);
     lastLocalFailure = Object.freeze({
       thrownType: error === null ? 'null' : typeof error,
       classificationFailed,
@@ -270,5 +272,7 @@ export function createBollingerMonitor({
     tick: synchronizeBearishBollingerAlerts,
     stop: stopBearishBollingerAlertMonitor,
     get diagnostics() { return getBollingerAlertDiagnostics(); },
+    /** Why the current chart context stopped, or null while it is running or absent. */
+    get chartFailure() { return bearishBollingerAlertContext?.failureMessage ?? null; },
   });
 }

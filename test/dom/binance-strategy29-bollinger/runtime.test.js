@@ -414,7 +414,7 @@ test('user sees a stopped-runtime notice restored after the host replaces its DO
   assert.notEqual(restored, notice);
   assert.equal(restored.getAttribute('role'), 'status');
   assert.notEqual(restored.textContent, originalText);
-  assert.match(restored.textContent, /Strategy 29 已停止/);
+  assert.match(restored.textContent, /策略 29 已停止/);
   assert.match(restored.textContent, /synthetic interval subscription failure/);
   assert.equal(runtime.diagnostics.runtimeFailure, originalFailure);
   assert.equal(f.view.document.querySelectorAll('#jh-strategy29-bollinger-status').length, 1);
@@ -441,4 +441,43 @@ test('user sees a retained runtime failure when a replacement document body beco
   assert.equal(notice.getAttribute('role'), 'status');
   assert.equal(f.view.document.querySelectorAll('#jh-strategy29-bollinger-status').length, 1);
   assert.equal(f.timers.size, 0);
+});
+
+test('user sees why Strategy 29 stopped marking a chart until another chart replaces it', async (t) => {
+  // Given the visible chart fails while its candles are exported
+  const f = fixture(t);
+  f.view.history.pushState({}, '', '/zh-CN/futures/BTRUSDT');
+  const root = f.view.document.createElement('div');
+  root.className = 'chart-widget-root';
+  root.innerHTML = '<iframe></iframe>';
+  root.getClientRects = () => [{ width: 800, height: 600 }];
+  root.getBoundingClientRect = () => ({ width: 800, height: 600 });
+  f.view.document.body.append(root);
+  const event = { subscribe() {}, unsubscribe() {} };
+  const chartWith = exportData => ({
+    symbol: () => 'BTRUSDT@PRICETYPE=LAST', resolution: () => '1', hasModel: () => true, dataReady: () => true,
+    onIntervalChanged: () => event, onDataLoaded: () => event, exportData,
+  });
+  let chart = chartWith(() => Promise.reject(new Error('synthetic export failure')));
+  root.querySelector('iframe').contentWindow.tradingViewApi = { activeChart: () => chart };
+  const runtime = installStrategy29(f.view);
+  t.after(() => { runtime.dispose(); f.dom.window.close(); });
+  const notice = () => f.view.document.getElementById('jh-strategy29-bollinger-status');
+
+  // When the failed context is sampled again
+  await observeStrategyCondition(() => runtime.diagnostics.failed === true, 'candle export failure');
+  f.tick();
+
+  // Then the page names the stopped chart and the reason while the observer keeps sampling
+  assert.match(notice().textContent, /^策略 29 在当前图表已停止标注.*synthetic export failure$/);
+  assert.equal(runtime.diagnostics.runtimeFailure, null);
+  assert.equal(f.timers.size, 1);
+
+  // When another chart takes its place
+  chart = chartWith(() => new Promise(() => {}));
+  f.tick();
+
+  // Then the notice ends with the context it described
+  assert.equal(notice(), null);
+  assert.equal(runtime.diagnostics.failed, false);
 });

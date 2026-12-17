@@ -19,6 +19,7 @@ import {
   recordLadderAcknowledgedMaker,
   recordLadderCancelledOrder,
   recordLadderSubmittedOrder,
+  releaseLadderMakers,
   setLadderPlannedOrders,
   snapshotLadderProgress,
 } from '../../../src/binance-orderbook-trade/core/ladder-progress.js';
@@ -326,4 +327,18 @@ test('user rejects a maker without a usable client order ID or price', () => {
     'Unknown ladder price side: MID',
   ]);
   assert.deepEqual(progress.makers, [{ price: '80.9', clientOrderId: 'web_1' }]);
+});
+
+test('user gets new makers priced from the book again after every order was cancelled', () => {
+  // Given a round that still has two open asks.
+  const progress = createLadderProgress();
+  recordLadderAcknowledgedMaker(progress, { price: '100', clientOrderId: 'a' });
+  recordLadderAcknowledgedMaker(progress, { price: '101', clientOrderId: 'b' });
+  assert.equal(getLadderReferenceMakerPrice(progress, 'ASK'), '101');
+
+  // When the user's cancellation cleared the contract.
+  releaseLadderMakers(progress);
+
+  // Then no earlier price limits the next maker.
+  assert.equal(getLadderReferenceMakerPrice(progress, 'ASK'), null);
 });

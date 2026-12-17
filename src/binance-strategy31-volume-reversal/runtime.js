@@ -12,12 +12,11 @@ import { parseStrategy31Events, STRATEGY31_PERIODS } from './event-contract.js';
 import { localizedText, formatLocalizedText, resolveUiLocaleFromPathname } from '../shared/ui-locale.js';
 
 const STATUS_COPY = Object.freeze({
-  unsupportedMarket: localizedText('策略31：不支持的交易市场', 'Strategy31: unsupported market'),
-  unsupportedInterval: localizedText('策略31：不支持的图表周期', 'Strategy31: unsupported interval'),
-  updateClient: localizedText('策略31：请更新 CorsairQuant 信号客户端', 'Strategy31: update CorsairQuant signal client'),
-  configureClient: localizedText('策略31：请配置 CorsairQuant 信号客户端', 'Strategy31: configure CorsairQuant signal client'),
-  unavailable: localizedText('策略31：信号服务不可用', 'Strategy31: signal service unavailable'),
-  stopped: localizedText('策略31已停止：图表或信号数据无效', 'Strategy31 stopped: invalid chart or signal data'),
+  unsupportedMarket: localizedText('策略 31：不支持的交易市场', 'Strategy 31: unsupported market'),
+  updateClient: localizedText('策略 31：请更新 CorsairQuant 信号客户端', 'Strategy 31: update CorsairQuant signal client'),
+  configureClient: localizedText('策略 31：请配置 CorsairQuant 信号客户端', 'Strategy 31: configure CorsairQuant signal client'),
+  unavailable: localizedText('策略 31：信号服务不可用', 'Strategy 31: signal service unavailable'),
+  stopped: localizedText('策略 31 已停止：图表或信号数据无效', 'Strategy 31 stopped: invalid chart or signal data'),
 });
 
 /** Server signals only; this lifecycle owns neither market acquisition nor trading actions. */
@@ -90,10 +89,11 @@ export function installStrategy31(view, { getValue, setValue }) {
       intervalOwner = { chart, route, session: createBollingerIntervalSession(chart) };
     }
     const resolution = chart.resolution();
-    if (!/^\d+(?:S|H|D|W)?$/i.test(String(resolution))) { retire(); cleanup(); notice(STATUS_COPY.unsupportedInterval); return; }
+    if (!/^\d+(?:S|H|D|W)?$/i.test(String(resolution))) { retire(); cleanup(); status.hide(); return; }
     const seconds = tradingViewResolutionToSeconds(resolution);
     const timeframe = Object.keys(STRATEGY31_PERIODS).find(period => STRATEGY31_PERIODS[period] === seconds);
-    if (!timeframe) { retire(); cleanup(); notice(STATUS_COPY.unsupportedInterval); return; }
+    // Signals exist for fixed intervals only; on any other one there is nothing to report.
+    if (!timeframe) { retire(); cleanup(); status.hide(); return; }
     if (context && (context.target.chart !== chart || context.target.routeSymbol !== route
       || context.target.chartRoot !== base.chartRoot || context.target.tradingViewApi !== base.tradingViewApi
       || context.target.resolution !== resolution || context.revision !== context.session.revision)) retire();
@@ -137,8 +137,8 @@ export function installStrategy31(view, { getValue, setValue }) {
       const visible = signals.filter(signal => loadedTimes.has(signal.time));
       const rendered = await candidate.layer.render(visible, { isCurrent: requestCurrent });
       if (rendered && requestCurrent()) notice(localizedText(
-        `策略31：${visible.length} 个图表信号 · ${timeframe}`,
-        `Strategy31: ${visible.length} chart signals · ${timeframe}`,
+        `策略 31：${visible.length} 个图表信号 · ${timeframe}`,
+        `Strategy 31: ${visible.length} chart signals · ${timeframe}`,
       ));
     } finally { if (inflight === controller) inflight = null; }
   }

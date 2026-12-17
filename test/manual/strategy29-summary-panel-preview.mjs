@@ -101,7 +101,7 @@ try {
   assert.equal(box.width, 340);
   assert.equal(box.x >= 0 && box.y >= 0 && box.y + box.height <= 900, true);
   await page.evaluate(() => window.fixturePanel.setLocale('zh-CN'));
-  assert.match(await panel.textContent(), /Strategy 29 汇总/);
+  assert.match(await panel.textContent(), /策略 29 汇总/);
   assert.match(await panel.textContent(), /看跌预警/);
   assert.match(await panel.locator('[data-role="connection"]').textContent(), /已连接/);
   await panel.screenshot({ path: join(output, 'chinese.png') });
@@ -146,7 +146,7 @@ try {
   await panel.screenshot({ path: join(output, 'chinese-data-gap.png') });
   await page.evaluate(() => {
     window.fixturePanel.setLocale('zh-CN');
-    window.fixturePanel.setConnection('module_disabled', { zhCN: '服务端尚未启用 Strategy 29 监控汇总', en: 'Strategy 29 monitoring summary is not enabled on the server' });
+    window.fixturePanel.setConnection('module_disabled', { zhCN: '服务端尚未启用策略 29 监控汇总', en: 'Strategy 29 monitoring summary is not enabled on the server' });
   });
   assert.match(await panel.locator('[data-role="connection"]').textContent(), /服务端尚未启用/);
   await panel.screenshot({ path: join(output, 'chinese-module-disabled.png') });

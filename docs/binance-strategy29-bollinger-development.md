@@ -217,7 +217,9 @@ Route changes, page hiding, disabling, and disposal abort the owned request.
 Hiding retains the current client, cursor, and panel rows; resume uses a fresh
 request owner and continues increments. Route/settings changes retire the old
 context. A permanent local runtime failure disposes the remote summary and removes
-its panel; visibility or pageshow cannot revive it. Responses check their original abort signal before changing client state;
+its panel; visibility or pageshow cannot revive it. A failure of one chart context stops only
+that chart's markers: the page shows the reason until a new context (another symbol, interval
+or chart, or returning to a hidden tab) replaces it. Responses check their original abort signal before changing client state;
 completion handlers also check request ownership, so an old request cannot publish
 or clear the in-flight flag of resumed work. No extra recurring timer is installed:
 the existing one-second runtime sample applies a five-second remote gate.

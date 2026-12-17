@@ -26,7 +26,7 @@ function readConfirmButton(dialog) {
 
 /**
  * Reads the mounted dialog, or returns `null` while its content is still being built. Accounts other
- * than the known ones read as `null`; the caller leaves those routes alone. The coin reads as `null`
+ * than the known ones read as `null`. Only routes into USD-M Futures are managed and read further. The coin reads as `null`
  * while its field is empty: after a page load Binance shows the dialog before its asset list arrives.
  */
 export function readTransferDialog(dialog) {
@@ -35,6 +35,10 @@ export function readTransferDialog(dialog) {
   const selects = content.querySelectorAll('.transfer-wallet_content__select [role="combobox"]');
   // Isolated Margin adds a trading-pair select beside the account, and that route is not managed.
   if (selects.length > 2) return { managed: false };
+  const from = readAccountCode(selects[0]);
+  const to = readAccountCode(selects[1]);
+  // A transfer out of Futures has another balance row, without the label read below (observed on 2026-12-17).
+  if (selects.length === 2 && to !== 'FUTURE') return { managed: false, from, to };
   const coinField = content.querySelector('.transfer-coin_single-formItem .bn-select-field-input');
   const coin = coinField?.querySelector('.transfer-coin_choice .typography-subtitle1') ?? null;
   const amountInput = content.querySelector('.transfer-amount-input input');
@@ -49,8 +53,8 @@ export function readTransferDialog(dialog) {
   if (missing.length > 0) throw new Error(`transfer dialog lacks: ${missing.join(', ')}`);
   return {
     managed: true,
-    from: readAccountCode(selects[0]),
-    to: readAccountCode(selects[1]),
+    from,
+    to,
     coin: coin && coin.textContent.trim(),
     amountInput,
     available,
@@ -99,10 +103,12 @@ function ensureNoticeStyle(document) {
   if (document.getElementById(NOTICE_STYLE_ID)) return;
   const style = document.createElement('style');
   style.id = NOTICE_STYLE_ID;
-  // The React-owned text stays untouched; only its presentation is replaced.
+  // The React-owned text stays untouched and keeps its size: the notice covers it on the same baseline.
   style.textContent = `
-    [${TRANSFER_NOTICE_ATTRIBUTE}] { font-size: 0 !important; }
-    [${TRANSFER_NOTICE_ATTRIBUTE}]::after { content: attr(${TRANSFER_NOTICE_ATTRIBUTE}); font-size: 14px; }
+    [${TRANSFER_NOTICE_ATTRIBUTE}] { display: inline-block; position: relative; visibility: hidden; }
+    [${TRANSFER_NOTICE_ATTRIBUTE}]::after {
+      content: attr(${TRANSFER_NOTICE_ATTRIBUTE}); position: absolute; top: 0; left: 0; white-space: nowrap; visibility: visible;
+    }
   `;
   document.head.appendChild(style);
 }

@@ -95,15 +95,16 @@ test('user receives disabled styles only for panel buttons and explicitly owned 
   assert.match(source, /const MUTED_TEXT_COLOR = BINANCE_THEME\.textMuted;/);
 });
 
-test('user receives fixed single-line layout slots for dynamic text and actions', () => {
+test('user receives fixed layout slots for dynamic text and actions', () => {
   // Given panel text and action controls have a declared layout contract.
   const names = ['ensurePanel', 'ladderActionButton', 'ladderExecutionButton'];
   // When their markup and styles are inspected.
   const [panel, action, stop] = names.map(readFunctionBody);
-  // Then changing text cannot wrap or collapse the reserved status row.
+  // Then changing text cannot collapse the status row, and it shows at most two lines.
   assert.match(panel, /data-multiplier-calculation style="display:flex;align-items:center;gap:7px;height:18px;margin-top:4px;overflow:hidden;white-space:nowrap/);
   assert.match(panel, /data-panel-group="direction" style="display:flex;align-items:center;justify-content:flex-start;gap:6px;height:32px;overflow:hidden/);
-  assert.match(panel, /id="\$\{LADDER_STATUS_ROW_ID\}"[^>]*display:flex;[^>]*height:18px;[^>]*visibility:visible;[^>]*white-space:nowrap;overflow:hidden/);
+  assert.match(panel, /id="\$\{LADDER_STATUS_ROW_ID\}"[^>]*display:flex;[^>]*min-height:18px;[^>]*visibility:visible;[^>]*overflow:hidden/);
+  assert.match(panel, /id="\$\{LADDER_STATUS_ID\}"[^>]*-webkit-line-clamp:2;overflow:hidden/);
   assert.match(action, /white-space:nowrap;overflow:hidden;text-overflow:ellipsis/);
   assert.match(stop, /white-space:nowrap;overflow:hidden/);
 });

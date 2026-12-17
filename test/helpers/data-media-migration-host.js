@@ -127,8 +127,27 @@ export function createDataMediaNetwork() {
   return { requests, fetch, gmRequest, waitForRequest };
 }
 
+/**
+ * Binance's answer to the CMC script's contract-type question, outside the recorded provider traffic. The
+ * wrong type arrives with HTTP 400 or 200 (both observed on 2026-12-17).
+ */
+export function createContractTypeFetch({ tradFi = [], status = 400 } = {}) {
+  const requests = [];
+  async function fetch(url) {
+    const { pathname, searchParams } = new URL(url, 'https://www.binance.com');
+    assert.equal(pathname, '/futures/data/basis');
+    assert.equal(searchParams.get('contractType'), 'TRADIFI_PERPETUAL');
+    const symbol = searchParams.get('pair');
+    requests.push(symbol);
+    return tradFi.includes(symbol)
+      ? Response.json([{ pair: symbol, contractType: 'TRADIFI_PERPETUAL', basisRate: '0.0003' }])
+      : Response.json({ code: -4104, msg: 'Invalid contract type.' }, { status });
+  }
+  return { fetch, requests };
+}
+
 export function createDataPanelHost(t, kind, {
-  path = '/zh-CN/futures/BTCUSDT', storage = {}, hidden = false,
+  path = '/zh-CN/futures/BTCUSDT', storage = {}, hidden = false, contractTypes = createContractTypeFetch(),
   now = Date.UTC(2026, 8, 16, 0, 0, 0),
 } = {}) {
   assert.ok(['trading', 'cmc'].includes(kind));
@@ -139,7 +158,7 @@ export function createDataPanelHost(t, kind, {
   const clock = installDataMediaClock(t, window, now);
   const network = createDataMediaNetwork();
   const errors = [];
-  window.fetch = network.fetch;
+  window.fetch = kind === 'trading' ? network.fetch : contractTypes.fetch;
   window.GM_xmlhttpRequest = network.gmRequest;
   window.console.error = (...args) => { errors.push(args); };
   Object.defineProperty(window.document, 'hidden', { configurable: true, get: () => hidden });
@@ -166,6 +185,8 @@ export function createDataPanelHost(t, kind, {
         await new Promise(resolve => window.document.addEventListener('DOMContentLoaded', resolve, { once: true }));
       }
       new vm.Script(readFileSync(artifact, 'utf8'), { filename: fileURLToPath(artifact) }).runInContext(dom.getInternalVMContext());
+      // CMC is asked only after Binance named the contract type.
+      if (kind === 'cmc') await afterDataMediaResponseTurn();
     },
     rendered: predicate => observeDom(window, () => predicate(window.document.getElementById(panelId))),
   };

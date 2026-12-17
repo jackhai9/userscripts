@@ -229,7 +229,7 @@ export function createStrategy27EventPanel(document, chartRoot, {
     styles: { color: BINANCE_THEME.textMuted, fontSize: '13px', cursor: 'move' },
   });
   const heading = createElement(document, 'strong', {
-    text: t('Strategy 27 事件', 'Strategy 27 events'),
+    text: t('策略 27 事件', 'Strategy 27 events'),
     styles: { flex: '1', fontSize: '13px', cursor: 'move' },
   });
   const latestButton = createElement(document, 'button', {
@@ -511,7 +511,7 @@ export function createStrategy27EventPanel(document, chartRoot, {
       t = createStrategy27Translator(nextLocale);
       panel.style.setProperty('--strategy27-label-width', nextLocale === 'en' ? '88px' : '62px');
       header.title = t('拖动面板', 'Drag panel');
-      heading.textContent = t('Strategy 27 事件', 'Strategy 27 events');
+      heading.textContent = t('策略 27 事件', 'Strategy 27 events');
       latestButton.textContent = t('最新', 'Latest');
       renderCollapsed();
       recentTitle.textContent = t('最近事件', 'Recent events');

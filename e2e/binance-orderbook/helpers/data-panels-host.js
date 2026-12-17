@@ -115,6 +115,12 @@ export async function createDataPanelsFixture(context, {
       await route.fulfill({ json: { serverTime: DATA_PANEL_NOW } });
       return;
     }
+    if (url.pathname === '/futures/data/basis' && params.contractType === 'TRADIFI_PERPETUAL') {
+      // The CMC panel asks whether this is a stock or commodity contract; Binance refuses for any other.
+      assert.deepEqual(params, { pair: 'BTCUSDT', contractType: 'TRADIFI_PERPETUAL', period: '5m', limit: '1' });
+      await route.fulfill({ status: 400, json: { code: -4104, msg: 'Invalid contract type.' } });
+      return;
+    }
     const endpoint = url.pathname.split('/').at(-1);
     assert.equal(Object.hasOwn(dataset, endpoint), true, `Unmodeled fetch: ${url.pathname}`);
     if (endpoint === 'fundingRate') {

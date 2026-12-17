@@ -716,3 +716,81 @@ for (const [description, headers] of [
     expect(host.errors).toEqual([]);
   });
 }
+
+test('user can stop from the opening tab while continuous closing waits for its next round', async ({ page }) => {
+  // Given one close round is complete and the cooldown before the next one is running.
+  const host = await openPendingFirstRound(page);
+  await host.releaseSubmitResponse(3);
+  await expect(host.status).toContainText('1s 后继续');
+
+  // When the user switches the native form to opening positions.
+  await page.locator('#position-direction [data-trade-mode="OPEN"]').click();
+  await page.clock.runFor(100);
+
+  // Then the panel shows the running action's Stop instead of two disabled opening buttons.
+  await expect(host.panel.getByRole('button', { name: '阶梯开多', exact: true })).toHaveCount(0);
+
+  // When the user presses it before the cooldown ends.
+  await stopContinuousRound(page, host);
+
+  // Then the session is over and the opening actions return.
+  await expect(host.status).toHaveText('连续阶梯平空 · 已停止 · 1/1 轮 · 本轮 3/3 笔 · 累计 3 笔');
+  await expect(host.panel.getByRole('button', { name: '阶梯开多', exact: true })).toBeEnabled();
+  expect(await readSubmissions(page)).toHaveLength(3);
+  expect(host.errors).toEqual([]);
+});
+
+test('user stops continuous closing at once while its position check has no answer', async ({ page }) => {
+  // Given the next round waits for a disabled button and the position request it triggers never answers.
+  const host = await openPendingFirstRound(page);
+  const gate = await gatePositionRecheck(page, {
+    status: 200, contentType: 'application/json', body: JSON.stringify({ success: true, data: [] }),
+  });
+  await host.nativeButton.evaluate((button) => { button.disabled = true; });
+  await host.releaseSubmitResponse(3);
+  await expect.poll(async () => {
+    await page.clock.runFor(100);
+    return gate.requestCount();
+  }).toBe(1);
+
+  // When the user presses Stop.
+  await stopContinuousRound(page, host);
+
+  // Then the session ends without waiting for that request.
+  await expect(host.status).toHaveText('连续阶梯平空 · 已停止 · 1/1 轮 · 本轮 3/3 笔 · 累计 3 笔');
+  await expect(host.panel.locator('[data-ladder-stop]')).toHaveCount(0);
+  expect(await readSubmissions(page)).toHaveLength(3);
+  await gate.releaseFirst();
+  expect(host.errors).toEqual([]);
+});
+
+test('user sees an ordinary close ladder stopped when Stop arrives during the position check after a failed step', async ({ page }) => {
+  // Given the native close button stays disabled and the position check after that failure never answers.
+  await installScenarioClock(page);
+  const host = await openUserscriptScenario(page, createCancelScenario({
+    positions: [{ symbol: CURRENT_SYMBOL, side: 'SHORT', quantity: '100' }],
+    ui: { tradeMode: 'CLOSE', orderbookPrecision: '0.1' },
+  }));
+  const panel = page.locator(PANEL);
+  await page.locator('.order-entry').getByRole('button', { name: '平空', exact: true, includeHidden: true })
+    .evaluate((button) => { button.disabled = true; });
+  const held = [];
+  await page.route(POSITION_PATH, (route) => { held.push(route); });
+  await panel.getByRole('button', { name: '阶梯平空', exact: true }).click();
+  await pauseScenarioClock(page);
+  await expect.poll(async () => {
+    await page.clock.runFor(500);
+    return held.length;
+  }, { timeout: 15_000 }).toBeGreaterThan(0);
+
+  // When the user presses Stop.
+  await panel.getByRole('button', { name: '停止平空', exact: true }).click();
+  await page.clock.runFor(100);
+
+  // Then the ladder ends as stopped without an order.
+  await expect(panel.locator(STATUS)).toContainText('阶梯平空已停止');
+  await expect(panel.locator('[data-ladder-stop]')).toHaveCount(0);
+  expect(await readSubmissions(page)).toEqual([]);
+  await Promise.all(held.map(route => route.abort()));
+  expect(host.errors).toEqual([]);
+});

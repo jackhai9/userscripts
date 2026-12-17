@@ -3,7 +3,7 @@
 // @namespace    binance.orderbook.trade
 // @icon         data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2064%2064%22%3E%3Crect%20width%3D%2264%22%20height%3D%2264%22%20rx%3D%2214%22%20fill%3D%22%23f0b90b%22%2F%3E%3Ctext%20x%3D%2232%22%20y%3D%2249%22%20text-anchor%3D%22middle%22%20font-family%3D%22Arial%2C%20sans-serif%22%20font-size%3D%2242%22%20font-weight%3D%22800%22%20fill%3D%22%23111827%22%3EJ%3C%2Ftext%3E%3C%2Fsvg%3E
 // @icon64       data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2064%2064%22%3E%3Crect%20width%3D%2264%22%20height%3D%2264%22%20rx%3D%2214%22%20fill%3D%22%23f0b90b%22%2F%3E%3Ctext%20x%3D%2232%22%20y%3D%2249%22%20text-anchor%3D%22middle%22%20font-family%3D%22Arial%2C%20sans-serif%22%20font-size%3D%2242%22%20font-weight%3D%22800%22%20fill%3D%22%23111827%22%3EJ%3C%2Ftext%3E%3C%2Fsvg%3E
-// @version      2.7.310
+// @version      2.7.311
 // @author       jackhai9
 // @description  单击订单簿价格，按当前开仓/平仓 tab 自动填数量并执行下单，内置数量倍率面板
 // @match        https://www.binance.com/*/futures/*
@@ -129,6 +129,7 @@ import {
   formatPositionClosedLadderProgress,
   formatStoppedLadderProgress,
   getLadderReferenceMakerPrice,
+  releaseLadderMakers,
   recordLadderAcknowledgedMaker,
   recordLadderCancelledOrder,
   recordLadderSubmittedOrder,
@@ -175,6 +176,7 @@ import {
   isOpenLadderOpenOrdersCapacityFeedback,
   isPostOnlyMakerRejectionFeedback,
   isReduceOnlyOpenOrdersConflictFeedback,
+  readConfirmedOrderRejection,
   readConfirmedReduceOnlyRejection,
   resolveBinanceRateLimitCooldownMs,
   resolveBinanceSubmitResponseRecovery,
@@ -424,6 +426,7 @@ const hasCancellationAccountStream = installOrderSoundScope(
   const AUTOMATIC_USDT_REBALANCE_STATUS_ID = 'jh-binance-auto-rebalance-status';
   const DEPENDENCY_ALERT_ID = 'jh-binance-dependency-alert';
   const TRANSFER_WARNING_ID = 'jh-binance-transfer-warning';
+  const CANCEL_FAILURE_ID = 'jh-binance-cancel-failure';
   const USDT_REBALANCE_ACTION_ID = 'jh-binance-usdt-rebalance-action';
   const MULTIPLIER_PRESS_FEEDBACK_ATTR = 'data-jh-press-feedback';
   const ORDERBOOK_PRECISION_RECOMMENDATION_ID = 'jh-binance-orderbook-precision-recommendation';
@@ -479,10 +482,17 @@ const hasCancellationAccountStream = installOrderSoundScope(
   /** Marks a contract seen with a position, so its ladder defaults return once after it is flat. */
   const LOCAL_POSITION_SEEN_PREFIX = 'jh_binance_position_seen';
   const LADDER_SUBMIT_START_TIMEOUT_MS = 3500;
+  /**
+   * Binance's order toasts are not scoped to a contract or an order, so one about another order can appear
+   * between the click and its request. A request that starts within this time overrides the toast.
+   */
+  const LADDER_SUBMIT_FAILURE_FEEDBACK_GRACE_MS = 1000;
   // Binance can take up to 10 seconds to resolve an accepted order request.
   // Once the exact fetch is observed, keep waiting for that response instead of
   // treating the original UI-start deadline as the response deadline too.
   const LADDER_SUBMIT_RESPONSE_TIMEOUT_MS = 12000;
+  /** An accepted order reaches Binance's order list through the account stream, after its own response. */
+  const SUBMITTED_ORDER_LISTING_TIMEOUT_MS = 2000;
   /**
    * A cancellation that loses the race to a fill is rejected about when the FILLED account frame
    * arrives, in either order. Waiting this long for that frame is bounded so an unexplained
@@ -637,6 +647,14 @@ const hasCancellationAccountStream = installOrderSoundScope(
   let activeContinuousLadderRoundProgress = null;
   let activeLadderPanelContext = null;
   let cancelCurrentSymbolOpenOrdersTask = null;
+  /** A cancellation waiting for the running ladder to finish its current order: { symbol, options, resolve, promise }. */
+  let pendingLadderCancel = null;
+  /** The last cancellation that failed beside a ladder: { symbol, text }. */
+  let ladderCancelFailure = null;
+  /** Place-order requests of this page that a cancellation may still have to wait for. */
+  let recentLadderSubmissions = [];
+  /** Stop arrived after the native click and before its request, which can still leave the page. */
+  let abandonedLadderSubmission = null;
   let orderbookClicksIgnoredUntil = 0;
   let cancelCurrentSymbolOpenOrdersBlocksLadderActions = false;
   let cancelNoOrdersFeedbackActive = false;
@@ -1204,8 +1222,6 @@ const hasCancellationAccountStream = installOrderSoundScope(
     ['原挂单已撤，继续阶梯挂单', 'Previous orders cancelled; continuing ladder placement'],
     ['撤单已完成', 'Cancellation completed'],
     ['撤单已执行，但图表保存合并失败', 'Cancellation executed, but chart-save coalescing failed'],
-    ['阶梯任务运行中，请先停止阶梯挂单', 'A ladder task is running; stop it first'],
-    ['连续交易运行中，请先停止阶梯挂单', 'Continuous trading is running; stop it first'],
     ['正在读取账户再平衡计划', 'Loading account rebalance plan'],
     ['已全部平仓', 'All positions closed'],
     ['空闲', 'Idle'],
@@ -1279,6 +1295,7 @@ const hasCancellationAccountStream = installOrderSoundScope(
     ['单击下单处理中', 'A single order is in progress'],
     ['仓位确认暂未完成', 'Position confirmation is not complete yet'],
     ['币安请求头尚未就绪', 'Binance request headers are not ready'],
+    ['仓位接口仍返回持仓', 'The position API still reports an open position'],
     ['仓位确认请求频率受限', 'Position confirmation is rate-limited'],
     ['最新成交价样本状态异常', 'Latest trade price samples are in an invalid state'],
     ['确认平仓结果时交易对已变化', 'Symbol changed while confirming the close result'],
@@ -1547,6 +1564,29 @@ const hasCancellationAccountStream = installOrderSoundScope(
     if (element.title !== text) element.title = text;
   }
 
+  /** Has its own row for the same reason; it names one contract, so another contract hides it. */
+  function renderCancelFailureRow(element) {
+    if (!element) return;
+    const text = ladderCancelFailure?.symbol === getCurrentSymbol() ? ui(ladderCancelFailure.text) : '';
+    if (element.hidden !== (text === '')) element.hidden = text === '';
+    setElementText(element, text);
+    if (element.title !== text) element.title = text;
+  }
+
+  /** The cancellation that runs after a failed ladder takes over the status row, so the reason gets its own. */
+  function keepLadderFailureBesideCancel(symbol, text) {
+    if (pendingLadderCancel || cancelCurrentSymbolOpenOrdersTask) setLadderCancelFailure({ symbol, text, fromLadder: true });
+  }
+
+  function clearKeptLadderFailure() {
+    if (ladderCancelFailure?.fromLadder) setLadderCancelFailure(null);
+  }
+
+  function setLadderCancelFailure(failure) {
+    ladderCancelFailure = failure;
+    renderCancelFailureRow(document.getElementById(CANCEL_FAILURE_ID));
+  }
+
   function renderDependencyAlertRow(element) {
     if (!element) return;
     const hidden = dependencyBreaks.length === 0;
@@ -1565,6 +1605,14 @@ const hasCancellationAccountStream = installOrderSoundScope(
     automaticUsdtRebalanceStatusText = localizeKnownUiStatus(text);
     automaticUsdtRebalanceStatusTitle = localizeKnownUiStatus(title);
     renderAutomaticUsdtRebalanceStatus(document.getElementById(AUTOMATIC_USDT_REBALANCE_STATUS_ID));
+  }
+
+  /** Outcomes of an earlier flat account say nothing once it trades again; failure reasons stay. */
+  function clearFinishedAutomaticUsdtRebalanceStatus() {
+    const { completed, notRepeated, noTransfer, paused } = PANEL_COPY.automaticRebalance;
+    if ([completed, notRepeated, noTransfer, paused].includes(automaticUsdtRebalanceStatusText)) {
+      setAutomaticUsdtRebalanceStatus('');
+    }
   }
 
   function isValidMultiplier(value) {
@@ -1879,7 +1927,7 @@ const hasCancellationAccountStream = installOrderSoundScope(
   }
 
   /**
-   * @param {{kind: 'maker'} | {kind: 'taker', symbol: string, side: string, positionSide: string, quantity: string} | null} expectation
+   * @param {{kind: 'maker', symbol: string} | {kind: 'taker', symbol: string, side: string, positionSide: string, quantity: string} | null} expectation
    *   Checked against the native request body before it leaves the page; a mismatch is blocked.
    */
   function beginLadderSubmitResponseCapture(expectation = null) {
@@ -1899,12 +1947,33 @@ const hasCancellationAccountStream = installOrderSoundScope(
       expectation,
       blockedReason: null,
       clientOrderId: null,
+      requestStartedAt: null,
+      pendingResponses: 0,
+      acceptedAt: null,
+      abandonedAt: null,
     };
     return activeLadderSubmitCapture.captureId;
   }
 
-  function endLadderSubmitResponseCapture(captureId) {
-    if (activeLadderSubmitCapture?.captureId === captureId) activeLadderSubmitCapture = null;
+  function endLadderSubmitResponseCapture(captureId, { stopped = false } = {}) {
+    if (activeLadderSubmitCapture?.captureId !== captureId) return;
+    const capture = activeLadderSubmitCapture;
+    activeLadderSubmitCapture = null;
+    if (stopped && capture.requestStartedAt === null && capture.blockedReason === null) {
+      capture.abandonedAt = Date.now();
+      abandonedLadderSubmission = capture;
+    }
+  }
+
+  /** The user can place an own order meanwhile, so only a request of the stopped order's kind and contract is it. */
+  function claimAbandonedLadderSubmission(requestBody) {
+    const capture = abandonedLadderSubmission;
+    if (!capture || Date.now() - capture.abandonedAt >= LADDER_SUBMIT_START_TIMEOUT_MS) return null;
+    const check = matchPlaceOrderRequest(requestBody, capture.expectation);
+    if (!check.ok || JSON.parse(requestBody).symbol !== capture.expectation.symbol) return null;
+    abandonedLadderSubmission = null;
+    capture.clientOrderId = check.clientOrderId;
+    return capture;
   }
 
   function readLadderSubmitResponseDiagnosticHeaders(response) {
@@ -1961,6 +2030,7 @@ const hasCancellationAccountStream = installOrderSoundScope(
     }
     if (response.ok && isBinancePlaceOrderSuccessPayload(payload)) {
       capture.apiSuccesses.push({ requestUrl });
+      capture.acceptedAt = Date.now();
     }
   }
 
@@ -1996,7 +2066,69 @@ const hasCancellationAccountStream = installOrderSoundScope(
         });
       });
     capture.responseObservations.push(observation);
+    capture.requestStartedAt = Date.now();
+    capture.pendingResponses += 1;
+    recentLadderSubmissions = recentLadderSubmissions.filter((submission) => (
+      submission !== capture && (isLadderSubmissionInFlight(submission)
+        || isLadderSubmissionAwaitingList(submission) || isLadderSubmissionOutcomeUnknown(submission))
+    ));
+    recentLadderSubmissions.push(capture);
+    void observation.then(() => { capture.pendingResponses -= 1; });
     capture.resolveRequestStarted();
+  }
+
+  function isLadderSubmissionInFlight(submission) {
+    return submission.pendingResponses > 0
+      && Date.now() - submission.requestStartedAt < LADDER_SUBMIT_RESPONSE_TIMEOUT_MS;
+  }
+
+  /** Only a maker rests in the order list, and one that already ended never appears there. */
+  function isLadderSubmissionAwaitingList(submission) {
+    return submission.expectation?.kind === 'maker'
+      && submission.acceptedAt !== null
+      && Date.now() - submission.acceptedAt < SUBMITTED_ORDER_LISTING_TIMEOUT_MS
+      && !hasLadderSubmissionEnded(submission);
+  }
+
+  /** No answer, a server error or an unknown-execution code leaves open whether the order exists. */
+  function isLadderSubmissionOutcomeUnknown(submission) {
+    const { expectation, acceptedAt, requestStartedAt, responseDiagnostics, apiErrors, apiSuccesses } = submission;
+    return expectation?.kind === 'maker'
+      && acceptedAt === null
+      && Date.now() - requestStartedAt < LADDER_SUBMIT_RESPONSE_TIMEOUT_MS + SUBMITTED_ORDER_LISTING_TIMEOUT_MS
+      && !hasLadderSubmissionEnded(submission)
+      && readConfirmedOrderRejection({ settled: true, diagnostics: responseDiagnostics, apiErrors }, apiSuccesses) === null
+      && resolveBinanceSubmitResponseRecovery(responseDiagnostics, apiErrors)?.kind !== 'rate_limited';
+  }
+
+  function hasLadderSubmissionEnded(submission) {
+    return recentTerminalOrders.some((order) => order.c === submission.clientOrderId);
+  }
+
+  function getSubmissionsAwaitingList(symbol) {
+    return recentLadderSubmissions.filter((submission) => (
+      submission.expectation?.symbol === symbol && isLadderSubmissionAwaitingList(submission)
+    ));
+  }
+
+  function isSubmittedOrderAwaitingList(symbol) {
+    return getSubmissionsAwaitingList(symbol).length > 0;
+  }
+
+  /** Stop ends a ladder without its last response; an order accepted later would outlive the cancellation. */
+  function waitForLadderSubmissionsInFlight() {
+    const unstarted = abandonedLadderSubmission;
+    const startWaitMs = unstarted ? LADDER_SUBMIT_START_TIMEOUT_MS - (Date.now() - unstarted.abandonedAt) : 0;
+    if (startWaitMs <= 0 && !recentLadderSubmissions.some(isLadderSubmissionInFlight)) return null;
+    const waitForResponses = () => Promise.all(
+      recentLadderSubmissions.filter(isLadderSubmissionInFlight).map((submission) => Promise.race([
+        Promise.all(submission.responseObservations),
+        delay(LADDER_SUBMIT_RESPONSE_TIMEOUT_MS - (Date.now() - submission.requestStartedAt)),
+      ])),
+    );
+    return startWaitMs > 0
+      ? Promise.race([unstarted.requestStarted, delay(startWaitMs)]).then(waitForResponses)
+      : waitForResponses();
   }
 
   function cacheBncHeaders(snapshot) {
@@ -2164,6 +2296,9 @@ const hasCancellationAccountStream = installOrderSoundScope(
       }
       if (shouldObserveResponse) {
         trackLadderSubmitResponse(request, capture, requestUrl);
+      } else if (getFetchRequestMethod(args) === 'POST' && isBinancePlaceOrderRequestUrl(requestUrl)) {
+        const late = claimAbandonedLadderSubmission(requestBody);
+        if (late) trackLadderSubmitResponse(request, late, requestUrl);
       }
       return request;
     };
@@ -3144,7 +3279,7 @@ const hasCancellationAccountStream = installOrderSoundScope(
     if (getActiveTradeMode() !== 'CLOSE') {
       throw new Error('确认平仓结果时下单模式已变化');
     }
-    if (!await waitForBncHeaders(context.symbol)) {
+    if (!await waitForPromiseOrAbort(waitForBncHeaders(context.symbol), abortSignal)) {
       const error = createContinuousRecoverableLadderError(
         'position_state_not_ready',
         '确认平仓结果时币安请求头尚未就绪',
@@ -3154,11 +3289,12 @@ const hasCancellationAccountStream = installOrderSoundScope(
     }
     let state;
     try {
-      state = await fetchCurrentSymbolPositionSideState(
+      state = await waitForPromiseOrAbort(fetchCurrentSymbolPositionSideState(
         context.symbol,
         context.spec.side,
-      );
+      ), abortSignal);
     } catch (error) {
+      throwIfAborted(abortSignal);
       if (
         error?.name === 'PositionPayloadContractError'
         || [401, 403].includes(error?.httpStatus)
@@ -3337,7 +3473,7 @@ const hasCancellationAccountStream = installOrderSoundScope(
         );
       }
       if (spec.mode === 'CLOSE') {
-        await throwIfClosePositionCompleted({ spec, symbol: startSymbol });
+        await throwIfClosePositionCompleted({ spec, symbol: startSymbol }, abortSignal);
         const error = createContinuousRecoverableLadderError(
           'position_quantity_not_ready',
           '当前方向暂无可平数量',
@@ -3523,6 +3659,16 @@ const hasCancellationAccountStream = installOrderSoundScope(
     error.binanceCode = apiError.code;
     error.ladderFailureKind = 'max_open_orders';
     error.safeNoSubmit = true;
+    return error;
+  }
+
+  function createLadderExchangeRejectionError(apiError) {
+    const parts = [localizedText('交易所拒单', 'Order rejected by the exchange')];
+    if (apiError.message) parts.push(apiError.message);
+    parts.push(localizedText(`错误码 ${apiError.code}`, `Error code ${apiError.code}`));
+    const message = combineLocalizedText(parts, ' · ');
+    const error = new Error(formatLocalizedText(message, 'zh-CN'));
+    error.localizedText = message;
     return error;
   }
 
@@ -3830,11 +3976,14 @@ const hasCancellationAccountStream = installOrderSoundScope(
 
     return new Promise((resolve) => {
       let settled = false;
+      let failureTimer = 0;
+      let seenFailure = null;
       const finish = (result) => {
         if (settled) return;
         settled = true;
         observer.disconnect();
         window.clearTimeout(timer);
+        window.clearTimeout(failureTimer);
         resolve(result);
       };
       const readFailure = () => {
@@ -3848,19 +3997,20 @@ const hasCancellationAccountStream = installOrderSoundScope(
           ? { status: 'failure', message: acknowledgement.message }
           : null;
       };
-      const observer = new MutationObserver(() => {
-        const failure = readFailure();
-        if (failure) finish(failure);
-      });
-      const timer = window.setTimeout(() => finish({ status: 'timeout' }), timeoutMs);
+      const observeFailure = () => {
+        if (seenFailure) return;
+        seenFailure = readFailure();
+        if (seenFailure) failureTimer = window.setTimeout(() => finish(seenFailure), LADDER_SUBMIT_FAILURE_FEEDBACK_GRACE_MS);
+      };
+      const observer = new MutationObserver(observeFailure);
+      const timer = window.setTimeout(() => finish(seenFailure ?? { status: 'timeout' }), timeoutMs);
       observer.observe(document.body, {
         subtree: true,
         childList: true,
         characterData: true,
       });
       capture.requestStarted.then(() => finish({ status: 'request_started' }));
-      const failure = readFailure();
-      if (failure) finish(failure);
+      observeFailure();
     });
   }
 
@@ -4000,6 +4150,8 @@ const hasCancellationAccountStream = installOrderSoundScope(
         : `错误码 ${capturedCodes.join(', ')}`;
       throw new Error(`${failureActivity.message}（${diagnostic}）`);
     }
+    const rejection = readConfirmedOrderRejection(responseObservation, capturedApiSuccesses);
+    if (rejection) throw createLadderExchangeRejectionError(rejection);
     if (capturedApiSuccesses.length === 1) return;
 
     const responseDiagnostic = responseObservation.diagnostics.length === 0
@@ -4346,7 +4498,7 @@ const hasCancellationAccountStream = installOrderSoundScope(
           acknowledgementError = error;
         }
       } finally {
-        endLadderSubmitResponseCapture(submitCaptureId);
+        endLadderSubmitResponseCapture(submitCaptureId, { stopped: abortSignal?.aborted === true });
       }
       throwIfOrderRequestBlocked(submitCapture, acknowledgementError);
       const recordPlacedTaker = () => {
@@ -4506,6 +4658,14 @@ const hasCancellationAccountStream = installOrderSoundScope(
     while (done < plan.orders.length) {
       throwIfAborted(abortSignal);
       if (ladderStopRequested) break;
+      if (pendingLadderCancel) {
+        // The previous order is settled and the next one not started.
+        await pauseLadderForPendingCancel(progress, abortSignal);
+        previousAcknowledgedInputs = null;
+        // The book moved while the ladder was paused.
+        refreshBeforeMaker = true;
+        continue;
+      }
       if (takerBudget?.remaining > 0) {
         let takerResult;
         try {
@@ -4602,7 +4762,7 @@ const hasCancellationAccountStream = installOrderSoundScope(
 
         if (!CFG.SAFE_MODE) {
           const previousFeedback = takeOrderFeedbackSnapshot();
-          const submitCaptureId = beginLadderSubmitResponseCapture({ kind: 'maker' });
+          const submitCaptureId = beginLadderSubmitResponseCapture({ kind: 'maker', symbol: plan.symbol });
           const submitCapture = activeLadderSubmitCapture;
           let chartSubmitCapture = null;
           try {
@@ -4639,7 +4799,7 @@ const hasCancellationAccountStream = installOrderSoundScope(
             throwIfOrderRequestBlocked(submitCapture, null);
             acknowledgedClientOrderId = submitCapture.clientOrderId;
           } finally {
-            endLadderSubmitResponseCapture(submitCaptureId);
+            endLadderSubmitResponseCapture(submitCaptureId, { stopped: abortSignal?.aborted === true });
             if (chartSubmitCapture) {
               try {
                 await options.chartSaveController.completeSubmitCapture(chartSubmitCapture);
@@ -4722,13 +4882,12 @@ const hasCancellationAccountStream = installOrderSoundScope(
         mode, ...(wait ? (signal ? { signal } : {}) : { ifAvailable: true }),
       }, async (lock) => {
         if (!lock) {
-          if (reportUnavailable) {
-            const ownRebalance = ownExclusiveAccountOperationRequests > (exclusive ? 1 : 0);
-            setLadderStatus(ownRebalance
-              ? PANEL_COPY.automaticRebalance.accountBusyThisTab
-              : PANEL_COPY.automaticRebalance.accountBusy);
-          }
-          return { status: 'not_started' };
+          const ownRebalance = ownExclusiveAccountOperationRequests > (exclusive ? 1 : 0);
+          const message = ownRebalance
+            ? PANEL_COPY.automaticRebalance.accountBusyThisTab
+            : PANEL_COPY.automaticRebalance.accountBusy;
+          if (reportUnavailable) setLadderStatus(message);
+          return { status: 'not_started', message };
         }
         return operation();
       });
@@ -4836,6 +4995,7 @@ const hasCancellationAccountStream = installOrderSoundScope(
     let accountLockAcquired = continuousSession;
     if (continuousSession) invalidateUsdtRebalanceEligibility();
     ladderAbortController = abortController;
+    clearKeptLadderFailure();
     activeLadderActionType = actionType;
     if (continuousSession) activeContinuousLadderRoundProgress = progress;
     activeLadderPanelContext = {
@@ -5010,6 +5170,12 @@ const hasCancellationAccountStream = installOrderSoundScope(
                 progress: snapshotLadderProgress(progress),
               };
             }
+            if (isLadderStoppedError(positionError)) {
+              if (!continuousSession && isCurrentObservedSymbol(actionSymbol)) {
+                setLadderStatus(formatStoppedLadderProgress(spec.statusLabel, progress));
+              }
+              return { status: 'stopped', progress: snapshotLadderProgress(progress) };
+            }
             err('安全失败后确认当前方向持仓失败:', positionError);
           }
         }
@@ -5039,7 +5205,10 @@ const hasCancellationAccountStream = installOrderSoundScope(
             progress,
           )
           : failureText;
-        if (!continuousSession) setLadderStatus(failureText, failureTitle);
+        if (!continuousSession) {
+          setLadderStatus(failureText, failureTitle);
+          keepLadderFailureBesideCancel(actionSymbol, failureText);
+        }
         return {
           status: 'failed',
           error: e,
@@ -5057,6 +5226,8 @@ const hasCancellationAccountStream = installOrderSoundScope(
         activeLadderActionType = null;
         activeLadderPanelContext = null;
         ladderStopRequested = false;
+        // A cancellation clicked during the last order, or before a stop or failure, still runs.
+        if (pendingLadderCancel) void startPendingLadderCancel();
         if (!continuousSession) restartUsdtRebalanceEligibilityAfterTradingAction(accountLockAcquired);
         scheduleRenderPanel();
       });
@@ -5068,6 +5239,7 @@ const hasCancellationAccountStream = installOrderSoundScope(
     actionType,
     actionSymbol,
     positionCheckState,
+    abortSignal,
   ) {
     const spec = getLadderActionSpec(actionType);
     if (!spec || spec.mode !== 'CLOSE') {
@@ -5103,10 +5275,10 @@ const hasCancellationAccountStream = installOrderSoundScope(
       ) {
         positionCheckState.checkedAt = now;
         try {
-          await throwIfClosePositionCompleted({ spec, symbol: actionSymbol });
+          await throwIfClosePositionCompleted({ spec, symbol: actionSymbol }, abortSignal);
           positionCheckState.retryAt = 0;
         } catch (error) {
-          if (isClosePositionCompletedError(error)) throw error;
+          if (isClosePositionCompletedError(error) || isLadderStoppedError(error)) throw error;
           const recovery = resolveContinuousLadderRecovery(error);
           if (!recovery) throw error;
           positionCheckState.retryAt = Date.now() + recovery.cooldownMs;
@@ -5201,6 +5373,7 @@ const hasCancellationAccountStream = installOrderSoundScope(
     const positionCheckState = { checkedAt: Date.now(), retryAt: 0 };
     let chartSaveCoalescer = null;
     continuousLadderAbortController = abortController;
+    clearKeptLadderFailure();
     continuousChartSaveController = chartSaveCoalescer;
     activeContinuousLadderActionType = actionType;
     activeContinuousLadderProgress = continuousProgress;
@@ -5262,6 +5435,11 @@ const hasCancellationAccountStream = installOrderSoundScope(
               outcome.reason || null,
               outcome.titleReason || outcome.reason || null,
             );
+            if (outcome.status === 'failed') {
+              keepLadderFailureBesideCancel(actionSymbol, formatContinuousLadderProgress(
+                spec.statusLabel, 'failed', continuousProgress, outcome.reason,
+              ));
+            }
             return outcome;
           }
           if (!recovery) {
@@ -5276,6 +5454,7 @@ const hasCancellationAccountStream = installOrderSoundScope(
                 actionType,
                 actionSymbol,
                 positionCheckState,
+                abortController.signal,
               );
             } catch (error) {
               if (isClosePositionCompletedError(error)) {
@@ -5336,6 +5515,10 @@ const hasCancellationAccountStream = installOrderSoundScope(
           localizeKnownUiStatus(e?.localizedText || e?.message || localizedText('未知错误', 'Unknown error')),
           localizeKnownUiStatus(e?.localizedStatusTitle || e?.statusTitle || e?.localizedText || e?.message || localizedText('未知错误', 'Unknown error')),
         );
+        keepLadderFailureBesideCancel(actionSymbol, formatContinuousLadderProgress(
+          spec.statusLabel, 'failed', continuousProgress,
+          localizeKnownUiStatus(e?.localizedText || e?.message || localizedText('未知错误', 'Unknown error')),
+        ));
         return { status: 'failed', error: e };
       })
       .finally(() => {
@@ -5622,6 +5805,8 @@ const hasCancellationAccountStream = installOrderSoundScope(
       }
       const currentRoot = getActiveOpenOrdersScope();
       const cancelAllButton = findCurrentSymbolCancelAllButton(currentRoot);
+      // An empty list proves nothing while an accepted order has yet to reach it.
+      if (!final && !cancelAllButton && isSubmittedOrderAwaitingList(symbol)) return null;
       const filterChecked = getCheckboxCheckedState(findHideOtherSymbolCheckbox(currentRoot));
       // The empty text can show while the list still loads; only the native list's committed
       // empty state proves this symbol has no Basic orders.
@@ -5651,7 +5836,10 @@ const hasCancellationAccountStream = installOrderSoundScope(
       return final ? { hasOrders: null, cancelAllButton: null } : null;
     };
 
-    const evidence = await waitForAccountOrdersState(readEvidence, 1600);
+    const evidence = await waitForAccountOrdersState(
+      readEvidence,
+      isSubmittedOrderAwaitingList(symbol) ? SUBMITTED_ORDER_LISTING_TIMEOUT_MS : 1600,
+    );
     return evidence || readEvidence({ final: true });
   }
 
@@ -6748,10 +6936,35 @@ const hasCancellationAccountStream = installOrderSoundScope(
       setLadderStatus(message);
       return { ok: false, status: 'symbol_changing', message };
     }
-    if (getOpenOrdersTabCount() === 0) {
-      setLadderStatus(localizedText("当前交易对无挂单", "No open orders for this symbol"));
-      return { ok: true, status: 'no_orders' };
+    const unlistedSubmissions = getSubmissionsAwaitingList(symbol);
+    const unknownSubmissions = recentLadderSubmissions.filter((submission) => (
+      submission.expectation?.symbol === symbol && isLadderSubmissionOutcomeUnknown(submission)
+    ));
+    /** "No orders" needs every order sent just before to have been refused or to have ended. */
+    const concludeNoOrders = () => {
+      if ([...unlistedSubmissions, ...unknownSubmissions].every(hasLadderSubmissionEnded)) {
+        setLadderStatus(localizedText("当前交易对无挂单", "No open orders for this symbol"));
+        return { ok: true, status: 'no_orders' };
+      }
+      const message = localizedText(
+        '刚提交的订单未出现在当前委托，结果未确认，请核对当前委托和历史成交',
+        'A just-submitted order is not listed; outcome unconfirmed; check Open Orders and Trade History',
+      );
+      setLadderStatus(message);
+      return { ok: false, status: 'list_not_confirmed', message };
+    };
+    if (getOpenOrdersTabCount() === 0 && unlistedSubmissions.length > 0) {
+      await waitForAccountOrdersState(
+        () => getOpenOrdersTabCount() !== 0 || !isSubmittedOrderAwaitingList(symbol),
+        SUBMITTED_ORDER_LISTING_TIMEOUT_MS,
+      );
+      if (!isCurrentObservedSymbol(symbol)) {
+        const message = '读取挂单时交易对已变化';
+        setLadderStatus(message);
+        return { ok: false, status: 'symbol_changed', message };
+      }
     }
+    if (getOpenOrdersTabCount() === 0) return concludeNoOrders();
 
     const previousAccountOrdersTabIdentity = getAccountOrdersTabIdentity(findSelectedAccountOrdersTab());
     let openOrdersScope = null;
@@ -6767,6 +6980,7 @@ const hasCancellationAccountStream = installOrderSoundScope(
         }
         const target = findBinanceTradingViewTarget(document);
         if (!target) throw new Error('未找到图表保存接口');
+        continuousChartSaveController?.releaseSaveChart();
         chartRemovalSaveController = createTradingViewRemovalSaveController(
           target.tradingViewApi,
         );
@@ -6845,10 +7059,7 @@ const hasCancellationAccountStream = installOrderSoundScope(
         setLadderStatus(message);
         return { ok: false, status: 'list_not_confirmed', message };
       }
-      if (!openOrdersEvidence.hasOrders) {
-        setLadderStatus(localizedText("当前交易对无挂单", "No open orders for this symbol"));
-        return { ok: true, status: 'no_orders' };
-      }
+      if (!openOrdersEvidence.hasOrders) return concludeNoOrders();
 
       let cancelAllButton = openOrdersEvidence.cancelAllButton;
       if (!cancelAllButton) {
@@ -7073,7 +7284,56 @@ const hasCancellationAccountStream = installOrderSoundScope(
       setLadderStatus(message);
       return { ok: false, status: 'symbol_changing', message };
     }
-    return withAccountOperationLock('shared', () => runCancelWithAccountLock(symbol, options));
+    setLadderCancelFailure(null);
+    let failure = null;
+    try {
+      const result = await withAccountOperationLock('shared', () => runCancelWithAccountLock(symbol, options));
+      if (!result.ok && result.status !== 'cancelled') failure = result.message;
+      return result;
+    } catch (error) {
+      failure = error.message;
+      throw error;
+    } finally {
+      // Without a ladder the status row keeps the reason; ladder progress would replace it at once.
+      if (failure !== null && (ladderTask || continuousLadderTask)) {
+        setLadderCancelFailure({
+          symbol,
+          text: combineLocalizedText([PANEL_COPY.cancelBesideLadderFailed, localizeKnownUiStatus(failure)], '：'),
+        });
+      }
+    }
+  }
+
+  /**
+   * A ladder and a cancellation operate the same native order list and dialogs, so a cancellation clicked
+   * while an order is being placed waits for that order; the ladder then pauses until it ends.
+   */
+  function queueLadderCancel(symbol, options) {
+    pendingLadderCancel = { symbol, options, ...Promise.withResolvers() };
+    scheduleRenderPanel();
+    return pendingLadderCancel.promise;
+  }
+
+  function startPendingLadderCancel() {
+    const { symbol, options, resolve } = pendingLadderCancel;
+    pendingLadderCancel = null;
+    const task = runCancelTask(symbol, options);
+    resolve(task);
+    return task;
+  }
+
+  /**
+   * The caller has nothing in flight, so the cancellation has the page to itself. Its own click reports a
+   * failure; the ladder continues either way. Returns whether the contract's orders are gone.
+   */
+  async function pauseLadderForPendingCancel(progress, abortSignal) {
+    const cancellation = await waitForPromiseOrAbort(
+      startPendingLadderCancel().catch(() => null),
+      abortSignal,
+    );
+    const cleared = cancellation?.status === 'cleared';
+    if (cleared) releaseLadderMakers(progress);
+    return cleared;
   }
 
   async function runCancelWithAccountLock(symbol, options = null) {
@@ -7081,20 +7341,20 @@ const hasCancellationAccountStream = installOrderSoundScope(
     if (singleOrderTask) {
       return { ok: false, status: 'single_order_running', message: '单击下单处理中' };
     }
-    if (ladderTask) {
-      const message = '阶梯任务运行中，请先停止阶梯挂单';
-      setLadderStatus(message);
-      return { ok: false, status: 'ladder_running', message };
-    }
-    if (continuousLadderTask) {
-      const message = '连续交易运行中，请先停止阶梯挂单';
-      setLadderStatus(message);
-      return { ok: false, status: 'ladder_running', message };
-    }
+    if (pendingLadderCancel) return pendingLadderCancel.promise;
+    if (ladderTask) return queueLadderCancel(symbol, options);
+    // Between two continuous rounds nothing is in flight, and the next round waits for this task.
+    return runCancelTask(symbol, options);
+  }
+
+  async function runCancelTask(symbol, options) {
     clearCancelNoOrdersFeedback();
     cancelCurrentSymbolOpenOrdersBlocksLadderActions = false;
     invalidateUsdtRebalanceEligibility();
-    const task = runCancelCurrentSymbolOpenOrders(symbol, options);
+    const submissions = waitForLadderSubmissionsInFlight();
+    const task = submissions
+      ? submissions.then(() => runCancelCurrentSymbolOpenOrders(symbol, options))
+      : runCancelCurrentSymbolOpenOrders(symbol, options);
     cancelCurrentSymbolOpenOrdersTask = task;
     scheduleRenderPanel();
     try {
@@ -7105,7 +7365,8 @@ const hasCancellationAccountStream = installOrderSoundScope(
       if (cancelCurrentSymbolOpenOrdersTask === task) {
         cancelCurrentSymbolOpenOrdersTask = null;
         cancelCurrentSymbolOpenOrdersBlocksLadderActions = false;
-        restartUsdtRebalanceEligibilityFromCurrentAccountState();
+        // A paused ladder restarts the window itself when it ends.
+        if (!ladderTask && !continuousLadderTask) restartUsdtRebalanceEligibilityFromCurrentAccountState();
       }
       scheduleRenderPanel();
     }
@@ -7596,12 +7857,19 @@ const hasCancellationAccountStream = installOrderSoundScope(
         },
       ),
       waitForRecovery: async (plan) => {
+        let ordersCleared = false;
+        const runPendingCancel = async () => {
+          if (!pendingLadderCancel) return;
+          if (await pauseLadderForPendingCancel(progress, abortSignal)) ordersCleared = true;
+        };
+        await runPendingCancel();
         let nextPositionCheckAt = Date.now() + CONTINUOUS_LADDER_RECOVERY_COOLDOWN_MS;
         await waitForContinuousLadderNextRound({
           signal: abortSignal,
           delay,
           cooldownMs: CONTINUOUS_LADDER_RECOVERY_COOLDOWN_MS,
           readReadiness: async () => {
+            await runPendingCancel();
             assertLadderExecutionContext(plan);
             const button = plan.spec.buttonGetter();
             const ready = isCloseSnapshotReady(plan.symbol)
@@ -7622,6 +7890,7 @@ const hasCancellationAccountStream = installOrderSoundScope(
             setExecutionStatus(combineLocalizedText([plan.spec.statusLabel, detail], ' · '), detail);
           },
         });
+        return { ordersCleared };
       },
     });
     if (result.status === 'position_closed') throw createClosePositionCompletedError();
@@ -7696,7 +7965,7 @@ const hasCancellationAccountStream = installOrderSoundScope(
       try {
         await throwIfClosePositionCompleted(plan, abortSignal);
       } catch (positionError) {
-        if (isClosePositionCompletedError(positionError)) throw positionError;
+        if (isClosePositionCompletedError(positionError) || isLadderStoppedError(positionError)) throw positionError;
         err('替换挂单失败后确认当前方向持仓失败:', positionError);
       }
     }
@@ -8724,6 +8993,13 @@ const hasCancellationAccountStream = installOrderSoundScope(
     if (hadPendingTimer || wasEligible || resetFlatStatus) scheduleRenderPanel();
   }
 
+  /** Marks a check that may pass a few seconds later although the account counters will not change again. */
+  function createUsdtRebalanceNotSettledError(message) {
+    const error = new Error(message);
+    error.name = 'UsdtRebalanceNotSettledError';
+    return error;
+  }
+
   async function confirmUsdtRebalanceEligibility(epoch) {
     if (epoch !== usdtRebalanceEligibilityEpoch || document.hidden || !isFuturesTradingPage()) return false;
     if (readAccountPositionCount() !== 0 || getOpenOrdersTabCount() !== 0) return false;
@@ -8731,10 +9007,14 @@ const hasCancellationAccountStream = installOrderSoundScope(
       return false;
     }
     const symbol = getCurrentSymbol();
-    if (!symbol || !await waitForBncHeaders(symbol)) return false;
+    if (!symbol) return false;
+    const headersReady = await waitForBncHeaders(symbol);
+    if (epoch !== usdtRebalanceEligibilityEpoch) return false;
+    if (!headersReady) throw createUsdtRebalanceNotSettledError('币安请求头尚未就绪');
     const positionState = resolveAllFuturesPositionStatus(await fetchCurrentPositionsPayload());
     if (epoch !== usdtRebalanceEligibilityEpoch) return false;
-    if (positionState.status !== 'flat') return false;
+    // The native counter can reach zero before the position API does, and no later counter change would recheck it.
+    if (positionState.status !== 'flat') throw createUsdtRebalanceNotSettledError('仓位接口仍返回持仓');
     assertUsdtRebalanceLocalState({ epoch });
     assertNoScriptTradingTask();
     usdtRebalanceEligible = true;
@@ -8756,8 +9036,9 @@ const hasCancellationAccountStream = installOrderSoundScope(
 
   /**
    * The only abort inside the qualification check is the position request's own 5-second timeout. A
-   * single slow response retries once after USDT_REBALANCE_TIMEOUT_RETRY_MS on the same timer, so any
-   * account change in between cancels it; a second timeout is reported as a failed check.
+   * single slow response, missing request headers or a position API that lags behind the account counters
+   * retries once after USDT_REBALANCE_TIMEOUT_RETRY_MS on the same timer, so any account change in between
+   * cancels it; a second such result is reported as a failed check.
    */
   function runUsdtRebalanceEligibilityCheck(epoch, { retried }) {
     usdtRebalanceEligibilityTimer = 0;
@@ -8769,8 +9050,8 @@ const hasCancellationAccountStream = installOrderSoundScope(
         // A newer qualification window owns the status; a late failure of this one is not shown.
         if (epoch !== usdtRebalanceEligibilityEpoch) return false;
         const timedOut = error?.name === 'AbortError';
-        if (timedOut && !retried) {
-          setAutomaticUsdtRebalanceStatus(PANEL_COPY.automaticRebalance.retryingAfterTimeout, undefined, true);
+        if ((timedOut || error?.name === 'UsdtRebalanceNotSettledError') && !retried) {
+          if (timedOut) setAutomaticUsdtRebalanceStatus(PANEL_COPY.automaticRebalance.retryingAfterTimeout, undefined, true);
           usdtRebalanceEligibilityTimer = window.setTimeout(
             () => runUsdtRebalanceEligibilityCheck(epoch, { retried: true }),
             USDT_REBALANCE_TIMEOUT_RETRY_MS,
@@ -8795,6 +9076,7 @@ const hasCancellationAccountStream = installOrderSoundScope(
       return;
     }
     invalidateUsdtRebalanceEligibility();
+    if (positionCount > 0 || openOrdersCount > 0) clearFinishedAutomaticUsdtRebalanceStatus();
     if (positionCount > 0 || openOrdersCount > 0) queueAutomaticUsdtRebalanceActivityObservation();
   }
 
@@ -9291,6 +9573,8 @@ const hasCancellationAccountStream = installOrderSoundScope(
         actionButtons: activeStopButtons,
       };
     }
+    // Between continuous rounds the page can already show the other mode; its Stop must stay reachable.
+    const otherModeRunning = !!activeActionType && !activeActionType.startsWith(`${tradeMode}_`);
     if (tradeMode === 'OPEN') {
       return {
         optionRows: [
@@ -9298,7 +9582,7 @@ const hasCancellationAccountStream = installOrderSoundScope(
           ladderOptionRow(PANEL_COPY.field.orderCount, PANEL_COPY.tooltip.orderCount, LADDER_LEVEL_OPTIONS, getLadderLevels(tradeMode, symbol, precision), 'levels', ''),
           ladderOptionRow(PANEL_COPY.field.interval, PANEL_COPY.tooltip.interval, LADDER_STEP_OPTIONS, getLadderStep(tradeMode, symbol, precision), 'step', ''),
         ],
-        actionButtons: [
+        actionButtons: otherModeRunning ? activeStopButtons : [
           ladderExecutionButton('OPEN_LONG', PANEL_COPY.action.openLong, 'BUY', actionDisabled),
           ladderExecutionButton('OPEN_SHORT', PANEL_COPY.action.openShort, 'SELL', actionDisabled),
         ],
@@ -9321,7 +9605,7 @@ const hasCancellationAccountStream = installOrderSoundScope(
         ladderOptionRow(PANEL_COPY.field.orderCount, PANEL_COPY.tooltip.orderCount, LADDER_LEVEL_OPTIONS, getLadderLevels(tradeMode, symbol, precision), 'levels', ''),
         ladderOptionRow(PANEL_COPY.field.interval, PANEL_COPY.tooltip.interval, LADDER_STEP_OPTIONS, getLadderStep(tradeMode, symbol, precision), 'step', ''),
       ],
-      actionButtons: [
+      actionButtons: otherModeRunning ? activeStopButtons : [
         ladderExecutionButton(
           'CLOSE_LONG',
           PANEL_COPY.action.closeLong,
@@ -9348,11 +9632,10 @@ const hasCancellationAccountStream = installOrderSoundScope(
     const symbol = activeLadderPanelContext?.symbol || getCurrentSymbol();
     const precision = activeLadderPanelContext?.precision || readCurrentOrderbookPrecisionValue();
     if (body) {
-      const ladderRunning = !!ladderTask || !!continuousLadderTask;
       const singleOrderRunning = !!singleOrderTask;
-      const cancelRunning = !!cancelCurrentSymbolOpenOrdersTask;
+      const cancelRunning = !!cancelCurrentSymbolOpenOrdersTask || !!pendingLadderCancel;
       const cancelPresentation = resolveCancelSymbolButtonPresentation({
-        ladderRunning: ladderRunning || singleOrderRunning,
+        singleOrderRunning,
         cancelRunning,
         noOrdersFeedback: cancelNoOrdersFeedbackActive,
       });
@@ -9388,6 +9671,9 @@ const hasCancellationAccountStream = installOrderSoundScope(
     }
     if (statusRow) {
       if (statusRow.style.visibility !== 'visible') statusRow.style.visibility = 'visible';
+      // Continuous progress alternates between one and two lines; a fixed height keeps the page from moving.
+      const minHeight = continuousLadderTask ? '36px' : '18px';
+      if (statusRow.style.minHeight !== minHeight) statusRow.style.minHeight = minHeight;
     }
     if (status) {
       const renderedText = ui(ladderStatusText);
@@ -9397,6 +9683,7 @@ const hasCancellationAccountStream = installOrderSoundScope(
     }
     renderAutomaticUsdtRebalanceStatus(panel.querySelector(`#${AUTOMATIC_USDT_REBALANCE_STATUS_ID}`));
     renderTransferWarningRow(panel.querySelector(`#${TRANSFER_WARNING_ID}`));
+    renderCancelFailureRow(panel.querySelector(`#${CANCEL_FAILURE_ID}`));
     renderDependencyAlertRow(panel.querySelector(`#${DEPENDENCY_ALERT_ID}`));
     if (rebalanceButton) {
       const shouldShow = usdtRebalanceEligible || Boolean(usdtRebalanceTask);
@@ -9797,12 +10084,13 @@ const hasCancellationAccountStream = installOrderSoundScope(
       '</div>',
       `<div id="${LADDER_BODY_ID}"></div>`,
       '</div>',
-      `<div id="${LADDER_STATUS_ROW_ID}" style="display:flex;align-items:center;height:18px;margin-top:6px;visibility:visible;color:${MUTED_TEXT_COLOR};font-size:13px;line-height:18px;white-space:nowrap;overflow:hidden;">`,
-      `<span id="${LADDER_STATUS_ID}" title="${initialStatus}" style="flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;">${initialStatus}</span>`,
+      `<div id="${LADDER_STATUS_ROW_ID}" style="display:flex;align-items:flex-start;min-height:18px;margin-top:6px;visibility:visible;color:${MUTED_TEXT_COLOR};font-size:13px;line-height:18px;overflow:hidden;">`,
+      `<span id="${LADDER_STATUS_ID}" title="${initialStatus}" style="flex:1 1 auto;min-width:0;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden;overflow-wrap:anywhere;">${initialStatus}</span>`,
       `<button id="${USDT_REBALANCE_ACTION_ID}" type="button" data-usdt-rebalance="true" hidden title="${ui(USDT_REBALANCE_COPY.tooltip)}" style="flex:0 0 auto;height:18px;margin-left:8px;padding:0;border:0;background:transparent;color:var(--color-PrimaryYellow);font-size:13px;font-weight:500;line-height:18px;cursor:pointer;">${ui(PANEL_COPY.action.accountRebalance)}</button>`,
       '</div>',
       `<div id="${AUTOMATIC_USDT_REBALANCE_STATUS_ID}" hidden style="height:18px;margin-top:6px;color:${MUTED_TEXT_COLOR};font-size:13px;line-height:18px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;"></div>`,
       `<div id="${TRANSFER_WARNING_ID}" role="alert" hidden style="height:18px;margin-top:6px;color:${INPUT_ERROR_COLOR};font-size:13px;font-weight:500;line-height:18px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;"></div>`,
+      `<div id="${CANCEL_FAILURE_ID}" role="alert" hidden style="height:18px;margin-top:6px;color:${INPUT_ERROR_COLOR};font-size:13px;font-weight:500;line-height:18px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;"></div>`,
       `<div id="${DEPENDENCY_ALERT_ID}" role="alert" hidden style="height:18px;margin-top:6px;color:${INPUT_ERROR_COLOR};font-size:13px;font-weight:500;line-height:18px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;cursor:help;"></div>`,
     ].join('');
     panelPositionInvalidated = true;
@@ -10733,6 +11021,10 @@ const hasCancellationAccountStream = installOrderSoundScope(
     if (!symbol || symbol === lastObservedSymbol) return;
     lastObservedSymbol = symbol;
     clearSymbolOwnedRuntimeState(symbol);
+    // The last result belongs to the contract the user left; a running task still reports its own end.
+    if (!ladderTask && !continuousLadderTask && !singleOrderTask && !cancelCurrentSymbolOpenOrdersTask && !usdtRebalanceTask) {
+      setLadderStatus(usdtRebalanceEligible ? PANEL_COPY.state.allPositionsClosed : PANEL_COPY.state.idle);
+    }
     scheduleRenderPanel();
     queueAutoOpenLeveragePositionCheck('symbol_change');
   }

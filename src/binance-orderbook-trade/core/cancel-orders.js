@@ -162,15 +162,15 @@ export function shouldContinueOpenOrdersClearObservation({
 }
 
 export function resolveCancelSymbolButtonPresentation({
-  ladderRunning,
+  singleOrderRunning,
   cancelRunning,
   noOrdersFeedback,
 }) {
   return {
-    disabled: Boolean(ladderRunning || cancelRunning),
+    disabled: Boolean(singleOrderRunning || cancelRunning),
     label: cancelRunning
       ? PANEL_COPY.action.cancelRunning
-      : noOrdersFeedback && !ladderRunning
+      : noOrdersFeedback && !singleOrderRunning
         ? PANEL_COPY.action.noOrders
         : PANEL_COPY.action.cancel,
   };

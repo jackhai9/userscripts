@@ -3,7 +3,7 @@
 // @namespace    binance.strategy27.events
 // @icon         data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2064%2064%22%3E%3Crect%20width%3D%2264%22%20height%3D%2264%22%20rx%3D%2214%22%20fill%3D%22%23f0b90b%22%2F%3E%3Ctext%20x%3D%2232%22%20y%3D%2249%22%20text-anchor%3D%22middle%22%20font-family%3D%22Arial%2C%20sans-serif%22%20font-size%3D%2242%22%20font-weight%3D%22800%22%20fill%3D%22%23111827%22%3EJ%3C%2Ftext%3E%3C%2Fsvg%3E
 // @icon64       data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2064%2064%22%3E%3Crect%20width%3D%2264%22%20height%3D%2264%22%20rx%3D%2214%22%20fill%3D%22%23f0b90b%22%2F%3E%3Ctext%20x%3D%2232%22%20y%3D%2249%22%20text-anchor%3D%22middle%22%20font-family%3D%22Arial%2C%20sans-serif%22%20font-size%3D%2242%22%20font-weight%3D%22800%22%20fill%3D%22%23111827%22%3EJ%3C%2Ftext%3E%3C%2Fsvg%3E
-// @version      0.6.21
+// @version      0.6.22
 // @author       jackhai9
 // @description  Display Strategy 27 events and provide the shared private CorsairQuant gateway connection
 // @match        https://www.binance.com/*/futures/*
@@ -1572,7 +1572,8 @@
       const existing = registry.get(eventId);
       if (existing) {
         existing.observedAtMs = observedAtMs;
-        return overlay.render(markers(), { isCurrent: isChartCurrent });
+        overlay.render(markers(), { isCurrent: isChartCurrent });
+        return true;
       }
       if (annotation.markerShape === null) return true;
       const requestedGeneration = renderGeneration;
@@ -1594,8 +1595,8 @@
           type: "ordinary",
           direction: annotation.markerShape === "arrow_up" ? "bullish" : "bearish"
         };
-        if (!overlay.render([...markers(), marker], { isCurrent: isChartCurrent })) return false;
         registry.set(eventId, { marker, observedAtMs });
+        overlay.render(markers(), { isCurrent: isChartCurrent });
         return true;
       } finally {
         if (pendingRenders.get(eventId) === controller) pendingRenders.delete(eventId);
@@ -1864,7 +1865,7 @@
       styles: { color: BINANCE_THEME.textMuted, fontSize: "13px", cursor: "move" }
     });
     const heading = createElement(document, "strong", {
-      text: t("Strategy 27 事件", "Strategy 27 events"),
+      text: t("策略 27 事件", "Strategy 27 events"),
       styles: { flex: "1", fontSize: "13px", cursor: "move" }
     });
     const latestButton = createElement(document, "button", {
@@ -2125,7 +2126,7 @@ ${t("候选", "Candidate")} ${annotation.candidateId}`,
         t = createStrategy27Translator(nextLocale);
         panel.style.setProperty("--strategy27-label-width", nextLocale === "en" ? "88px" : "62px");
         header.title = t("拖动面板", "Drag panel");
-        heading.textContent = t("Strategy 27 事件", "Strategy 27 events");
+        heading.textContent = t("策略 27 事件", "Strategy 27 events");
         latestButton.textContent = t("最新", "Latest");
         renderCollapsed();
         recentTitle.textContent = t("最近事件", "Recent events");
@@ -2957,7 +2958,10 @@ ${t("候选", "Candidate")} ${annotation.candidateId}`,
     }
     async function renderCandidate(id, annotation, decisionAtMs) {
       if (suspended) return false;
-      if (records.has(id)) return overlay.render(markers(), { isCurrent: isChartCurrent });
+      if (records.has(id)) {
+        overlay.render(markers(), { isCurrent: isChartCurrent });
+        return true;
+      }
       if (pending !== null) throw new Error("Compound chart rendering must be serial");
       if (records.size >= maxCandidates) throw new Error("Compound chart capacity exceeded before eviction");
       if (typeof id !== "string" || id.length === 0 || !Number.isSafeInteger(decisionAtMs) || decisionAtMs < 1) throw new Error("Compound chart candidate identity/time is invalid");
@@ -3000,8 +3004,8 @@ ${t("候选", "Candidate")} ${annotation.candidateId}`,
             text: markerLabel(annotation.markerShape)
           }
         ];
-        if (!overlay.render([...markers(), ...candidateMarkers], { isCurrent: isChartCurrent })) return false;
         records.set(id, { group, slot, decisionAtMs, markerShape: annotation.markerShape, markers: candidateMarkers });
+        overlay.render(markers(), { isCurrent: isChartCurrent });
         return true;
       } finally {
         if (pending === operation) pending = null;
@@ -3460,7 +3464,7 @@ ${t("候选", "Candidate")} ${annotation.candidateId}`,
       context.controller.abort();
       context.layer.suspend();
       context.panel.setOrdinaryConnection("stopped");
-      showStatus(context.target.chartRoot, (locale) => createStrategy27Translator(locale)("Strategy 27 已停止，历史记录已保留。请使用重新连接菜单恢复：", "Strategy 27 stopped; history retained. Use the reconnect menu to resume: ") + error.message, "error");
+      showStatus(context.target.chartRoot, (locale) => createStrategy27Translator(locale)("策略 27 已停止，历史记录已保留。请使用重新连接菜单恢复：", "Strategy 27 stopped; history retained. Use the reconnect menu to resume: ") + error.message, "error");
     }
     function reconcileOrdinary(context) {
       try {
@@ -3601,7 +3605,7 @@ ${t("候选", "Candidate")} ${annotation.candidateId}`,
       };
       context.intervalEvent.subscribe(context.intervalOwner, context.onIntervalChanged);
       void context.compound.run();
-      showStatus(target.chartRoot, (locale) => createStrategy27Translator(locale)("Strategy 27 正在连接", "Strategy 27 connecting"));
+      showStatus(target.chartRoot, (locale) => createStrategy27Translator(locale)("策略 27 正在连接", "Strategy 27 connecting"));
       const client = createLiveEventClient({
         request,
         gatewayBaseUrl: gatewayOrigin,
@@ -3611,7 +3615,7 @@ ${t("候选", "Candidate")} ${annotation.candidateId}`,
           if (active !== context || context.failed || context.intervalRevision !== 0) return;
           context.panel.setOrdinaryConnection(state);
           if (state === "reconnecting") {
-            showStatus(context.target.chartRoot, (locale) => createStrategy27Translator(locale)("Strategy 27 网关连接中断，正在重连", "Strategy 27 gateway disconnected; reconnecting"), "inactive");
+            showStatus(context.target.chartRoot, (locale) => createStrategy27Translator(locale)("策略 27 网关连接中断，正在重连", "Strategy 27 gateway disconnected; reconnecting"), "inactive");
           } else {
             hideStatus();
           }
@@ -3653,7 +3657,7 @@ ${t("候选", "Candidate")} ${annotation.candidateId}`,
         }
       } catch (error) {
         stopActive("route_changed");
-        showStatus(chartRoot, (locale) => createStrategy27Translator(locale)("Strategy 27 已停止：", "Strategy 27 stopped: ") + error.message, "error");
+        showStatus(chartRoot, (locale) => createStrategy27Translator(locale)("策略 27 已停止：", "Strategy 27 stopped: ") + error.message, "error");
         return;
       }
       let target;
@@ -3661,17 +3665,20 @@ ${t("候选", "Candidate")} ${annotation.candidateId}`,
         target = findStrategy27ChartTarget(chartRoot, routeSymbol);
       } catch (error) {
         stopActive("interval_changed");
-        const inactive = error.message.includes("one-second chart");
+        if (error.message.includes("one-second chart")) {
+          hideStatus();
+          return;
+        }
         showStatus(
           chartRoot,
-          inactive ? (locale) => createStrategy27Translator(locale)("Strategy 27 仅在 1 秒图表启用", "Strategy 27 requires a one-second chart") : (locale) => createStrategy27Translator(locale)("Strategy 27 已停止：", "Strategy 27 stopped: ") + error.message,
-          inactive ? "inactive" : "error"
+          (locale) => createStrategy27Translator(locale)("策略 27 已停止：", "Strategy 27 stopped: ") + error.message,
+          "error"
         );
         return;
       }
       if (!target) {
         stopActive("interval_changed");
-        showStatus(chartRoot, (locale) => createStrategy27Translator(locale)("Strategy 27 正在等待图表接口", "Strategy 27 waiting for the chart interface"), "inactive");
+        showStatus(chartRoot, (locale) => createStrategy27Translator(locale)("策略 27 正在等待图表接口", "Strategy 27 waiting for the chart interface"), "inactive");
         return;
       }
       if (active && active.intervalRevision === 0 && active.routeSymbol === routeSymbol && active.target.chart === target.chart && active.target.chartRoot === target.chartRoot) {
@@ -3682,14 +3689,14 @@ ${t("候选", "Candidate")} ${annotation.candidateId}`,
       stopActive("route_changed");
       const authSecret = GM_getValue(GATEWAY_SECRET_KEY, "");
       if (typeof authSecret !== "string" || authSecret.length === 0) {
-        showStatus(chartRoot, (locale) => createStrategy27Translator(locale)("Strategy 27 未配置网关密钥（请使用油猴菜单设置）", "Strategy 27 gateway secret is not configured (use the userscript menu)"), "inactive");
+        showStatus(chartRoot, (locale) => createStrategy27Translator(locale)("策略 27 未配置网关密钥（请使用油猴菜单设置）", "Strategy 27 gateway secret is not configured (use the userscript menu)"), "inactive");
         return;
       }
       let gatewayOrigin;
       try {
         gatewayOrigin = normalizeGatewayBaseUrl(GM_getValue(GATEWAY_ORIGIN_KEY, DEFAULT_GATEWAY_ORIGIN));
       } catch (error) {
-        showStatus(chartRoot, (locale) => createStrategy27Translator(locale)("Strategy 27 已停止：", "Strategy 27 stopped: ") + error.message, "error");
+        showStatus(chartRoot, (locale) => createStrategy27Translator(locale)("策略 27 已停止：", "Strategy 27 stopped: ") + error.message, "error");
         return;
       }
       startContext({ routeSymbol, canonicalSymbol, target, gatewayOrigin, authSecret });
@@ -3714,7 +3721,7 @@ ${t("候选", "Candidate")} ${annotation.candidateId}`,
         GM_setValue(GATEWAY_ORIGIN_KEY, normalizeGatewayBaseUrl(value));
         restart();
       } },
-      { label: () => t("清除 Strategy 27 图表标注", "Clear Strategy 27 chart annotations"), run: () => {
+      { label: () => t("清除策略 27 图表标注", "Clear Strategy 27 chart annotations"), run: () => {
         active?.compound.clear();
         active?.layer.clear();
         active?.panel.clear();
@@ -3722,7 +3729,7 @@ ${t("候选", "Candidate")} ${annotation.candidateId}`,
         active?.candidatePresentations.clear();
         if (!active?.failed) hideStatus();
       } },
-      { label: () => t("重新连接 Strategy 27 并恢复历史", "Reconnect Strategy 27 and restore history"), run: restart }
+      { label: () => t("重新连接策略 27 并恢复历史", "Reconnect Strategy 27 and restore history"), run: restart }
     ];
     let menuLocale = null;
     function synchronizeMenus() {

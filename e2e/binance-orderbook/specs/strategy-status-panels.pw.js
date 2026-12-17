@@ -19,10 +19,12 @@ const scripts = await Promise.all([
   const source = await readFile(new URL(`../../../scripts/${name}.user.js`, import.meta.url), 'utf8');
   return { id, name, source, sha256: createHash('sha256').update(source).digest('hex') };
 }));
+const borders = { 27: 'Sell', 31: 'InputLine' };
 const selectors = { 27: '#jh-strategy27-event-status', 31: '#jh-strategy31-status' };
+/** A USDC contract is unsupported by both scripts, so both show a status at the same time. */
 const text = {
-  'zh-CN': { 27: 'Strategy 27 仅在 1 秒图表启用', 31: '策略31：不支持的图表周期' },
-  en: { 27: 'Strategy 27 requires a one-second chart', 31: 'Strategy31: unsupported interval' },
+  'zh-CN': { 27: '策略 27 已停止：Invalid Binance futures route symbol', 31: '策略 31：不支持的交易市场' },
+  en: { 27: 'Strategy 27 stopped: Invalid Binance futures route symbol', 31: 'Strategy 31: unsupported market' },
 };
 const html = `<!doctype html><html><head><meta charset="utf-8">${renderBinanceThemeStyle('light')}<style>
   html,body { margin:0; width:100%; height:100%; font:14px system-ui; }
@@ -37,7 +39,7 @@ const html = `<!doctype html><html><head><meta charset="utf-8">${renderBinanceTh
   body { background-color:#fff; background-image:linear-gradient(#edf1f5 1px,transparent 1px),linear-gradient(90deg,#edf1f5 1px,transparent 1px); background-size:80px 60px; }
   p { margin:24px; }
   button { position:fixed; bottom:28px; left:28px; padding:10px 16px; border:1px solid #b8c3d1; border-radius:6px; background:#eef3f8; color:#344054; }
-</style></head><body><p>BTRUSDT · Monthly</p><button onclick='document.body.dataset.clicks=String(Number(document.body.dataset.clicks||0)+1)'>Chart control</button></body></html>"></iframe></div>
+</style></head><body><p>BTRUSDC · Monthly</p><button onclick='document.body.dataset.clicks=String(Number(document.body.dataset.clicks||0)+1)'>Chart control</button></body></html>"></iframe></div>
 </body></html>`;
 
 /** The chart boundary follows the existing native host subscription contract; no strategy method is replaced. */
@@ -59,7 +61,7 @@ function installStatusBoundary() {
   let resolution = '1M';
   const chart = {
     hasModel: () => true, dataReady: () => true,
-    resolution: () => resolution, symbol: () => 'BTRUSDT@PRICETYPE=LAST',
+    resolution: () => resolution, symbol: () => 'BTRUSDC@PRICETYPE=LAST',
     onIntervalChanged: () => interval, onDataLoaded: () => loaded,
   };
   document.querySelector('iframe').contentWindow.tradingViewApi = { activeChart: () => chart };
@@ -149,14 +151,14 @@ async function openHost(page, locale) {
   await installScenarioClock(page);
   await page.route('**/*', async route => {
     const url = new URL(route.request().url());
-    if (url.origin === fixtureOrigin && url.pathname.endsWith('/futures/BTRUSDT')) {
+    if (url.origin === fixtureOrigin && url.pathname.endsWith('/futures/BTRUSDC')) {
       await route.fulfill({ contentType: 'text/html', body: html });
     } else {
       unexpectedRequests.push(url.href);
       await route.abort();
     }
   });
-  await page.goto(`${fixtureOrigin}/${locale}/futures/BTRUSDT`);
+  await page.goto(`${fixtureOrigin}/${locale}/futures/BTRUSDC`);
   await expect(page.frameLocator('iframe').getByRole('button', { name: 'Chart control' })).toBeVisible();
   await pauseScenarioClock(page);
   return { errors, unexpectedRequests };
@@ -247,7 +249,7 @@ test('user chart boundary preserves subscription ownership and script-private GM
 
   // Then each callback runs once and neither script's private GM namespace exposes the other's position
   expect(evidence.counts).toEqual({ interval: 1, loaded: 1 });
-  expect(evidence.chart).toEqual({ resolution: '1M', symbol: 'BTRUSDT@PRICETYPE=LAST', ready: true });
+  expect(evidence.chart).toEqual({ resolution: '1M', symbol: 'BTRUSDC@PRICETYPE=LAST', ready: true });
   expect(evidence.snapshot.subscriptions).toEqual({ interval: 0, loaded: 0 });
   expect(evidence.snapshot.positions).toEqual({ 27: { left: 100, top: 120 }, 31: { left: 240, top: 300 } });
   expect(evidence.absent31In27).toBeNull();
@@ -262,7 +264,7 @@ test('user sees both strategy statuses follow the Binance theme switch', async (
   await installScripts(page);
   for (const id of ['27', '31']) {
     await expect(page.locator(selectors[id])).toHaveCSS('background-color', binanceThemeRgb('light', 'BasicBg'));
-    await expect(page.locator(selectors[id])).toHaveCSS('border-top-color', binanceThemeRgb('light', 'InputLine'));
+    await expect(page.locator(selectors[id])).toHaveCSS('border-top-color', binanceThemeRgb('light', borders[id]));
   }
 
   // When Binance switches to its dark theme
@@ -272,7 +274,7 @@ test('user sees both strategy statuses follow the Binance theme switch', async (
   for (const id of ['27', '31']) {
     await expect(page.locator(selectors[id])).toHaveCSS('background-color', binanceThemeRgb('dark', 'BasicBg'));
     await expect(page.locator(selectors[id])).toHaveCSS('color', binanceThemeRgb('dark', 'PrimaryText'));
-    await expect(page.locator(selectors[id])).toHaveCSS('border-top-color', binanceThemeRgb('dark', 'InputLine'));
+    await expect(page.locator(selectors[id])).toHaveCSS('border-top-color', binanceThemeRgb('dark', borders[id]));
   }
   expect(h.errors).toEqual([]);
   expect(h.unexpectedRequests).toEqual([]);
@@ -288,7 +290,7 @@ for (const locale of ['zh-CN', 'en']) {
       await expect(page.locator(selectors[id])).toHaveCSS('background-color', binanceThemeRgb('light', 'BasicBg'));
       await expect(page.locator(selectors[id])).toHaveCSS('color', binanceThemeRgb('light', 'PrimaryText'));
     }
-    await expect(page.locator(selectors[27])).toHaveAttribute('data-state', 'inactive');
+    await expect(page.locator(selectors[27])).toHaveAttribute('data-state', 'error');
     await expect(page.locator(selectors[31])).toHaveAttribute('data-state', 'normal');
     const initial31 = await page.locator(selectors[31]).boundingBox();
 
@@ -329,7 +331,7 @@ for (const locale of ['zh-CN', 'en']) {
     const pixels = await statusPixels(page, screenshotBytes);
     await writeEvidence(testInfo, 'status-pixels', pixels);
     expect(pixels).toEqual([
-      { id: '27', x: 80, y: 166, rgba: [221, 221, 221, 255] },
+      { id: '27', x: 80, y: 166, rgba: [246, 70, 93, 255] },
       { id: '31', x: 80, y: 236, rgba: [221, 221, 221, 255] },
     ]);
     await testInfo.attach(`strategy-status-${locale}`, { path: screenshot, contentType: 'image/png' });
@@ -393,7 +395,7 @@ test('user keeps status updates silent and releases dragging on route departure 
   await page.clock.runFor(10_000);
   await page.evaluate(() => {
     for (let index = 0; index < 8; index += 1) {
-      history.pushState({}, '', `/${index % 2 === 0 ? 'zh-CN' : 'en'}/futures/BTRUSDT`);
+      history.pushState({}, '', `/${index % 2 === 0 ? 'zh-CN' : 'en'}/futures/BTRUSDC`);
     }
   });
 
@@ -420,9 +422,9 @@ test('user keeps status updates silent and releases dragging on route departure 
   expect((await snapshot(page)).writes).toEqual({ 27: [], 31: [] });
 
   // When a language-only return precedes the next normal Strategy31 sample
-  await page.evaluate(() => history.pushState({}, '', '/zh-CN/futures/BTRUSDT'));
+  await page.evaluate(() => history.pushState({}, '', '/zh-CN/futures/BTRUSDC'));
 
-  // Then Strategy31 stays removed until sampling resumes while Strategy27 reports its inactive chart
+  // Then Strategy31 stays removed until sampling resumes while Strategy27 reports the unsupported contract
   await expect(page.locator(selectors[31])).toHaveCount(0);
   await expect(page.locator(selectors[27])).toHaveText(text['zh-CN'][27]);
 
@@ -454,7 +456,7 @@ test('user keeps status updates silent and releases dragging on route departure 
   await page.evaluate(() => window.dispatchEvent(new Event('beforeunload')));
   await page.mouse.up();
   await page.clock.runFor(10_000);
-  await page.evaluate(() => history.pushState({}, '', '/en/futures/BTRUSDT'));
+  await page.evaluate(() => history.pushState({}, '', '/en/futures/BTRUSDC'));
   await page.frameLocator('iframe').getByRole('button', { name: 'Chart control' }).click();
 
   // Then no status is revived, no unfinished drag is saved and the chart remains interactive

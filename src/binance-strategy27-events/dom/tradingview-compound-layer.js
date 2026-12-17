@@ -52,7 +52,10 @@ export function createTradingViewCompoundLayer(target, {
 
   async function renderCandidate(id, annotation, decisionAtMs) {
     if (suspended) return false;
-    if (records.has(id)) return overlay.render(markers(), { isCurrent: isChartCurrent });
+    if (records.has(id)) {
+      overlay.render(markers(), { isCurrent: isChartCurrent });
+      return true;
+    }
     if (pending !== null) throw new Error('Compound chart rendering must be serial');
     if (records.size >= maxCandidates) throw new Error('Compound chart capacity exceeded before eviction');
     if (typeof id !== 'string' || id.length === 0 || !Number.isSafeInteger(decisionAtMs) || decisionAtMs < 1) throw new Error('Compound chart candidate identity/time is invalid');
@@ -79,8 +82,9 @@ export function createTradingViewCompoundLayer(target, {
         { ...style, id: `candidate:${id}:label`, ...labelPoint, shape: 'text',
           size: 12, anchor: 'top', type: 'compound-label', text: markerLabel(annotation.markerShape) },
       ];
-      if (!overlay.render([...markers(), ...candidateMarkers], { isCurrent: isChartCurrent })) return false;
+      // Kept even when a hidden tab cannot draw now: the candidate is delivered once and reconcile() draws it later.
       records.set(id, { group, slot, decisionAtMs, markerShape: annotation.markerShape, markers: candidateMarkers });
+      overlay.render(markers(), { isCurrent: isChartCurrent });
       return true;
     } finally {
       if (pending === operation) pending = null;

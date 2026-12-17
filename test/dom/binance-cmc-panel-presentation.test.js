@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url';
 import { build } from 'esbuild';
 import { JSDOM } from 'jsdom';
 import {
-  afterDataMediaResponseTurn, cmcDetail, completeCmcData, createDataMediaNetwork, installDataMediaClock, observeDom,
+  afterDataMediaResponseTurn, cmcDetail, createContractTypeFetch, completeCmcData, createDataMediaNetwork, installDataMediaClock, observeDom,
 } from '../helpers/data-media-migration-host.js';
 
 const entry = fileURLToPath(new URL('../../src/binance-coinmarketcap-data/index.user.js', import.meta.url));
@@ -27,6 +27,7 @@ function createCmcHost(t, { path = '/zh-CN/futures/BTCUSDT', storage = {} } = {}
   let hidden = false;
   Object.defineProperty(window.document, 'hidden', { configurable: true, get: () => hidden });
   window.GM_xmlhttpRequest = network.gmRequest;
+  window.fetch = createContractTypeFetch().fetch;
   for (const [key, value] of Object.entries(storage)) window.localStorage.setItem(key, value);
   const setHidden = value => {
     hidden = value;
@@ -120,7 +121,7 @@ for (const locale of ['zh-CN', 'en']) {
     assert.equal(host.element('rows').textContent, locale === 'zh-CN' ? '正在读取 CoinMarketCap...' : 'Loading CoinMarketCap...');
 
     // When no active CMC asset can be mapped to the current contract
-    host.network.requests[0].respond({ data: [] });
+    (await host.network.waitForRequest(request => !request.settled)).respond({ data: [] });
     await host.rendered(() => host.element('rows').textContent.includes('CMC symbol not found: BTC'));
 
     // Then the visible wrapper and controls use the selected language without losing the cause
@@ -187,7 +188,7 @@ test('user sees an English page-snapshot source and treasury unit after an API f
   await host.start();
 
   // When the API fails and the localized page provides its older snapshot
-  host.network.requests[0].respond({}, 503);
+  (await host.network.waitForRequest(request => !request.settled)).respond({}, 503);
   const page = await host.network.waitForRequest(request => request.url.hostname === 'coinmarketcap.com');
   page.respond(`<script id="__NEXT_DATA__">${JSON.stringify({ props: { pageProps: { detailRes: { detail } } } })}</script>`);
   await host.rendered(() => host.element('footer').textContent.includes('CMC page snapshot'));
@@ -250,7 +251,7 @@ test('user keeps new-language CMC rows after a queued old symbol mapping failure
   // Given a Chinese Bitcoin lookup is pending when the user opens English Ethereum
   const host = createCmcHost(t);
   await host.start();
-  const oldMapping = host.network.requests[0];
+  const oldMapping = await host.network.waitForRequest(request => !request.settled);
 
   // When the old transport fails just before navigation invalidates its queued rejection
   oldMapping.fail('error');

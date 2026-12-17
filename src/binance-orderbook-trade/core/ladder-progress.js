@@ -142,6 +142,12 @@ export function recordLadderCancelledOrder(progress, clientOrderId) {
   progress.makers = progress.makers.filter((maker) => maker.clientOrderId !== clientOrderId);
 }
 
+/** Once every order of the contract was cancelled, no maker of this round is open to price beyond. */
+export function releaseLadderMakers(progress) {
+  assertLadderMakers(progress);
+  progress.makers = [];
+}
+
 /**
  * New makers in a round are priced beyond the outermost maker it still has open, so a refresh or a
  * replacement plan never duplicates one; with none left it starts from the current book. Bids move

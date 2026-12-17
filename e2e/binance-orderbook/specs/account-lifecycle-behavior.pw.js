@@ -432,3 +432,22 @@ test('user regains account rebalance eligibility after cancelling with no orders
   await expectEligible(page);
   await host.expectNoTradingActions();
 });
+
+test('user becomes eligible for account rebalancing when request headers arrive after the first check gave up', async ({ page }) => {
+  // Given an empty account whose first qualification check waits five seconds for native request headers.
+  const host = await openAccountLifecycleHost(page);
+  await host.setNativeOrders([]);
+  await page.clock.runFor(2000);
+  await page.clock.runFor(5000);
+  await expect(page.locator(ACTION)).toBeHidden();
+
+  // When the headers arrive before the single repeated check three seconds later.
+  await host.releaseHeaders();
+  await page.clock.runFor(3000);
+
+  // Then the repeated check qualifies the account although its counters never changed.
+  await expect.poll(async () => {
+    await page.clock.runFor(32);
+    return page.locator(ACTION).isVisible();
+  }).toBe(true);
+});

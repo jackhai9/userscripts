@@ -335,8 +335,8 @@ export function createTransferDialogAssistant({
   function renderState(current, state) {
     current.available = state.available;
     const show = (text) => setTransferDialogNotice(state.available, text);
-    const { to, coin, from } = state;
-    if (to !== 'FUTURE' || (coin !== null && coin !== 'USDT') || !TRANSFER_SOURCE_ORDER.includes(from)) {
+    const { coin, from } = state;
+    if ((coin !== null && coin !== 'USDT') || !TRANSFER_SOURCE_ORDER.includes(from)) {
       show(null);
       return;
     }

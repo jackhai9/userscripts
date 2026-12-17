@@ -103,15 +103,18 @@ test('user sees the loading text instead of zero while the balance is pending', 
 
   // Then the number is visually replaced by the loading text.
   await expect(host.available).toHaveAttribute('data-jh-transfer-notice', '加载中…');
-  await expect(host.available).toHaveCSS('font-size', '0px');
-  expect(await host.available.evaluate((element) => getComputedStyle(element, '::after').content)).toBe('"加载中…"');
+  await expect(host.available).toHaveCSS('visibility', 'hidden');
+  expect(await host.available.evaluate((element) => {
+    const { content, visibility } = getComputedStyle(element, '::after');
+    return { content, visibility };
+  })).toEqual({ content: '"加载中…"', visibility: 'visible' });
 
   // When the response arrives.
   release();
 
   // Then the native balance is visible again.
   await expect(host.available).not.toHaveAttribute('data-jh-transfer-notice');
-  await expect(host.available).toHaveCSS('font-size', '16px');
+  await expect(host.available).toHaveCSS('visibility', 'visible');
 });
 
 test('user keeps a typed amount and a chosen account', async ({ page }) => {
@@ -159,6 +162,45 @@ test('user starts new parts after the account rebalance moved the funds', async 
 
   // Then Spot restarts from its present 8 USDT.
   await expect(host.amount).toHaveValue('1.6');
+  expect(host.errors).toEqual([]);
+});
+
+test('user sees the loading label on the same line as the text before it', async ({ page }) => {
+  // Given the balance is loading in a row styled as Binance's (measured live on 2026-12-17).
+  const host = await openTransferPage(page, FUNDED);
+  const release = host.transfers.hold('balance');
+  await page.addStyleTag({ content: `
+    [data-row-copy] { position: fixed; left: 0; top: 60px; z-index: 99999; width: 300px; background: #fff; color: #000; }
+    [data-row-copy] .flex-align { display: flex; align-items: center; font: 14px/22px sans-serif; }
+    [data-row-copy] .transfer-available-tooltips-wrap { display: flex; align-items: center; margin-right: 4px; }
+    [data-row-copy] .transfer-available-label { display: block; border-bottom: 0.555556px dashed; }
+  ` });
+  await host.open();
+  await expect(host.available).toHaveAttribute('data-jh-transfer-notice', '加载中…');
+
+  // When the row is drawn with the script's label and with the same words as Binance's own text.
+  const draw = async (native) => {
+    await page.evaluate((asText) => {
+      document.querySelector('[data-row-copy]')?.remove();
+      const copy = document.createElement('div');
+      copy.dataset.rowCopy = '';
+      copy.append(document.querySelector('.transfer-warp [data-available]').parentElement.cloneNode(true));
+      const value = copy.querySelector('[data-available]');
+      if (asText) {
+        value.textContent = value.getAttribute('data-jh-transfer-notice');
+        value.removeAttribute('data-jh-transfer-notice');
+      }
+      document.body.append(copy);
+    }, native);
+    return page.locator('[data-row-copy]').screenshot();
+  };
+  const [label, text] = [await draw(false), await draw(true)];
+  await test.info().attach('label', { body: label, contentType: 'image/png' });
+  await test.info().attach('text', { body: text, contentType: 'image/png' });
+
+  // Then both look exactly the same.
+  expect(label.equals(text)).toBe(true);
+  release();
   expect(host.errors).toEqual([]);
 });
 

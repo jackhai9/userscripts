@@ -3,7 +3,7 @@
 // @namespace    binance.strategy27.events
 // @icon         data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2064%2064%22%3E%3Crect%20width%3D%2264%22%20height%3D%2264%22%20rx%3D%2214%22%20fill%3D%22%23f0b90b%22%2F%3E%3Ctext%20x%3D%2232%22%20y%3D%2249%22%20text-anchor%3D%22middle%22%20font-family%3D%22Arial%2C%20sans-serif%22%20font-size%3D%2242%22%20font-weight%3D%22800%22%20fill%3D%22%23111827%22%3EJ%3C%2Ftext%3E%3C%2Fsvg%3E
 // @icon64       data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2064%2064%22%3E%3Crect%20width%3D%2264%22%20height%3D%2264%22%20rx%3D%2214%22%20fill%3D%22%23f0b90b%22%2F%3E%3Ctext%20x%3D%2232%22%20y%3D%2249%22%20text-anchor%3D%22middle%22%20font-family%3D%22Arial%2C%20sans-serif%22%20font-size%3D%2242%22%20font-weight%3D%22800%22%20fill%3D%22%23111827%22%3EJ%3C%2Ftext%3E%3C%2Fsvg%3E
-// @version      0.6.21
+// @version      0.6.22
 // @author       jackhai9
 // @description  Display Strategy 27 events and provide the shared private CorsairQuant gateway connection
 // @match        https://www.binance.com/*/futures/*
@@ -142,7 +142,7 @@ const promptUser = globalThis.prompt.bind(globalThis);
     context.controller.abort();
     context.layer.suspend();
     context.panel.setOrdinaryConnection('stopped');
-    showStatus(context.target.chartRoot, (locale) => createStrategy27Translator(locale)('Strategy 27 已停止，历史记录已保留。请使用重新连接菜单恢复：', 'Strategy 27 stopped; history retained. Use the reconnect menu to resume: ') + error.message, 'error');
+    showStatus(context.target.chartRoot, (locale) => createStrategy27Translator(locale)('策略 27 已停止，历史记录已保留。请使用重新连接菜单恢复：', 'Strategy 27 stopped; history retained. Use the reconnect menu to resume: ') + error.message, 'error');
   }
 
   function reconcileOrdinary(context) {
@@ -282,7 +282,7 @@ const promptUser = globalThis.prompt.bind(globalThis);
     };
     context.intervalEvent.subscribe(context.intervalOwner, context.onIntervalChanged);
     void context.compound.run();
-    showStatus(target.chartRoot, (locale) => createStrategy27Translator(locale)('Strategy 27 正在连接', 'Strategy 27 connecting'));
+    showStatus(target.chartRoot, (locale) => createStrategy27Translator(locale)('策略 27 正在连接', 'Strategy 27 connecting'));
     const client = createLiveEventClient({
       request,
       gatewayBaseUrl: gatewayOrigin,
@@ -292,7 +292,7 @@ const promptUser = globalThis.prompt.bind(globalThis);
         if (active !== context || context.failed || context.intervalRevision !== 0) return;
         context.panel.setOrdinaryConnection(state);
         if (state === 'reconnecting') {
-          showStatus(context.target.chartRoot, (locale) => createStrategy27Translator(locale)('Strategy 27 网关连接中断，正在重连', 'Strategy 27 gateway disconnected; reconnecting'), 'inactive');
+          showStatus(context.target.chartRoot, (locale) => createStrategy27Translator(locale)('策略 27 网关连接中断，正在重连', 'Strategy 27 gateway disconnected; reconnecting'), 'inactive');
         } else {
           hideStatus();
         }
@@ -336,7 +336,7 @@ const promptUser = globalThis.prompt.bind(globalThis);
       }
     } catch (error) {
       stopActive('route_changed');
-      showStatus(chartRoot, (locale) => createStrategy27Translator(locale)('Strategy 27 已停止：', 'Strategy 27 stopped: ') + error.message, 'error');
+      showStatus(chartRoot, (locale) => createStrategy27Translator(locale)('策略 27 已停止：', 'Strategy 27 stopped: ') + error.message, 'error');
       return;
     }
 
@@ -345,17 +345,21 @@ const promptUser = globalThis.prompt.bind(globalThis);
       target = findStrategy27ChartTarget(chartRoot, routeSymbol);
     } catch (error) {
       stopActive('interval_changed');
-      const inactive = error.message.includes('one-second chart');
+      // Events exist on the one-second chart only; on any other one there is nothing to report.
+      if (error.message.includes('one-second chart')) {
+        hideStatus();
+        return;
+      }
       showStatus(
         chartRoot,
-        inactive ? (locale) => createStrategy27Translator(locale)('Strategy 27 仅在 1 秒图表启用', 'Strategy 27 requires a one-second chart') : (locale) => createStrategy27Translator(locale)('Strategy 27 已停止：', 'Strategy 27 stopped: ') + error.message,
-        inactive ? 'inactive' : 'error',
+        (locale) => createStrategy27Translator(locale)('策略 27 已停止：', 'Strategy 27 stopped: ') + error.message,
+        'error',
       );
       return;
     }
     if (!target) {
       stopActive('interval_changed');
-      showStatus(chartRoot, (locale) => createStrategy27Translator(locale)('Strategy 27 正在等待图表接口', 'Strategy 27 waiting for the chart interface'), 'inactive');
+      showStatus(chartRoot, (locale) => createStrategy27Translator(locale)('策略 27 正在等待图表接口', 'Strategy 27 waiting for the chart interface'), 'inactive');
       return;
     }
 
@@ -374,14 +378,14 @@ const promptUser = globalThis.prompt.bind(globalThis);
 
     const authSecret = GM_getValue(GATEWAY_SECRET_KEY, '');
     if (typeof authSecret !== 'string' || authSecret.length === 0) {
-      showStatus(chartRoot, (locale) => createStrategy27Translator(locale)('Strategy 27 未配置网关密钥（请使用油猴菜单设置）', 'Strategy 27 gateway secret is not configured (use the userscript menu)'), 'inactive');
+      showStatus(chartRoot, (locale) => createStrategy27Translator(locale)('策略 27 未配置网关密钥（请使用油猴菜单设置）', 'Strategy 27 gateway secret is not configured (use the userscript menu)'), 'inactive');
       return;
     }
     let gatewayOrigin;
     try {
       gatewayOrigin = normalizeGatewayBaseUrl(GM_getValue(GATEWAY_ORIGIN_KEY, DEFAULT_GATEWAY_ORIGIN));
     } catch (error) {
-      showStatus(chartRoot, (locale) => createStrategy27Translator(locale)('Strategy 27 已停止：', 'Strategy 27 stopped: ') + error.message, 'error');
+      showStatus(chartRoot, (locale) => createStrategy27Translator(locale)('策略 27 已停止：', 'Strategy 27 stopped: ') + error.message, 'error');
       return;
     }
     startContext({ routeSymbol, canonicalSymbol, target, gatewayOrigin, authSecret });
@@ -408,7 +412,7 @@ const promptUser = globalThis.prompt.bind(globalThis);
       GM_setValue(GATEWAY_ORIGIN_KEY, normalizeGatewayBaseUrl(value));
       restart();
     } },
-    { label: () => t('清除 Strategy 27 图表标注', 'Clear Strategy 27 chart annotations'), run: () => {
+    { label: () => t('清除策略 27 图表标注', 'Clear Strategy 27 chart annotations'), run: () => {
       active?.compound.clear();
       active?.layer.clear();
       active?.panel.clear();
@@ -416,7 +420,7 @@ const promptUser = globalThis.prompt.bind(globalThis);
       active?.candidatePresentations.clear();
       if (!active?.failed) hideStatus();
     } },
-    { label: () => t('重新连接 Strategy 27 并恢复历史', 'Reconnect Strategy 27 and restore history'), run: restart },
+    { label: () => t('重新连接策略 27 并恢复历史', 'Reconnect Strategy 27 and restore history'), run: restart },
   ];
   let menuLocale = null;
   function synchronizeMenus() {

@@ -47,7 +47,7 @@ function scenario({ quantities, failures = [rejection()], replaceResult = { ok: 
     },
     waitForRecovery: async () => {
       events.push(['wait']);
-      onWait(signal);
+      return { ordersCleared: onWait(signal) === 'orders_cleared' };
     },
   };
   return { options, events, replacementPlans };
@@ -507,4 +507,16 @@ test('user continues the session when precision changes while the recovered plan
   // Then the change passes through unwrapped and no replacement was spent.
   await assert.rejects(completion, error => error === change);
   assert.equal(events.filter(([type]) => type === 'replace').length, 0);
+});
+
+test('user who cancels every order during recovery continues without a second replacement', async () => {
+  // Given a confirmed conflict at an unchanged position.
+  const { options, events } = scenario({ quantities: ['100', '100'], onWait: () => 'orders_cleared' });
+
+  // When the user's own cancellation cleared the orders while recovery waited.
+  const result = await runCloseLadderWithPositionRecovery(options);
+
+  // Then the fresh plan executes at once and nothing is cancelled again.
+  assert.equal(result.done, 3);
+  assert.deepEqual(events.map(([type]) => type), ['build', 'execute', 'position', 'wait', 'position', 'build', 'execute']);
 });

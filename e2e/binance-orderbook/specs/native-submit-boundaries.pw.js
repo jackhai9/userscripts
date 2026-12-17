@@ -23,7 +23,7 @@ for (const feedback of [
   { label: 'a reused toast with updated text', initial: '订单已提交成功', text: '订单提交失败', markup: false },
   { label: 'a reused toast with fresh markup', initial: '订单提交失败', text: '订单提交失败', markup: true },
 ]) {
-  test(`user stops immediately when native validation emits ${feedback.label}`, async ({ page }) => {
+  test(`user stops after one second without a request when native validation emits ${feedback.label}`, async ({ page }) => {
     // Given native validation owns submission and its feedback surface may contain an older message.
     await installScenarioClock(page);
     const host = await openUserscriptScenario(page, createCancelScenario());
@@ -34,6 +34,9 @@ for (const feedback of [
     await page.locator('#futuresOrderbook .bid-light').first().click();
     await waitForNativeAttempt(page, native);
     await native.evaluate((boundary, feedback) => boundary.publish(feedback.text, { replaceMarkup: feedback.markup }), feedback);
+    await page.clock.runFor(900);
+    await expect(page.locator(STATUS)).toHaveText('单击开多确认中 · 81.0 × 0.07');
+    await page.clock.runFor(100);
 
     // Then the rejection is associated with this single attempt without inventing an API error or sending a request.
     await expect(page.locator(STATUS)).toHaveText('单击开多失败：订单提交失败（未捕获错误码）');
@@ -184,3 +187,25 @@ for (const field of [
     });
   }
 }
+
+test('user sees the native refusal that appears shortly before the request deadline', async ({ page }) => {
+  // Given native validation answers slowly and never sends a request.
+  await installScenarioClock(page);
+  const host = await openUserscriptScenario(page, createCancelScenario());
+  const native = await page.evaluateHandle(installNativeSubmitFeedbackHost);
+  await pauseScenarioClock(page);
+  await page.locator('#futuresOrderbook .bid-light').first().click();
+  await waitForNativeAttempt(page, native);
+
+  // When its refusal appears three seconds after the click and the 3.5-second deadline passes.
+  await page.clock.runFor(3000);
+  await native.evaluate(boundary => boundary.publish('订单提交失败'));
+  await page.clock.runFor(500);
+
+  // Then the refusal is reported instead of an unknown outcome.
+  await expect(page.locator(STATUS)).toHaveText('单击开多失败：订单提交失败（未捕获错误码）');
+  expect(await submissions(page)).toEqual([]);
+  expect(host.errors).toEqual([]);
+  await native.evaluate(boundary => boundary.dispose());
+  await native.dispose();
+});

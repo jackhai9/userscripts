@@ -242,6 +242,29 @@ for (const ending of ['action-error', 'missing-save-timeout', 'quiet-timeout']) 
   });
 }
 
+test('user cancels every order while a continuous round still holds a removal burst', async () => {
+  // Given a filled order's removal has just wrapped chart saving for the running round.
+  const h = createTradingViewApi(), timers = createManualTimers(), received = [];
+  const original = h.api.saveChart;
+  const controller = createTradingViewContinuousSaveController(h.api, timers);
+  h.event();
+  h.api.saveChart(() => received.push('fill'));
+  assert.notEqual(h.api.saveChart, original);
+
+  // When the cancellation takes chart saving over and finishes.
+  controller.releaseSaveChart();
+  assert.equal(h.api.saveChart, original);
+  const removal = createTradingViewRemovalSaveController(h.api, { ...timers, eventDiscoveryMs: 0 });
+  const finished = removal.finish();
+  timers.advance(0);
+  await finished;
+
+  // Then the earlier save was delivered and the native save method is back.
+  assert.deepEqual(received, ['fill']);
+  assert.equal(h.api.saveChart, original);
+  controller.stop();
+});
+
 test('user reaches the continuous-save maximum deadline despite repeated removal events', () => {
   // Given a busy removal stream with a shorter maximum wait than its sustained duration.
   const h = createTradingViewApi(), timers = createManualTimers(), received = [];

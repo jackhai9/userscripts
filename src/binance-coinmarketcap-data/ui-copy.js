@@ -18,6 +18,7 @@ export const CMC_COPY = Object.freeze({
   details: localizedText('查看解读依据', 'View interpretation basis'),
   loading: localizedText('正在读取 CoinMarketCap...', 'Loading CoinMarketCap...'),
   failed: localizedText('读取失败', 'Unable to load data'),
+  refreshFailed: localizedText('更新失败，显示上次数据', 'Update failed; showing the previous data'),
   unidentifiedContract: localizedText('无法识别当前合约', 'Unable to identify the current contract'),
   source: localizedText('来源：CoinMarketCap', 'Source: CoinMarketCap'),
   api: localizedText('CMC data-api', 'CMC data-api'),

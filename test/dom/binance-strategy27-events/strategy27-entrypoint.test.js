@@ -101,8 +101,8 @@ async function harness(t, { generated = false, holdCandle = false, locale = 'zh-
     ordinaryBootstrap: () => respond('ordinary', { schema_version: 1, status: 'bootstrap', projection_kind: 'strategy27_events', requested_cursor: null, next_cursor: '1-0', runtime_epoch: 'a'.repeat(32), last_sequence: 1, bootstrap_observed_at_ms: 7000, records: [] }),
     rows: () => page.document.querySelectorAll('[data-role="compound-row"]').length,
     tick: () => clock.advance(1000),
-    clear: () => menus.get('清除 Strategy 27 图表标注')(),
-    restart: () => menus.get('重新连接 Strategy 27 并恢复历史')(),
+    clear: () => menus.get('清除策略 27 图表标注')(),
+    restart: () => menus.get('重新连接策略 27 并恢复历史')(),
     setNow: value => clock.setTime(value),
     setResolution: host.setResolution,
     holdTime(time) { heldTime = time; },
@@ -143,6 +143,24 @@ for (const generated of [false, true]) {
     assert.deepEqual(h.preferenceWrites, [{ key: 'strategy27EventPanelCollapsed', value: false }]);
   });
 
+  test(`user sees no Strategy27 status on another chart interval from the ${generated ? 'generated' : 'source'} entrypoint`, async t => {
+    // Given the status is shown on the one-second chart.
+    const h = await harness(t, { generated });
+    const status = () => h.page.document.getElementById('jh-strategy27-event-status');
+    assert.notEqual(status(), null);
+
+    // When the user changes the interval and later returns.
+    h.setResolution('5');
+    h.tick();
+    const onFiveMinutes = status();
+    h.setResolution('1S');
+    h.tick();
+
+    // Then the status exists only on the one-second chart.
+    assert.equal(onFiveMinutes, null);
+    assert.match(status().textContent, /^策略 27 /);
+  });
+
   test(`user drags and retains an independent readable Strategy27 status from the ${generated ? 'generated' : 'source'} entrypoint`, async t => {
     // Given the script has its own saved status position
     const preferences = new Map([['strategy27StatusPosition', { left: 120, top: 160 }]]);
@@ -157,23 +175,20 @@ for (const generated of [false, true]) {
       bubbles: true, pointerId: 27, isPrimary: true, button: 0, buttons: type === 'pointerup' ? 0 : 1, clientX: x, clientY: y,
     }));
 
-    // When the user drags the status and its text changes on another interval
+    // When the user drags the status and the page changes its language
     pointer('pointerdown', 130, 170);
     pointer('pointermove', 190, 210);
     pointer('pointerup', 190, 210);
-    h.setResolution('5');
-    h.tick();
     h.page.history.pushState({}, '', '/en/futures/BTCUSDT');
     h.tick();
 
-    // Then only its position is saved once and inactive text remains readable
+    // Then only its position is saved once and the text remains readable
     assert.equal(status.style.left, '180px');
     assert.equal(status.style.top, '200px');
     assert.equal(status.style.background, 'var(--color-BasicBg)');
     assert.equal(status.style.color, 'var(--color-PrimaryText)');
     assert.equal(status.style.pointerEvents, 'auto');
-    assert.equal(status.dataset.state, 'inactive');
-    assert.equal(status.textContent, 'Strategy 27 requires a one-second chart');
+    assert.match(status.textContent, /^Strategy 27 /);
     assert.deepEqual(h.preferenceWrites, [{ key: 'strategy27StatusPosition', value: { left: 180, top: 200 } }]);
     assert.equal(captured.size, 0);
 
@@ -877,7 +892,7 @@ for (const generated of [false, true]) {
     const shapeIds = [...h.markers().keys()];
     assert.equal([...h.markers().values()].filter(shape => shape.textContent === 'High candidate').length, 1);
     h.page.history.pushState({}, '', '/zh-CN/futures/BTCUSDT');
-    await until(() => h.menus.has('重新连接 Strategy 27 并恢复历史'));
+    await until(() => h.menus.has('重新连接策略 27 并恢复历史'));
     assert.equal(panel(), priorPanel);
     assert.equal(h.pending('ordinary')[0], ordinaryRequest);
     assert.equal(h.pending('compound')[0], compoundRequest);
@@ -886,7 +901,7 @@ for (const generated of [false, true]) {
     assert.match(panel().textContent, /已收到观察记录/);
     assert.doesNotMatch(panel().textContent, /Monitoring|Connected|Historical/);
     assert.equal(h.menus.size, 4);
-    assert.equal(h.menus.has('重新连接 Strategy 27 并恢复历史'), true);
+    assert.equal(h.menus.has('重新连接策略 27 并恢复历史'), true);
     h.page.history.pushState({}, '', '/en/futures/BTCUSDT');
     await until(() => h.menus.has('Reconnect Strategy 27 and restore history'));
     assert.equal(panel(), priorPanel);
