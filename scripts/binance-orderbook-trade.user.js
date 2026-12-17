@@ -3,7 +3,7 @@
 // @namespace    binance.orderbook.trade
 // @icon         data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2064%2064%22%3E%3Crect%20width%3D%2264%22%20height%3D%2264%22%20rx%3D%2214%22%20fill%3D%22%23f0b90b%22%2F%3E%3Ctext%20x%3D%2232%22%20y%3D%2249%22%20text-anchor%3D%22middle%22%20font-family%3D%22Arial%2C%20sans-serif%22%20font-size%3D%2242%22%20font-weight%3D%22800%22%20fill%3D%22%23111827%22%3EJ%3C%2Ftext%3E%3C%2Fsvg%3E
 // @icon64       data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2064%2064%22%3E%3Crect%20width%3D%2264%22%20height%3D%2264%22%20rx%3D%2214%22%20fill%3D%22%23f0b90b%22%2F%3E%3Ctext%20x%3D%2232%22%20y%3D%2249%22%20text-anchor%3D%22middle%22%20font-family%3D%22Arial%2C%20sans-serif%22%20font-size%3D%2242%22%20font-weight%3D%22800%22%20fill%3D%22%23111827%22%3EJ%3C%2Ftext%3E%3C%2Fsvg%3E
-// @version      2.7.311
+// @version      2.7.312
 // @author       jackhai9
 // @description  单击订单簿价格，按当前开仓/平仓 tab 自动填数量并执行下单，内置数量倍率面板
 // @match        https://www.binance.com/*/futures/*
@@ -8158,6 +8158,8 @@
     const LADDER_SUBMIT_START_TIMEOUT_MS = 3500;
     const LADDER_SUBMIT_FAILURE_FEEDBACK_GRACE_MS = 1e3;
     const LADDER_SUBMIT_RESPONSE_TIMEOUT_MS = 12e3;
+    const OPENABLE_QTY_RECOVERY_TIMEOUT_MS = 5e3;
+    const OPENABLE_QTY_RECOVERY_POLL_MS = 100;
     const SUBMITTED_ORDER_LISTING_TIMEOUT_MS = 2e3;
     const CANCEL_FILL_EVIDENCE_TIMEOUT_MS = 3e3;
     const CLOSE_ORDERS_PREFLIGHT_MAX_PASSES = 3;
@@ -8803,6 +8805,9 @@
       ["原挂单未完成替换，已停止重新挂单", "Previous orders were not fully replaced; replacement stopped"],
       ["撤销待替换挂单前交易对已变化", "Symbol changed before cancelling replacement orders"],
       ["撤销待替换挂单时交易对已变化", "Symbol changed while cancelling replacement orders"],
+      ["可开数量已足够，未撤单，继续阶梯挂单", "Openable quantity is sufficient; nothing cancelled, continuing the ladder"],
+      ["撤单后可开数量未恢复，可用保证金不足", "Cancelling did not restore the openable quantity: not enough available margin"],
+      ["未读取到可开数量，无法核对撤单效果", "Openable quantity is unavailable; cannot check what a cancellation freed"],
       ["同向可撤挂单数量不足，已停止重新挂单", "Not enough cancellable same-direction orders; replacement stopped"],
       ["待替换挂单的撤单按钮已失效，已停止重新挂单", "Replacement-order cancel control became unavailable; replacement stopped"],
       ["无法确认原生订单数量，已停止撤单", "Could not verify the native order quantity; cancellation stopped"],
@@ -10444,17 +10449,15 @@
       invalidateTradeButtonCache();
       return active === true;
     }
+    function readOpenableQtyForSide(side) {
+      const { longQty, shortQty, qtySource } = readOpenableQty(findOpenLongButton(), findOpenShortButton());
+      return { qty: side === "LONG" ? longQty : shortQty, qtySource };
+    }
     async function readOpenBaseQtyForLadder(spec, referencePrice) {
       const priceInput = findPriceInput();
       if (!priceInput || !referencePrice) return null;
       setInputValueReact(priceInput, referencePrice);
-      const readQuantity = () => {
-        const openLongBtn = findOpenLongButton();
-        const openShortBtn = findOpenShortButton();
-        const { longQty, shortQty, qtySource } = readOpenableQty(openLongBtn, openShortBtn);
-        const qty = spec.side === "LONG" ? longQty : shortQty;
-        return { qty, qtySource };
-      };
+      const readQuantity = () => readOpenableQtyForSide(spec.side);
       const classifyUnavailableQuantity = (quantity) => ({
         ...quantity,
         confirmedZeroOpenBalance: isConfirmedZeroOpenBalance(quantity.qty)
@@ -10778,7 +10781,8 @@
           symbol,
           precision,
           optionContext,
-          totalQty: replacementTotalQty
+          totalQty: replacementTotalQty,
+          belowMinimumQty: true
         };
       }
       return error;
@@ -12948,6 +12952,30 @@
       if (plan?.spec?.mode === "CLOSE" && plan.spec.side === "SHORT") return "平空";
       return "";
     }
+    function readOpenableQtyForReplacement(plan) {
+      const { qty } = readOpenableQtyForSide(plan.spec.side);
+      return qty == null ? null : normalizeDecimalString(String(qty));
+    }
+    async function waitForOpenableQty(plan, accept, checkScope, abortSignal) {
+      const deadline = Date.now() + OPENABLE_QTY_RECOVERY_TIMEOUT_MS;
+      while (true) {
+        checkScope();
+        const qty = readOpenableQtyForReplacement(plan);
+        if (qty !== null && accept(qty)) return qty;
+        if (Date.now() >= deadline) {
+          if (qty === null) throw new Error("未读取到可开数量，无法核对撤单效果");
+          return null;
+        }
+        await waitForPromiseOrAbort(delay(OPENABLE_QTY_RECOVERY_POLL_MS), abortSignal);
+      }
+    }
+    const doesOpenableQtyFitPlan = (plan, qty) => compareDecimalStrings(qty, plan.totalQty) >= 0;
+    async function waitForOpenableQtyRecovery(plan, beforeQty, releasedQty, checkScope, abortSignal) {
+      const recoveredQty = addDecimalStrings(beforeQty, multiplyDecimalByRatio(releasedQty, 50, 100));
+      const recovered = await waitForOpenableQty(plan, (qty) => doesOpenableQtyFitPlan(plan, qty) || compareDecimalStrings(qty, recoveredQty) >= 0, checkScope, abortSignal);
+      if (recovered === null) throw new Error("撤单后可开数量未恢复，可用保证金不足");
+      return doesOpenableQtyFitPlan(plan, recovered);
+    }
     async function cancelOpenOrderRowsForPlan(targets, plan, progress, setExecutionStatus, abortSignal, options) {
       if (activeCancelReceipts) throw new Error("已有撤单任务正在执行");
       const receipts = createNativeCancelReceipts(LADDER_SUBMIT_RESPONSE_TIMEOUT_MS, recentTerminalOrders);
@@ -12956,6 +12984,7 @@
       const rereadsVanishedTargets = reduceOnlyRecovery || options?.strategy === "close_orders_over_position";
       const targetQty = options?.cancelTargetQty ?? plan.totalQty;
       let targetLeftList = false;
+      let openablePlanFits = false;
       let cancelQty = "0";
       let unclickedQty = targets.reduce((total, target) => addDecimalStrings(total, target.remainingQty), "0");
       const checkScope = () => {
@@ -12969,6 +12998,11 @@
       try {
         for (const target of targets) {
           checkScope();
+          const openableQtyBefore = plan.belowMinimumQty ? await waitForOpenableQty(plan, () => true, checkScope, abortSignal) : null;
+          if (openableQtyBefore !== null && doesOpenableQtyFitPlan(plan, openableQtyBefore)) {
+            openablePlanFits = true;
+            break;
+          }
           const rows = readCurrentSymbolOpenOrderRows(getActiveOpenOrdersScope2(), plan.symbol, plan);
           const matches = rows.filter((row2) => sameNativeOrder(target, readNativeOrderIdentity(row2.row, plan.symbol)));
           const committed = !matches.length && rereadsVanishedTargets ? readNativeOpenOrderWindow(getActiveOpenOrdersScope2(), plan.symbol) : null;
@@ -13026,6 +13060,16 @@
             if (!isPositiveDecimalString(releasedQty)) throw new Error("无法确认已撤挂单数量，已停止重新挂单");
             cancelQty = addDecimalStrings(cancelQty, releasedQty);
             cancelledIds.add(String(target.orderId));
+            if (openableQtyBefore !== null) {
+              openablePlanFits = await waitForOpenableQtyRecovery(
+                plan,
+                openableQtyBefore,
+                releasedQty,
+                checkScope,
+                abortSignal
+              );
+              if (openablePlanFits) break;
+            }
             if (compareDecimalStrings(cancelQty, targetQty) >= 0) break;
           } finally {
             if (!ticket.hasStarted) ticket.finish(false);
@@ -13035,7 +13079,9 @@
           }
         }
         if (targetLeftList) return { targetLeftList: true };
-        if (compareDecimalStrings(cancelQty, targetQty) < 0) throw new Error("同向可撤挂单数量不足，已停止重新挂单");
+        if (!openablePlanFits && compareDecimalStrings(cancelQty, targetQty) < 0) {
+          throw new Error("同向可撤挂单数量不足，已停止重新挂单");
+        }
         if (options?.strategy === "confirmed_reduce_only_conflict") return;
         const listUpdated = await waitForAccountOrdersState(() => {
           checkScope();
@@ -14253,7 +14299,7 @@
           setPlanStepStatus("待替换挂单已成交或消失，重新核对持仓");
           return { ok: true, status: "target_left_list" };
         }
-        setPlanStepStatus("原挂单已撤，继续阶梯挂单");
+        setPlanStepStatus(progress.cancelledOrders > 0 ? "原挂单已撤，继续阶梯挂单" : "可开数量已足够，未撤单，继续阶梯挂单");
         return { ok: true, status: "rows_cleared" };
       } catch (e) {
         if (isLadderStoppedError(e) || isClosePositionCompletedError(e)) throw e;

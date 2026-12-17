@@ -269,7 +269,7 @@ export function renderBinanceFuturesFixture(scenario) {
             const showFeedback = (outcome) => {
               const feedback = document.createElement('div');
               feedback.setAttribute('role', 'alert');
-              feedback.textContent = outcome === 'success' ? '订单已提交成功' : '订单提交失败';
+              feedback.textContent = outcome === 'success' ? '订单已提交成功' : (scenario.host.submitFailureFeedback ?? '订单提交失败');
               document.body.append(feedback);
               record('order-submit-feedback', { action: button.textContent.trim(), submitSequence, outcome });
             };
@@ -664,8 +664,31 @@ export function renderBinanceFuturesFixture(scenario) {
           if (response.status === 200 && payload.success === true && payload.code === '000000'
             && payload.data?.status === 'CANCELED' && payload.data.orderId === orderId
             && payload.data.clientOrderId === clientOrderId && (payload.data.symbol === undefined || payload.data.symbol === symbol)
-            && state.orders.some(item => item.id === id)) clearNativeOrder(id);
+            && state.orders.some(item => item.id === id)) {
+            if (scenario.host.openableQuantityUpdatesOnReceipt) releaseOpenableQuantity();
+            clearNativeOrder(id);
+          }
         });
+      }
+
+      /** Binance recalculates the openable quantity from the account, independently of the order list. */
+      function releaseOpenableQuantity() {
+        if (scenario.host.openableQuantityAfterRowCancel !== null) {
+          const quantities = scenario.host.openableQuantityAfterRowCancel;
+          const quantity = Array.isArray(quantities) ? quantities.shift() : quantities;
+          if (quantity === undefined) throw new Error('Unexpected row cancellation: no openable quantity is declared for it');
+          const showQuantity = () => {
+            state.openableQuantity = quantity;
+            record('openable-quantity-updated', { quantity });
+            if (state.tradeMode === 'OPEN') {
+              document.querySelectorAll('.order-entry [data-testid^="max-"]').forEach(element => {
+                element.textContent = '可开 ' + state.openableQuantity + ' HYPE';
+              });
+            }
+          };
+          if (scenario.host.openableQuantityUpdateDelayMs > 0) setTimeout(showQuantity, scenario.host.openableQuantityUpdateDelayMs);
+          else showQuantity();
+        }
       }
 
       /** A row action removes only its captured native ID, even for an unsafe caller. */
@@ -674,14 +697,7 @@ export function renderBinanceFuturesFixture(scenario) {
           const removed = state.orders.filter(order => order.id === orderId);
           if (removed.length !== 1) throw new Error('Row cancellation requires one existing native order');
           state.orders = state.orders.filter(order => order.id !== orderId);
-          if (scenario.host.openableQuantityAfterRowCancel !== null) {
-            state.openableQuantity = scenario.host.openableQuantityAfterRowCancel;
-            if (state.tradeMode === 'OPEN') {
-              document.querySelectorAll('.order-entry [data-testid^="max-"]').forEach(element => {
-                element.textContent = '可开 ' + state.openableQuantity + ' HYPE';
-              });
-            }
-          }
+          if (!scenario.host.openableQuantityUpdatesOnReceipt) releaseOpenableQuantity();
           scheduleChartOrderRemovals(removed);
           record('row-cancel-cleared', { orderId });
           renderAccountWidget();

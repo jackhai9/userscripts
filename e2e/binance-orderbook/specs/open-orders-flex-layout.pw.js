@@ -159,7 +159,7 @@ for (const direction of LADDER_DIRECTIONS) {
       orders: replacementOrders(direction),
       ui: { tradeMode: direction.mode, accountTab: 'history', openableQuantity: direction.mode === 'OPEN' ? '0.04' : '10' },
       host: {
-        openableQuantityAfterRowCancel: '10',
+        openableQuantityAfterRowCancel: ['0.2', '10'],
         submitApiResponses: [
           ...(direction.mode === 'CLOSE' ? [{ outcome: 'rejected', delivery: 'immediate', code: '90802022', message: 'Reduce only order rejected' }] : []),
           ...Array.from({ length: 5 }, () => ({ outcome: 'success', delivery: 'immediate' })),
