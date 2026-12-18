@@ -25,7 +25,8 @@ const NATIVE_TAB_CLASSES = ['bn-tab', 'bn-tab__default', 'data-font-3'];
 
 /**
  * The fixed button carries Conditional, so the menu no longer offers it. A slot holding Conditional reads as
- * the Post Only it switches back to. Binance's slot keeps the type last picked in the menu also while Limit
+ * the Post Only it switches back to, without the underline Binance draws under the selected tab (its ::after),
+ * so only the fixed button is underlined. Binance's slot keeps the type last picked in the menu also while Limit
  * or Market is selected, so this follows the slot's own type, not the selected one.
  */
 export function buildOrderTypeTabsCss() {
@@ -33,6 +34,9 @@ export function buildOrderTypeTabsCss() {
   return `
     ${conditionalSlot} .bn-select-field {
       color: var(--color-SecondaryText) !important;
+    }
+    ${conditionalSlot}::after {
+      opacity: 0 !important;
     }
     ${conditionalSlot} .bn-select-field-input > [data-testid] {
       display: none !important;

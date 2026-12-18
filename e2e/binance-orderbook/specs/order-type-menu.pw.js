@@ -37,6 +37,13 @@ function visibleTabs(page) {
     }));
 }
 
+/** The entries Binance's tab underline shows under, by their text. */
+function underlinedTabs(page) {
+  return page.locator(TABS).evaluate((list) => Array.from(list.children)
+    .filter(element => getComputedStyle(element, '::after').opacity !== '0')
+    .map(element => element.textContent.trim()));
+}
+
 test('user sees Limit, Conditional, Market and the Post Only slot as four fixed entries', async ({ page }) => {
   // Given Binance's form with Post Only selected.
   const scenario = menuScenario();
@@ -61,6 +68,8 @@ test('user switches to Conditional with one click and back to Post Only with one
   // Then Conditional is picked in Binance's menu, highlighted first, and the slot offers Post Only.
   await expect.poll(async () => (await events(page, 'order-type')).map(({ value }) => value)).toEqual(['CONDITIONAL']);
   await expect.poll(() => visibleTabs(page)).toEqual(['限价', '[条件委托]', '市价', '只做 Maker']);
+  // Only the Conditional button is underlined, not also the slot that Binance selected.
+  expect(await underlinedTabs(page)).toEqual(['条件委托']);
 
   // When the user clicks the slot that reads Post Only.
   await page.locator(SLOT).click();
@@ -69,6 +78,7 @@ test('user switches to Conditional with one click and back to Post Only with one
   await expect.poll(async () => (await events(page, 'order-type-menu-pick')).map(({ testId }) => testId))
     .toEqual(['conditional', 'postOnly']);
   await expect.poll(() => visibleTabs(page)).toEqual(['限价', '条件委托', '市价', '[只做Maker]']);
+  expect(await underlinedTabs(page)).toEqual(['只做Maker']);
   expect(errors).toEqual([]);
 });
 
@@ -82,6 +92,7 @@ test('user sees one Conditional after leaving it for Market, and the slot still 
 
   // Then Market is highlighted and the slot still reads Post Only, so Conditional appears once.
   await expect.poll(() => visibleTabs(page)).toEqual(['限价', '条件委托', '[市价]', '只做 Maker']);
+  expect(await underlinedTabs(page)).toEqual(['市价']);
 
   // When the user clicks the slot.
   await page.locator(SLOT).click();
