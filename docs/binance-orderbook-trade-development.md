@@ -1482,15 +1482,20 @@ the user swapped the accounts), so only the two account names are read there.
   expiry and shared by all tabs. It restarts when the account was emptied (read as empty, or emptied by a
   confirmed native transfer) or when its balance exceeds the initial one. The script's own rebalance drops
   the Spot and Funding entries before and after each of its transfers; Options is not part of a rebalance.
-- **Confirmation.** A plain trusted click on the order form's transfer button lets that opening confirm once, if it
-  starts within 10 seconds. Option/Alt+click, another entry point or a synthetic click does not. The script clicks the
+- **Confirmation.** A plain trusted click on the order form's transfer button, or on the transfer icon beside its
+  available balance, lets that opening confirm once, if it starts within 10 seconds. Both open the same dialog; the
+  user decided on 2026-12-19 that the icon confirms too. The icon has no test id, only `aria-label="划转"` (one per
+  page in open and close mode, observed 2026-12-19; the English `Transfer` label is unobserved), so a page that shows
+  the button without exactly one such icon for 60 s raises the `transfer-icon` dependency alert. Option/Alt+click,
+  another entry point or a synthetic click does not confirm. The script clicks the
   footer's only primary button when it filled the amount itself, the route, source, amount and available balance still
   match, no field error is shown and Binance removed `aria-disabled` (observed right after the prefill, 2026-12-17). An
   active button proves only that the amount reached React's state. Any trusted pointer or key press since the click, or
   more than 20 seconds, leaves the filled dialog to the user. The click runs under the shared account lock, so a
   rebalance in any tab blocks it. The outgoing request must equal the filled transfer or it is refused. An HTTP or
   network failure, an unreadable response or a missing request is an unknown result: a separate warning row asks the user to check
-  the balances until the next plain click, which opens a manual dialog. So does every plain click while a transfer is
+  the balances until the next plain click, which opens a manual dialog. A transfer Binance rejects is left to
+  Binance's own message; the panel status row does not report it. So does every plain click while a transfer is
   unanswered for up to 30 seconds. Both rules also cover transfers that the user confirmed by hand. Once the result is known, the user's next input lifts the request check. The script never retries and never closes the dialog;
   Binance closes it after a success (user report, 2026-12-17).
 - **Manual control.** A trusted use of an account, coin or amount control stops the automation for that

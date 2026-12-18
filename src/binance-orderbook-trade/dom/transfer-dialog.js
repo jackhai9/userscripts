@@ -13,6 +13,23 @@ function readAccountCode(element) {
     .find((code) => matchesBinancePageText(text, BINANCE_PAGE_TEXT.transferAccount[code])) ?? null;
 }
 
+/** Svgs that name the transfer action: on the trading page, the icon beside the order form's available balance. */
+export function findTransferIcons(document) {
+  return Array.from(document.querySelectorAll('svg[aria-label]'))
+    .filter((icon) => matchesBinancePageText(icon.getAttribute('aria-label'), BINANCE_PAGE_TEXT.transferAction));
+}
+
+/**
+ * The control that a click on `target` used to open the transfer dialog from the order form: its transfer button,
+ * or the transfer icon beside its available balance (same dialog, observed on 2026-12-19). Otherwise `null`.
+ */
+export function findTransferOpener(target) {
+  const button = target.closest?.(TRANSFER_BUTTON_SELECTOR);
+  if (button) return button;
+  const icon = target.closest?.('svg[aria-label]');
+  return icon && matchesBinancePageText(icon.getAttribute('aria-label'), BINANCE_PAGE_TEXT.transferAction) ? icon : null;
+}
+
 export function findTransferDialog(document) {
   return document.querySelector(TRANSFER_DIALOG_SELECTOR);
 }

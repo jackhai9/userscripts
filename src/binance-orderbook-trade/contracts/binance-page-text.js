@@ -17,6 +17,11 @@ export const BINANCE_PAGE_TEXT = Object.freeze({
   // Ticker labels observed on zh-CN and en futures pages on 2026-11-11.
   markPrice: freezeLabels(['标记价格', 'Mark']),
   submitBusy: freezeLabels(['提交中', 'Placing', 'Loading']),
+  /**
+   * The transfer icon beside the order form's available balance has only this `aria-label` (zh-CN observed on
+   * 2026-12-19; the English label is assumed from the order form's own "Transfer" button).
+   */
+  transferAction: freezeLabels(['划转', 'Transfer']),
   /** Account names from Binance's public `asset-transfer` copy (zh-CN and en), keyed by account code. */
   transferAccount: Object.freeze({
     MAIN: freezeLabels(['现货', 'Spot']),

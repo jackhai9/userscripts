@@ -3,7 +3,7 @@
 // @namespace    binance.orderbook.trade
 // @icon         data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2064%2064%22%3E%3Crect%20width%3D%2264%22%20height%3D%2264%22%20rx%3D%2214%22%20fill%3D%22%23f0b90b%22%2F%3E%3Ctext%20x%3D%2232%22%20y%3D%2249%22%20text-anchor%3D%22middle%22%20font-family%3D%22Arial%2C%20sans-serif%22%20font-size%3D%2242%22%20font-weight%3D%22800%22%20fill%3D%22%23111827%22%3EJ%3C%2Ftext%3E%3C%2Fsvg%3E
 // @icon64       data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2064%2064%22%3E%3Crect%20width%3D%2264%22%20height%3D%2264%22%20rx%3D%2214%22%20fill%3D%22%23f0b90b%22%2F%3E%3Ctext%20x%3D%2232%22%20y%3D%2249%22%20text-anchor%3D%22middle%22%20font-family%3D%22Arial%2C%20sans-serif%22%20font-size%3D%2242%22%20font-weight%3D%22800%22%20fill%3D%22%23111827%22%3EJ%3C%2Ftext%3E%3C%2Fsvg%3E
-// @version      2.7.321
+// @version      2.7.322
 // @author       jackhai9
 // @description  单击订单簿价格，按当前开仓/平仓 tab 自动填数量并执行下单，内置数量倍率面板
 // @match        https://www.binance.com/*/futures/*
@@ -36,6 +36,11 @@
     // Ticker labels observed on zh-CN and en futures pages on 2026-11-11.
     markPrice: freezeLabels(["标记价格", "Mark"]),
     submitBusy: freezeLabels(["提交中", "Placing", "Loading"]),
+    /**
+     * The transfer icon beside the order form's available balance has only this `aria-label` (zh-CN observed on
+     * 2026-12-19; the English label is assumed from the order form's own "Transfer" button).
+     */
+    transferAction: freezeLabels(["划转", "Transfer"]),
     /** Account names from Binance's public `asset-transfer` copy (zh-CN and en), keyed by account code. */
     transferAccount: Object.freeze({
       MAIN: freezeLabels(["现货", "Spot"]),
@@ -551,6 +556,16 @@
       reasons: Object.freeze({
         "sound-stream": localizedText("账户订单推送", "account order stream"),
         "sound-asset": localizedText("提示音文件", "trade sound file")
+      })
+    }),
+    "transfer-icon": Object.freeze({
+      label: localizedText("划转图标", "Transfer icon"),
+      consequence: localizedText(
+        "点「可用」旁的划转图标只会填好金额、不会自动确认；下单区的「划转」按钮不受影响",
+        "the transfer icon beside the available balance only fills in the amount and does not confirm; the order form's Transfer button still confirms"
+      ),
+      reasons: Object.freeze({
+        label: localizedText("图标的划转标签", "icon transfer label")
       })
     }),
     "transfer-dialog": Object.freeze({
@@ -7835,6 +7850,15 @@
     const text = element?.textContent ?? "";
     return Object.keys(BINANCE_PAGE_TEXT.transferAccount).find((code) => matchesBinancePageText(text, BINANCE_PAGE_TEXT.transferAccount[code])) ?? null;
   }
+  function findTransferIcons(document2) {
+    return Array.from(document2.querySelectorAll("svg[aria-label]")).filter((icon) => matchesBinancePageText(icon.getAttribute("aria-label"), BINANCE_PAGE_TEXT.transferAction));
+  }
+  function findTransferOpener(target) {
+    const button = target.closest?.(TRANSFER_BUTTON_SELECTOR);
+    if (button) return button;
+    const icon = target.closest?.("svg[aria-label]");
+    return icon && matchesBinancePageText(icon.getAttribute("aria-label"), BINANCE_PAGE_TEXT.transferAction) ? icon : null;
+  }
   function findTransferDialog(document2) {
     return document2.querySelector(TRANSFER_DIALOG_SELECTOR);
   }
@@ -8352,7 +8376,7 @@
       const { asset, amount, kindType } = JSON.parse(body);
       return asset === "USDT" && kindType === `${auto.source}_FUTURE` && compareDecimalStrings(String(amount), auto.amount) === 0;
     }
-    function observeTransfer(current, body, response, outcome) {
+    function observeTransfer(current, body, outcome) {
       const balances = current.wallets?.balances ?? {};
       const { auto } = current;
       endSession(current);
@@ -8360,7 +8384,8 @@
         auto.requestSent();
         void outcome.then(auto.finish);
       }
-      response.then(readPayload).then(async () => {
+      outcome.then(async (result) => {
+        if (result !== "success") return;
         const { asset, amount, kindType } = JSON.parse(body);
         const source = kindType.split("_")[0];
         const balance = balances[source] ?? null;
@@ -8371,7 +8396,7 @@
       }).catch(onError);
     }
     document2.addEventListener("click", (event) => {
-      const opening = !!event.target.closest?.(TRANSFER_BUTTON_SELECTOR);
+      const opening = findTransferOpener(event.target) !== null;
       if (event.isTrusted && event.detail <= 1) {
         releaseAutoConfirm();
         if (opening && !event.altKey) confirmRequestedAt = view.performance.now();
@@ -8419,7 +8444,7 @@
           observeWallet(current, observe());
           renderSoon(current);
         } else if (transfers) {
-          observeTransfer(current, body, observe(), trackTransfer(observe()));
+          observeTransfer(current, body, trackTransfer(observe()));
         }
         return request;
       },
@@ -17172,6 +17197,7 @@
       tradeQuantityTestIdsMissingSince = null;
       depthProfileGeometryMissingSince = null;
       requestHeadersMissingSince = null;
+      transferIconMissingSince = null;
       clearCancelNoOrdersFeedback();
       removeLegendLink(document);
       cancelCurrentSymbolOpenOrdersBlocksLadderActions = false;
@@ -18027,6 +18053,25 @@
         detail: `no csrftoken in ${bapiFetchSeenCount} /bapi/ requests for ${REQUEST_HEADERS_GRACE_MS / 1e3} s` + (bncHeaderExtractError ? `; last read error: ${bncHeaderExtractError.message}` : "")
       });
     }
+    const TRANSFER_ICON_GRACE_MS = 6e4;
+    let transferIconMissingSince = null;
+    let transferIconBreakReported = false;
+    function syncTransferIconContract() {
+      const button = document.querySelector(TRANSFER_BUTTON_SELECTOR);
+      const icons = findTransferIcons(document).filter((icon) => isVisibleElement(icon));
+      if (!button || !isVisibleElement(button) || icons.length === 1) {
+        transferIconMissingSince = null;
+        return;
+      }
+      const now = performance.now();
+      transferIconMissingSince ?? (transferIconMissingSince = now);
+      if (now - transferIconMissingSince < TRANSFER_ICON_GRACE_MS || transferIconBreakReported) return;
+      transferIconBreakReported = true;
+      reportDependencyBreak("transfer-icon")({
+        reason: "label",
+        detail: `${icons.length} visible svgs labelled as transfer beside the order form's transfer button for ${TRANSFER_ICON_GRACE_MS / 1e3} s`
+      });
+    }
     let accountOrdersListShapeReported = false;
     let accountOrderRowShapeReported = false;
     function reportOpenOrderListShape(root, where) {
@@ -18125,6 +18170,7 @@
       syncTradeQuantityContract();
       syncDepthProfileContract();
       syncRequestHeadersContract();
+      syncTransferIconContract();
       syncOrderFormFit();
     }
     function startRouteWatcher() {
@@ -18174,6 +18220,7 @@
         tradeQuantityTestIdsMissingSince = null;
         depthProfileGeometryMissingSince = null;
         requestHeadersMissingSince = null;
+        transferIconMissingSince = null;
         orderFormBoxMissingSince = null;
         return;
       }

@@ -354,6 +354,16 @@ const DEPENDENCY_AREAS = Object.freeze({
       'sound-asset': localizedText('提示音文件', 'trade sound file'),
     }),
   }),
+  'transfer-icon': Object.freeze({
+    label: localizedText('划转图标', 'Transfer icon'),
+    consequence: localizedText(
+      '点「可用」旁的划转图标只会填好金额、不会自动确认；下单区的「划转」按钮不受影响',
+      'the transfer icon beside the available balance only fills in the amount and does not confirm; the order form\'s Transfer button still confirms',
+    ),
+    reasons: Object.freeze({
+      label: localizedText('图标的划转标签', 'icon transfer label'),
+    }),
+  }),
   'transfer-dialog': Object.freeze({
     label: localizedText('划转弹窗辅助', 'Transfer dialog assistant'),
     consequence: localizedText(

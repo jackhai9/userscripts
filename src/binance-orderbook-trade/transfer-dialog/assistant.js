@@ -13,13 +13,13 @@ import {
 } from '../core/transfer-batch.js';
 import {
   findTransferDialog,
+  findTransferOpener,
   isManualTransferControl,
   isTransferDialogSourceSelectable,
   readTransferDialog,
   selectTransferDialogSource,
   setTransferDialogAmount,
   setTransferDialogNotice,
-  TRANSFER_BUTTON_SELECTOR,
 } from '../dom/transfer-dialog.js';
 
 const WALLET_PATH = '/bapi/asset/v2/private/asset-service/wallet/balance';
@@ -60,7 +60,7 @@ async function readPayload(response) {
  * the placeholder `0`, the first funded source, and an equal part of that source's batch.
  *
  * It confirms the amount it filled in when the user opened the dialog with a plain click on the order
- * form's transfer button and has not touched the mouse or keyboard since; Option/Alt+click leaves the
+ * form's transfer button or the transfer icon beside its available balance and has not touched the mouse or keyboard since; Option/Alt+click leaves the
  * confirmation to the user. One click confirms at most once. After an unknown result the next opening
  * is manual, because the funds may already have moved.
  *
@@ -497,7 +497,7 @@ export function createTransferDialogAssistant({
     return asset === 'USDT' && kindType === `${auto.source}_FUTURE` && compareDecimalStrings(String(amount), auto.amount) === 0;
   }
 
-  function observeTransfer(current, body, response, outcome) {
+  function observeTransfer(current, body, outcome) {
     const balances = current.wallets?.balances ?? {};
     const { auto } = current;
     endSession(current);
@@ -505,7 +505,9 @@ export function createTransferDialogAssistant({
       auto.requestSent();
       void outcome.then(auto.finish);
     }
-    response.then(readPayload).then(async () => {
+    // Binance reports a rejected transfer itself, and an unknown one raises the warning row; only a success settles.
+    outcome.then(async (result) => {
+      if (result !== 'success') return;
       const { asset, amount, kindType } = JSON.parse(body);
       const source = kindType.split('_')[0];
       const balance = balances[source] ?? null;
@@ -520,7 +522,7 @@ export function createTransferDialogAssistant({
   // nothing is not a break: Binance shows the button before it responds to clicks. Neither is a repeated click on
   // an observed dialog, nor one that appeared too late to have sent its first request.
   document.addEventListener('click', (event) => {
-    const opening = !!event.target.closest?.(TRANSFER_BUTTON_SELECTOR);
+    const opening = findTransferOpener(event.target) !== null;
     // The second click of a double click belongs to the first one.
     if (event.isTrusted && event.detail <= 1) {
       releaseAutoConfirm();
@@ -571,7 +573,7 @@ export function createTransferDialogAssistant({
         observeWallet(current, observe());
         renderSoon(current);
       } else if (transfers) {
-        observeTransfer(current, body, observe(), trackTransfer(observe()));
+        observeTransfer(current, body, trackTransfer(observe()));
       }
       return request;
     },
