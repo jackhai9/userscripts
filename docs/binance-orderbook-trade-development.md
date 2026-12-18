@@ -693,8 +693,11 @@ picking worked in both. The wait is ten seconds. Verified on 2026-12-18.
 - The script inserts a `条件委托` button (Binance's own tab classes, not `role="tab"`, so
   account-order tab searches ignore it) between `LIMIT` and `MARKET`. It picks Conditional
   in the menu, which no longer offers it; every other menu option stays native.
-- While Conditional is selected, the slot reads `只做 Maker` in the inactive color and a
-  click on it picks Post Only in the menu instead of reselecting Conditional.
+- While the slot holds Conditional, it reads `只做 Maker` in the inactive color and a click
+  on it picks Post Only in the menu instead of reselecting Conditional. The slot keeps
+  Conditional after the user selects Limit or Market, so this follows the slot's own
+  `data-tab-key`, not the selected type (2.7.315; before, the row showed Conditional twice
+  after switching from Conditional to Market).
 - Ladders that need Post Only pick it in the menu when no Post Only tab is visible.
 - An orderbook click outside Limit and Post Only places nothing and reports
   `单击下单未执行：请先切到只做 Maker 或限价`; in another type it would fill that form, for
@@ -1288,7 +1291,7 @@ Run manual checks when behavior touches trading flow, DOM selectors, account ord
 
 - switch symbol, then immediately click an orderbook price
 - test both `LIMIT` and `MARKET`
-- check the order type row always reads `限价 | 条件委托 | 市价 | 只做 Maker`, whichever is selected, and the menu offers no `条件委托`; click `条件委托`, then the slot, and verify each click switches once; with the form left on Conditional, run a ladder and verify it switches to Post Only; click the orderbook on Conditional and verify nothing is placed
+- check the order type row always reads `限价 | 条件委托 | 市价 | 只做 Maker`, whichever is selected, and the menu offers no `条件委托`; click `条件委托`, then the slot, and verify each click switches once; click `条件委托`, then `市价`, and verify the slot still reads `只做 Maker`; with the form left on Conditional, run a ladder and verify it switches to Post Only; click the orderbook on Conditional and verify nothing is placed
 - test open and close modes
 - verify rules-not-ready refuses to order
 - verify orderbook precision recommendation comes from latest-trade price movement, not from the current orderbook display precision
