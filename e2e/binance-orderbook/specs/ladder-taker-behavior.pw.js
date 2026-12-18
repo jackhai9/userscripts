@@ -593,7 +593,7 @@ for (const [name, taker, overrides, field] of [
 
 test('user stops without any order when the page has no market order tab', async ({ page }) => {
   // Given a native form that offers only Limit and Post Only.
-  const host = await openUserscriptScenario(page, openScenario({ orderTypeTabs: ['LIMIT', 'POST_ONLY'] }), { replacementStream: true });
+  const host = await openUserscriptScenario(page, openScenario({ orderTypeMenu: false, orderTypeTabs: ['LIMIT', 'POST_ONLY'] }), { replacementStream: true });
   await chooseLadder(page, { taker: 50 });
 
   // When the user runs the ladder.

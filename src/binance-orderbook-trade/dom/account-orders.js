@@ -382,6 +382,21 @@ export function findSelectedAccountOrdersTab(root, { isVisibleElement }) {
   return findAccountTabCandidates(tabGroup, isVisibleElement, '[role="tab"][aria-selected="true"]')[0] || null;
 }
 
+/**
+ * Names what is missing when no Open Orders scope is found, so a failure says whether the tab was left,
+ * absent, or showed no recognizable list.
+ */
+export function describeMissingOpenOrdersScope(root, { isVisibleElement }) {
+  const tab = findOpenOrdersTab(root, { isVisibleElement });
+  if (!tab) return { reason: 'tab_not_found', selectedTab: null };
+  if (tab.getAttribute('aria-selected') === 'true') return { reason: 'panel_not_found', selectedTab: null };
+  const group = getAccountOrdersTabGroup(tab, { isVisibleElement });
+  const selected = group
+    ? findAccountTabCandidates(group, isVisibleElement).filter((candidate) => candidate.getAttribute('aria-selected') === 'true')
+    : [];
+  return { reason: 'tab_not_selected', selectedTab: selected.length === 1 ? getNormalizedText(selected[0]) : null };
+}
+
 export function getActiveOpenOrdersScope(root, {
   isVisibleElement,
   findHideOtherSymbolCheckbox,

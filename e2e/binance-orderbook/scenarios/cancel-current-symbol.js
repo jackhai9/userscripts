@@ -95,6 +95,11 @@ export function createCancelScenario(overrides = {}) {
       orderTypeTabs: ['LIMIT', 'MARKET', 'POST_ONLY'],
       // false renders the tabs without host commits, like a native selection that never settles.
       orderTypeTabsInteractive: true,
+      // true renders Binance's tab list: Limit, Market and one slot whose hover menu picks the other types.
+      // false renders only the listed tabs, without the list, for forms missing some of them.
+      orderTypeMenu: true,
+      // The type the menu slot starts with, and the selected type, when orderTypeMenu is true.
+      menuOrderType: 'POST_ONLY',
       placeOrderBodyOverrides: null,
       marketLotSize: { minQty: '0.01', stepSize: '0.01', maxQty: '1000000' },
       minNotional: '5',
@@ -189,6 +194,11 @@ export function createCancelScenario(overrides = {}) {
   if (!scenario.host.orderTypeTabs.includes('POST_ONLY')
     || scenario.host.orderTypeTabs.some(key => !['LIMIT', 'MARKET', 'POST_ONLY'].includes(key))) {
     throw new Error(`Unsupported order type tabs: ${scenario.host.orderTypeTabs}`);
+  }
+  if (typeof scenario.host.orderTypeMenu !== 'boolean'
+    || !['POST_ONLY', 'CONDITIONAL'].includes(scenario.host.menuOrderType)
+    || (scenario.host.orderTypeMenu && scenario.host.orderTypeTabs.join() !== 'LIMIT,MARKET,POST_ONLY')) {
+    throw new Error(`Unsupported order type menu: ${scenario.host.orderTypeMenu} ${scenario.host.menuOrderType}`);
   }
   if (typeof scenario.host.orderTypeTabsInteractive !== 'boolean') {
     throw new Error('Order type tab interactivity must be a boolean');

@@ -18,7 +18,7 @@ async function cancelResult(page) {
   return page.evaluate(() => window.__CANCEL_TEST_RESULT__);
 }
 
-for (const changed of ['symbol', 'scope', 'filter']) {
+for (const changed of ['symbol', 'scope', 'tab', 'filter']) {
   test(`user stops cancellation observation when its ${changed} changes after native confirmation`, async ({ page }) => {
     // Given the native host accepts one scoped cancellation but does not claim its orders are cleared.
     await installScenarioClock(page);
@@ -39,14 +39,17 @@ for (const changed of ['symbol', 'scope', 'filter']) {
     await page.evaluate(changed => {
       if (changed === 'symbol') window.__BINANCE_FIXTURE__.switchSymbol('BTCUSDT');
       if (changed === 'scope') document.querySelector('#OPEN_ORDERS').remove();
+      if (changed === 'tab') document.querySelector('[data-account-tab="positions"]').click();
       if (changed === 'filter') document.querySelector('[role="checkbox"][name="hideOtherSymbol"]').click();
     }, changed);
     await page.clock.runFor(9000);
 
-    // Then the exact loss of evidence is reported without a second request or a fabricated cleared result.
+    // Then the exact loss of evidence, and for a lost panel what was missing and since when, is reported
+    // without a second request or a fabricated cleared result.
     const expected = {
       symbol: { status: 'symbol_changed', message: '等待撤单完成时交易对已变化' },
-      scope: { status: 'scope_not_found', message: '等待撤单完成时未找到当前委托面板' },
+      scope: { status: 'scope_not_found', message: '等待撤单完成时未找到当前委托面板（当前委托已选中，但未识别到委托列表，撤单确认后 0.1 秒起）' },
+      tab: { status: 'scope_not_found', message: '等待撤单完成时未找到当前委托面板（当前选中：仓位(2)，撤单确认后 0.1 秒起）' },
       filter: { status: 'symbol_filter_not_confirmed', message: '等待撤单完成时未确认仅显示当前交易对挂单' },
     }[changed];
     await expect.poll(() => cancelResult(page)).toEqual({ ok: false, ...expected });

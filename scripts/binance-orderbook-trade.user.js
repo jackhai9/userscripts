@@ -3,7 +3,7 @@
 // @namespace    binance.orderbook.trade
 // @icon         data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2064%2064%22%3E%3Crect%20width%3D%2264%22%20height%3D%2264%22%20rx%3D%2214%22%20fill%3D%22%23f0b90b%22%2F%3E%3Ctext%20x%3D%2232%22%20y%3D%2249%22%20text-anchor%3D%22middle%22%20font-family%3D%22Arial%2C%20sans-serif%22%20font-size%3D%2242%22%20font-weight%3D%22800%22%20fill%3D%22%23111827%22%3EJ%3C%2Ftext%3E%3C%2Fsvg%3E
 // @icon64       data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2064%2064%22%3E%3Crect%20width%3D%2264%22%20height%3D%2264%22%20rx%3D%2214%22%20fill%3D%22%23f0b90b%22%2F%3E%3Ctext%20x%3D%2232%22%20y%3D%2249%22%20text-anchor%3D%22middle%22%20font-family%3D%22Arial%2C%20sans-serif%22%20font-size%3D%2242%22%20font-weight%3D%22800%22%20fill%3D%22%23111827%22%3EJ%3C%2Ftext%3E%3C%2Fsvg%3E
-// @version      2.7.312
+// @version      2.7.313
 // @author       jackhai9
 // @description  单击订单簿价格，按当前开仓/平仓 tab 自动填数量并执行下单，内置数量倍率面板
 // @match        https://www.binance.com/*/futures/*
@@ -418,6 +418,19 @@
       ),
       reasons: Object.freeze({
         "page-header": localizedText("顶部导航栏结构", "page header structure")
+      })
+    }),
+    "order-type-menu": Object.freeze({
+      label: localizedText("下单类型切换", "Order type switching"),
+      consequence: localizedText(
+        "下单框停在条件委托等类型时，阶梯无法切回只做 Maker 而不会启动，「条件委托」按钮和菜单里的「限价」也可能失效；请手动选择下单类型",
+        `while the form is on Conditional or another menu type, ladders cannot return to Post Only and do not start, and the "Conditional" button and the menu's "Limit" may not work; choose the order type by hand`
+      ),
+      reasons: Object.freeze({
+        "tabs-not-recognized": localizedText("下单类型标签结构", "order type tab structure"),
+        "slot-not-found": localizedText("下单类型菜单入口", "order type menu entry"),
+        "option-not-found": localizedText("下单类型菜单选项", "order type menu option"),
+        "limit-tab-not-found": localizedText("限价标签", "Limit tab")
       })
     }),
     "taker-mark-price": Object.freeze({
@@ -2954,6 +2967,14 @@
     if (!tabGroup) return null;
     return findAccountTabCandidates(tabGroup, isVisibleElement, '[role="tab"][aria-selected="true"]')[0] || null;
   }
+  function describeMissingOpenOrdersScope(root, { isVisibleElement }) {
+    const tab = findOpenOrdersTab(root, { isVisibleElement });
+    if (!tab) return { reason: "tab_not_found", selectedTab: null };
+    if (tab.getAttribute("aria-selected") === "true") return { reason: "panel_not_found", selectedTab: null };
+    const group = getAccountOrdersTabGroup(tab, { isVisibleElement });
+    const selected = group ? findAccountTabCandidates(group, isVisibleElement).filter((candidate) => candidate.getAttribute("aria-selected") === "true") : [];
+    return { reason: "tab_not_selected", selectedTab: selected.length === 1 ? getNormalizedText(selected[0]) : null };
+  }
   function getActiveOpenOrdersScope(root, {
     isVisibleElement,
     findHideOtherSymbolCheckbox,
@@ -3677,6 +3698,146 @@
       }
     }
     return buttons.length === 1 ? buttons[0] : null;
+  }
+
+  // src/binance-orderbook-trade/dom/order-type-tabs.js
+  var ORDER_TYPE_MENU_OPTION = Object.freeze({
+    postOnly: "postOnly",
+    conditional: "conditional"
+  });
+  var ORDER_TYPE_TABS_ATTR = "data-jh-order-type-tabs";
+  var ORDER_TYPE_SLOT_ATTR = "data-jh-order-type-slot";
+  var ORDER_TYPE_SLOT_LABEL_ATTR = "data-jh-order-type-label";
+  var ORDER_TYPE_MENU_ATTR = "data-jh-order-type-menu";
+  var ORDER_TYPE_CONDITIONAL_BUTTON_ATTR = "data-jh-order-type-conditional";
+  var ORDER_TYPE_LIMIT_OPTION_ATTR = "data-jh-order-type-limit";
+  var LIMIT_TAB_KEY = "LIMIT";
+  var CONDITIONAL_TAB_KEY = "CONDITIONAL";
+  var NATIVE_TAB_CLASSES = ["bn-tab", "bn-tab__default", "data-font-3"];
+  var NATIVE_OPTION_CLASSES = ["bn-select-option", "icon", "gap-2"];
+  function buildOrderTypeTabsCss() {
+    const tabs = `[${ORDER_TYPE_TABS_ATTR}]`;
+    const conditionalSlot = `[${ORDER_TYPE_TABS_ATTR}="${CONDITIONAL_TAB_KEY}"] > [${ORDER_TYPE_SLOT_ATTR}]`;
+    return `
+    ${tabs} > [role="tab"][data-tab-key="${LIMIT_TAB_KEY}"][aria-selected="false"] {
+      display: none !important;
+    }
+    ${conditionalSlot} .bn-select-field {
+      color: var(--color-SecondaryText) !important;
+    }
+    ${conditionalSlot} .bn-select-field-input > [data-testid] {
+      display: none !important;
+    }
+    ${conditionalSlot} .bn-select-field-input::before {
+      content: attr(${ORDER_TYPE_SLOT_LABEL_ATTR});
+      padding-right: 4px;
+      white-space: nowrap;
+    }
+    [${ORDER_TYPE_MENU_ATTR}] > [role="option"][data-testid="${ORDER_TYPE_MENU_OPTION.conditional}"] {
+      display: none !important;
+    }
+  `;
+  }
+  function tabKey(tab) {
+    return String(tab?.getAttribute("data-tab-key") || "").toUpperCase();
+  }
+  function findOrderTypeTabList(marketTab) {
+    const list = marketTab?.parentElement;
+    return list?.getAttribute("role") === "tablist" ? list : null;
+  }
+  function nativeTabs(tabList) {
+    return Array.from(tabList.children).filter((tab) => tab.getAttribute("role") === "tab" && tab.hasAttribute("data-tab-key"));
+  }
+  function findOrderTypeTab(tabList, key) {
+    const tabs = nativeTabs(tabList).filter((tab) => tabKey(tab) === key);
+    return tabs.length === 1 ? tabs[0] : null;
+  }
+  function findOrderTypeMenuSlot(tabList) {
+    const slots = nativeTabs(tabList).filter((tab) => tab.querySelector('[role="combobox"][aria-haspopup="listbox"]'));
+    return slots.length === 1 ? slots[0] : null;
+  }
+  function readSelectedOrderTypeKey(tabList) {
+    const selected = nativeTabs(tabList).filter((tab) => tab.getAttribute("aria-selected") === "true");
+    return selected.length === 1 ? tabKey(selected[0]) : null;
+  }
+  function findOrderTypeMenu(slot) {
+    const id = slot.querySelector('[role="combobox"]')?.getAttribute("aria-controls");
+    if (!id) return null;
+    const menu = slot.ownerDocument.getElementById(id);
+    return menu?.getAttribute("role") === "listbox" ? menu : null;
+  }
+  function findOrderTypeMenuOption(menu, testId) {
+    return Array.from(menu.children).find((option) => option.getAttribute("role") === "option" && option.getAttribute("data-testid") === testId) || null;
+  }
+  function hoverOrderTypeMenuSlot(slot, entering) {
+    const trigger = slot.querySelector(".bn-select-trigger");
+    if (!trigger) return false;
+    const doc = slot.ownerDocument;
+    const view = doc.defaultView;
+    const PointerCtor = view.PointerEvent || view.MouseEvent;
+    const events = entering ? [["pointerover", PointerCtor], ["mouseover", view.MouseEvent]] : [["pointerout", PointerCtor], ["mouseout", view.MouseEvent]];
+    for (const [type, EventCtor] of events) {
+      trigger.dispatchEvent(new EventCtor(type, {
+        bubbles: true,
+        cancelable: true,
+        view,
+        relatedTarget: entering ? null : doc.body
+      }));
+    }
+    return true;
+  }
+  function syncOrderTypeTabs(tabList, { conditionalLabel, postOnlyLabel, onConditionalClick }) {
+    const marketTab = findOrderTypeTab(tabList, "MARKET");
+    const slot = findOrderTypeMenuSlot(tabList);
+    const fieldInput = slot?.querySelector(".bn-select-field-input");
+    if (!marketTab || !slot || !fieldInput || !findOrderTypeTab(tabList, LIMIT_TAB_KEY)) return null;
+    const selectedKey = readSelectedOrderTypeKey(tabList) || "";
+    setAttributeIfChanged(tabList, ORDER_TYPE_TABS_ATTR, selectedKey);
+    for (const tab of nativeTabs(tabList)) {
+      if (tab === slot) setAttributeIfChanged(tab, ORDER_TYPE_SLOT_ATTR, "");
+      else if (tab.hasAttribute(ORDER_TYPE_SLOT_ATTR)) tab.removeAttribute(ORDER_TYPE_SLOT_ATTR);
+    }
+    setAttributeIfChanged(fieldInput, ORDER_TYPE_SLOT_LABEL_ATTR, postOnlyLabel);
+    let button = tabList.querySelector(`:scope > [${ORDER_TYPE_CONDITIONAL_BUTTON_ATTR}]`);
+    if (!button) {
+      button = tabList.ownerDocument.createElement("div");
+      button.setAttribute(ORDER_TYPE_CONDITIONAL_BUTTON_ATTR, "");
+      button.setAttribute("role", "button");
+      button.tabIndex = 0;
+      button.classList.add(...NATIVE_TAB_CLASSES);
+      button.addEventListener("click", (event) => {
+        event.stopPropagation();
+        onConditionalClick();
+      });
+    }
+    if (button.nextElementSibling !== marketTab) tabList.insertBefore(button, marketTab);
+    if (button.textContent !== conditionalLabel) button.textContent = conditionalLabel;
+    const active = selectedKey === CONDITIONAL_TAB_KEY;
+    if (button.classList.contains("active") !== active) button.classList.toggle("active", active);
+    setAttributeIfChanged(button, "aria-pressed", String(active));
+    return button;
+  }
+  function decorateOrderTypeMenu(menu, { limitLabel, limitSelected, onLimitClick }) {
+    setAttributeIfChanged(menu, ORDER_TYPE_MENU_ATTR, "");
+    let option = menu.querySelector(`:scope > [${ORDER_TYPE_LIMIT_OPTION_ATTR}]`);
+    if (!option) {
+      option = menu.ownerDocument.createElement("div");
+      option.setAttribute(ORDER_TYPE_LIMIT_OPTION_ATTR, "");
+      option.setAttribute("role", "option");
+      option.classList.add(...NATIVE_OPTION_CLASSES);
+      option.textContent = limitLabel;
+      option.addEventListener("click", (event) => {
+        event.stopPropagation();
+        onLimitClick();
+      });
+      menu.prepend(option);
+    }
+    option.classList.toggle("active", limitSelected);
+    setAttributeIfChanged(option, "aria-selected", String(limitSelected));
+    return option;
+  }
+  function setAttributeIfChanged(element, name, value) {
+    if (element.getAttribute(name) !== value) element.setAttribute(name, value);
   }
 
   // src/binance-orderbook-trade/core/orderbook.js
@@ -8258,6 +8419,21 @@
     const LADDER_CONTROL_BUTTON_FONT_SIZE = 14;
     const PANEL_BOTTOM_TOOLTIP_GAP = 12;
     const TRADE_UI_STATE_TIMEOUT_MS = 1e3;
+    const ORDER_TYPE_MENU_TIMEOUT_MS = 1e4;
+    const ORDER_TYPE_MENU_POLL_MS = 50;
+    const ORDER_TYPE_TABS_RECHECK_MS = 3e3;
+    const ORDER_TYPE_COPY = Object.freeze({
+      conditional: localizedText("条件委托", "Conditional"),
+      postOnly: localizedText("只做 Maker", "Post Only"),
+      limit: localizedText("限价", "Limit"),
+      conditionalFailed: localizedText("未能切换到条件委托", "Could not switch to Conditional"),
+      postOnlyFailed: localizedText("未能切换到只做 Maker", "Could not switch to Post Only")
+    });
+    const reportedOrderTypeMenuBreaks = /* @__PURE__ */ new Set();
+    let orderTypeTabList = null;
+    let orderTypeTabsObserver = null;
+    let orderTypeMenuDecoration = null;
+    let orderTypeTabsRecheckTimer = 0;
     const TRADE_ACTION_BUTTON_READY_TIMEOUT_SECONDS = 3;
     const TRADE_ACTION_BUTTON_READY_TIMEOUT_MS = TRADE_ACTION_BUTTON_READY_TIMEOUT_SECONDS * 1e3;
     const ROUTE_WATCHDOG_MS = 5e3;
@@ -8437,6 +8613,14 @@
         }
       }
     `;
+      (document.head || document.documentElement).appendChild(style);
+    })();
+    (function injectOrderTypeTabsStyle() {
+      const styleId = "jh-order-type-tabs-style";
+      if (document.getElementById(styleId)) return;
+      const style = document.createElement("style");
+      style.id = styleId;
+      style.textContent = buildOrderTypeTabsCss();
       (document.head || document.documentElement).appendChild(style);
     })();
     function emit(level, ...args) {
@@ -10438,7 +10622,7 @@
     async function ensurePostOnlyOrderType() {
       if (isPostOnlyOrderTypeActive()) return true;
       const tab = findPostOnlyOrderTab();
-      if (!tab) return false;
+      if (!tab) return selectOrderTypeMenuOption(ORDER_TYPE_MENU_OPTION.postOnly, BINANCE_POST_ONLY_ORDER_TYPE);
       const mutationRoot = getTradeMutationRoot();
       tab.click();
       const active = await waitForTradeFormMutationState(
@@ -10448,6 +10632,143 @@
       );
       invalidateTradeButtonCache();
       return active === true;
+    }
+    function reportOrderTypeMenuBreak(reason, detail = null) {
+      if (reportedOrderTypeMenuBreaks.has(reason)) return;
+      reportedOrderTypeMenuBreaks.add(reason);
+      reportDependencyBreak("order-type-menu")({ reason, detail });
+    }
+    function findOrderTypeTabList2() {
+      const marketTab = findMarketOrderTab();
+      return marketTab ? findOrderTypeTabList(marketTab) : null;
+    }
+    function noteOrderTypeTabsRecognized(recognized) {
+      if (recognized) {
+        window.clearTimeout(orderTypeTabsRecheckTimer);
+        orderTypeTabsRecheckTimer = 0;
+        return;
+      }
+      if (orderTypeTabsRecheckTimer) return;
+      orderTypeTabsRecheckTimer = window.setTimeout(() => {
+        orderTypeTabsRecheckTimer = 0;
+        ensureOrderTypeTabs({ recheck: true });
+      }, ORDER_TYPE_TABS_RECHECK_MS);
+    }
+    function findOpenOrderTypeMenu(slot) {
+      const menu = slot.isConnected ? findOrderTypeMenu(slot) : null;
+      return menu && isVisibleElement(menu) ? menu : null;
+    }
+    async function selectOrderTypeMenuOption(testId, expectedKey) {
+      const tabList = findOrderTypeTabList2();
+      const slot = tabList ? findOrderTypeMenuSlot(tabList) : null;
+      if (!slot) {
+        reportOrderTypeMenuBreak("slot-not-found");
+        return false;
+      }
+      if (!hoverOrderTypeMenuSlot(slot, true)) {
+        reportOrderTypeMenuBreak("slot-not-found", "trigger");
+        return false;
+      }
+      const deadline = Date.now() + ORDER_TYPE_MENU_TIMEOUT_MS;
+      let menu = findOpenOrderTypeMenu(slot);
+      while (!menu && Date.now() < deadline) {
+        await delay(ORDER_TYPE_MENU_POLL_MS);
+        menu = findOpenOrderTypeMenu(slot);
+      }
+      const option = menu ? findOrderTypeMenuOption(menu, testId) : null;
+      if (!option) {
+        if (slot.isConnected) hoverOrderTypeMenuSlot(slot, false);
+        if (menu) reportOrderTypeMenuBreak("option-not-found", testId);
+        return false;
+      }
+      const mutationRoot = getTradeMutationRoot();
+      option.click();
+      const active = await waitForTradeFormMutationState(
+        mutationRoot,
+        () => getCurrentOrderType() === expectedKey ? true : null,
+        TRADE_UI_STATE_TIMEOUT_MS
+      );
+      if (slot.isConnected) hoverOrderTypeMenuSlot(slot, false);
+      invalidateTradeButtonCache();
+      return active === true;
+    }
+    function selectLimitOrderTypeFromMenu() {
+      const tabList = orderTypeTabList;
+      const slot = tabList?.isConnected ? findOrderTypeMenuSlot(tabList) : null;
+      if (slot) hoverOrderTypeMenuSlot(slot, false);
+      const limitTab = tabList?.isConnected ? findOrderTypeTab(tabList, "LIMIT") : null;
+      if (!limitTab) {
+        reportOrderTypeMenuBreak("limit-tab-not-found");
+        return;
+      }
+      limitTab.click();
+    }
+    function reportOrderTypeSwitch(selected, failureText) {
+      if (!selected) setLadderStatus(failureText);
+    }
+    function syncOrderTypeTabLayout() {
+      if (!orderTypeTabList?.isConnected) return !findMarketOrderTab();
+      const button = syncOrderTypeTabs(orderTypeTabList, {
+        conditionalLabel: ui(ORDER_TYPE_COPY.conditional),
+        postOnlyLabel: ui(ORDER_TYPE_COPY.postOnly),
+        onConditionalClick: () => {
+          if (getCurrentOrderType() === "CONDITIONAL") return;
+          void selectOrderTypeMenuOption(ORDER_TYPE_MENU_OPTION.conditional, "CONDITIONAL").then((selected) => reportOrderTypeSwitch(selected, ORDER_TYPE_COPY.conditionalFailed));
+        }
+      });
+      return !!button;
+    }
+    function handleOrderTypeSlotClick(event) {
+      if (!event.target.closest?.(`[${ORDER_TYPE_SLOT_ATTR}]`)) return;
+      if (orderTypeTabList?.getAttribute(ORDER_TYPE_TABS_ATTR) !== "CONDITIONAL") return;
+      event.preventDefault();
+      event.stopPropagation();
+      void ensurePostOnlyOrderType().then((selected) => reportOrderTypeSwitch(selected, ORDER_TYPE_COPY.postOnlyFailed));
+    }
+    async function decorateOpenOrderTypeMenu(slot) {
+      const deadline = Date.now() + ORDER_TYPE_MENU_TIMEOUT_MS;
+      while (slot.isConnected) {
+        const menu = findOrderTypeMenu(slot);
+        if (menu && isVisibleElement(menu)) {
+          decorateOrderTypeMenu(menu, {
+            limitLabel: ui(ORDER_TYPE_COPY.limit),
+            limitSelected: getCurrentOrderType() === "LIMIT",
+            onLimitClick: selectLimitOrderTypeFromMenu
+          });
+          return;
+        }
+        if (Date.now() >= deadline) return;
+        await delay(ORDER_TYPE_MENU_POLL_MS);
+      }
+    }
+    function handleOrderTypeSlotHover(event) {
+      const slot = event.target.closest?.(`[${ORDER_TYPE_SLOT_ATTR}]`);
+      if (!slot || orderTypeMenuDecoration) return;
+      orderTypeMenuDecoration = decorateOpenOrderTypeMenu(slot).finally(() => {
+        orderTypeMenuDecoration = null;
+      });
+    }
+    function ensureOrderTypeTabs({ recheck = false } = {}) {
+      const tabList = findOrderTypeTabList2();
+      if (tabList !== orderTypeTabList) {
+        orderTypeTabsObserver?.disconnect();
+        orderTypeTabsObserver = null;
+        orderTypeTabList = tabList;
+        if (tabList) {
+          tabList.addEventListener("click", handleOrderTypeSlotClick, true);
+          tabList.addEventListener("mouseover", handleOrderTypeSlotHover);
+          orderTypeTabsObserver = new MutationObserver(() => noteOrderTypeTabsRecognized(syncOrderTypeTabLayout()));
+          orderTypeTabsObserver.observe(tabList, {
+            subtree: true,
+            childList: true,
+            attributes: true,
+            attributeFilter: ["aria-selected", "data-tab-key"]
+          });
+        }
+      }
+      const recognized = syncOrderTypeTabLayout();
+      if (recheck && !recognized) reportOrderTypeMenuBreak("tabs-not-recognized");
+      else noteOrderTypeTabsRecognized(recognized);
     }
     function readOpenableQtyForSide(side) {
       const { longQty, shortQty, qtySource } = readOpenableQty(findOpenLongButton(), findOpenShortButton());
@@ -12697,9 +13018,11 @@
       );
     }
     async function waitForCurrentSymbolOpenOrdersCleared(root, symbol) {
-      const deadline = Date.now() + LADDER_REPLACE_OPEN_ORDERS_CLEAR_TIMEOUT_MS;
+      const startedAt = Date.now();
+      const deadline = startedAt + LADDER_REPLACE_OPEN_ORDERS_CLEAR_TIMEOUT_MS;
       let currentRoot = root;
       let clearCandidateSince = null;
+      let scopeFirstLostAfterMs = null;
       let lastStatus = currentRoot ? "symbol_filter_not_confirmed" : "scope_not_found";
       const mutationSignal = createAccountOrdersMutationSignal(
         () => getAccountOrdersObservationRoot() || document.body
@@ -12717,6 +13040,7 @@
           if (!currentRoot) {
             clearCandidateSince = null;
             lastStatus = "scope_not_found";
+            scopeFirstLostAfterMs ?? (scopeFirstLostAfterMs = Date.now() - startedAt);
           } else if (!isOpenOrdersScopeConfirmedForSymbol(currentRoot, symbol)) {
             clearCandidateSince = null;
             lastStatus = "symbol_filter_not_confirmed";
@@ -12781,7 +13105,19 @@
       if (!isCurrentObservedSymbol(symbol)) {
         return { ok: false, status: "symbol_changed", root: currentRoot };
       }
+      if (lastStatus === "scope_not_found") {
+        const missingScope = {
+          ...describeMissingOpenOrdersScope(document, { isVisibleElement }),
+          lostAfterMs: scopeFirstLostAfterMs
+        };
+        emit("ERR", "等待撤单完成时未找到当前委托面板", missingScope);
+        return { ok: false, status: lastStatus, root: currentRoot, missingScope };
+      }
       return { ok: false, status: lastStatus, root: currentRoot };
+    }
+    function describeMissingOpenOrdersScope2({ reason, selectedTab, lostAfterMs }) {
+      const what = reason === "tab_not_found" ? "未找到当前委托标签" : reason === "tab_not_selected" ? selectedTab ? `当前选中：${selectedTab}` : "当前委托标签未选中" : "当前委托已选中，但未识别到委托列表";
+      return lostAfterMs === null ? what : `${what}，撤单确认后 ${(lostAfterMs / 1e3).toFixed(1)} 秒起`;
     }
     function findOpenOrderRowCells(row) {
       return getOpenOrderRowCells(row, { isVisibleElement });
@@ -13910,7 +14246,7 @@
             return { ok: false, status: "symbol_changed", message: message2 };
           }
           if (clearResult.status === "scope_not_found") {
-            const message2 = "等待撤单完成时未找到当前委托面板";
+            const message2 = `等待撤单完成时未找到当前委托面板（${describeMissingOpenOrdersScope2(clearResult.missingScope)}）`;
             setLadderStatus(message2);
             return { ok: false, status: "scope_not_found", message: message2 };
           }
@@ -16679,6 +17015,7 @@
       ensureTradeModeTabObserver();
       ensureAccountPositionObserver();
       ensureOrderbookPrecisionObserver();
+      ensureOrderTypeTabs();
       resumePendingLadderDefaults();
       restoreModePrecision();
       const panel = ensurePanel();
@@ -16927,6 +17264,14 @@
         const clickedPrice = parsePrice(priceNode);
         if (!clickedPrice) {
           if (CFG.DEBUG) warn("跳过：价格解析失败");
+          return;
+        }
+        const orderType = getCurrentOrderType();
+        if (orderType !== "LIMIT" && orderType !== BINANCE_POST_ONLY_ORDER_TYPE) {
+          setLadderStatus(localizedText(
+            "单击下单未执行：请先切到只做 Maker 或限价",
+            "Single order not placed: switch to Post Only or Limit first"
+          ));
           return;
         }
         const qtyInput = findQtyInput();

@@ -133,7 +133,8 @@ export function renderBinanceFuturesFixture(scenario) {
         orderbookPrecision: scenario.ui.orderbookPrecision,
         leverage: scenario.ui.leverage,
         openableQuantity: scenario.ui.openableQuantity,
-        orderType: 'POST_ONLY',
+        orderType: scenario.host.orderTypeMenu ? scenario.host.menuOrderType : 'POST_ONLY',
+        menuOrderType: scenario.host.menuOrderType,
         dialogOpen: false,
         events: [],
       };
@@ -176,10 +177,99 @@ export function renderBinanceFuturesFixture(scenario) {
           .reduce((total, item) => total + Number(item.quantity), 0);
       }
 
-      const ORDER_TYPE_LABELS = { LIMIT: '限价', MARKET: '市价', POST_ONLY: '只做Maker' };
+      const ORDER_TYPE_LABELS = { LIMIT: '限价', MARKET: '市价', POST_ONLY: '只做Maker', CONDITIONAL: '条件委托' };
+      // The live menu's options, with their stable test IDs (2026-12-18).
+      const ORDER_TYPE_MENU_OPTIONS = [
+        ['conditional', 'CONDITIONAL', '条件委托'],
+        ['trailingStop', 'TRAILING', '跟踪委托'],
+        ['postOnly', 'POST_ONLY', '只做Maker (Post Only)'],
+        ['ordertype_twap_login', 'TWAP', 'TWAP'],
+      ];
+
+      function selectOrderType(key) {
+        state.orderType = key;
+        if (scenario.host.orderTypeMenu && !['LIMIT', 'MARKET'].includes(key)) state.menuOrderType = key;
+        record('order-type', { value: state.orderType });
+        renderOrderTypeTabs();
+        renderTradeMode();
+      }
+
+      function closeOrderTypeMenu() {
+        document.querySelector('#fixture-order-type-menu')?.closest('.bn-bubble-content')?.remove();
+        document.querySelector('.order-type-tabs [role="combobox"]')?.setAttribute('aria-expanded', 'false');
+      }
+
+      /** Binance opens the menu on hover, portaled to the body, and closes it after a pick. */
+      function openOrderTypeMenu() {
+        if (document.querySelector('#fixture-order-type-menu')) return;
+        const bubble = document.createElement('div');
+        bubble.className = 'bn-bubble-content';
+        bubble.style.cssText = 'position:fixed;left:8px;top:8px;z-index:10000;background:#fff;';
+        bubble.innerHTML = '<div class="bn-select-overlay"><div class="bn-select-overlay-options" role="listbox" id="fixture-order-type-menu">'
+          + ORDER_TYPE_MENU_OPTIONS.map(([testId, key, label]) => (
+            '<div role="option" data-testid="' + testId + '" data-key="' + key + '" aria-selected="'
+            + selected(state.menuOrderType, key) + '" class="bn-select-option">' + label + '</div>'
+          )).join('') + '</div></div>';
+        bubble.querySelectorAll('[role="option"]').forEach((option) => {
+          option.addEventListener('click', () => {
+            record('order-type-menu-pick', { testId: option.dataset.testid });
+            closeOrderTypeMenu();
+            scheduleCommit(() => selectOrderType(option.dataset.key));
+          });
+        });
+        // React's hover bubbles through the portal, so moving from the trigger into the menu keeps it open.
+        bubble.addEventListener('mouseout', (event) => {
+          if (!bubble.contains(event.relatedTarget) && !document.querySelector('.order-type-tabs .bn-select')?.contains(event.relatedTarget)) {
+            closeOrderTypeMenu();
+          }
+        });
+        document.body.append(bubble);
+        document.querySelector('.order-type-tabs [role="combobox"]').setAttribute('aria-expanded', 'true');
+        record('order-type-menu-opened');
+      }
+
+      /** React keeps the list and its tabs; a pick changes their attributes and the slot's label. */
+      function renderOrderTypeMenuTabs(tabs) {
+        const list = tabs.querySelector('[role="tablist"]');
+        if (list) {
+          const [limit, market, slot] = list.querySelectorAll(':scope > [role="tab"]');
+          slot.dataset.tabKey = state.menuOrderType;
+          const label = slot.querySelector('.bn-select-field-input > [data-testid]');
+          label.dataset.testid = state.menuOrderType === 'CONDITIONAL' ? 'conditional' : 'postOnly';
+          label.textContent = ORDER_TYPE_LABELS[state.menuOrderType];
+          for (const element of [limit, market, slot]) {
+            element.setAttribute('aria-selected', selected(state.orderType, element.dataset.tabKey));
+          }
+          return;
+        }
+        const tab = (key, content) => '<div role="tab" data-tab-key="' + key + '" aria-selected="'
+          + selected(state.orderType, key) + '" class="bn-tab">' + content + '</div>';
+        tabs.innerHTML = '<div role="tablist" class="bn-tab-list">'
+          + tab('LIMIT', '<div data-testid="limit">限价</div>')
+          + tab('MARKET', '<div data-testid="market">市价</div>')
+          + tab(state.menuOrderType, '<div class="bn-select"><div class="bn-select-trigger">'
+            + '<div class="bn-select-field" role="combobox" aria-haspopup="listbox" aria-expanded="false" aria-controls="fixture-order-type-menu">'
+            + '<div class="bn-select-field-input"><div data-testid="' + (state.menuOrderType === 'CONDITIONAL' ? 'conditional' : 'postOnly') + '">'
+            + ORDER_TYPE_LABELS[state.menuOrderType] + '</div></div></div></div></div>')
+          + '</div>';
+        if (!scenario.host.orderTypeTabsInteractive) return;
+        tabs.querySelectorAll('[role="tab"]').forEach((element) => {
+          element.addEventListener('click', () => scheduleCommit(() => selectOrderType(element.dataset.tabKey)));
+        });
+        const select = tabs.querySelector('.bn-select');
+        select.addEventListener('mouseover', openOrderTypeMenu);
+        select.addEventListener('mouseout', (event) => {
+          const bubble = document.querySelector('#fixture-order-type-menu')?.closest('.bn-bubble-content');
+          if (!select.contains(event.relatedTarget) && !bubble?.contains(event.relatedTarget)) closeOrderTypeMenu();
+        });
+      }
 
       function renderOrderTypeTabs() {
         const tabs = document.querySelector('.order-type-tabs');
+        if (scenario.host.orderTypeMenu) {
+          renderOrderTypeMenuTabs(tabs);
+          return;
+        }
         tabs.innerHTML = scenario.host.orderTypeTabs.map((key) => (
           '<div role="tab" data-tab-key="' + key + '" aria-selected="' + selected(state.orderType, key) + '">'
           + ORDER_TYPE_LABELS[key] + '</div>'

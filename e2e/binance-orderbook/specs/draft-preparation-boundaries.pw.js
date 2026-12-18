@@ -58,7 +58,7 @@ for (const unavailable of ['missing precision', 'missing Post Only tab', 'uncomm
     // Given native form readiness loses one explicitly required prerequisite.
     await installScenarioClock(page);
     const host = await openUserscriptScenario(page, createCancelScenario({
-      host: { orderTypeTabs: ['POST_ONLY'], orderTypeTabsInteractive: false },
+      host: { orderTypeMenu: false, orderTypeTabs: ['POST_ONLY'], orderTypeTabsInteractive: false },
     }));
     await pauseScenarioClock(page);
     await page.evaluate(unavailable => {

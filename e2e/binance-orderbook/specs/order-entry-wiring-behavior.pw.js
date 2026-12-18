@@ -24,6 +24,7 @@ test('user waits for the native Post Only selection before the ladder can submit
     ui: { openableQuantity: '100' },
     host: {
       submitApiResponses: Array.from({ length: 3 }, () => ({ outcome: 'success', delivery: 'immediate' })),
+      orderTypeMenu: false,
       orderTypeTabs: ['POST_ONLY'],
       orderTypeTabsInteractive: false,
     },

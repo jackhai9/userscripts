@@ -674,6 +674,42 @@ again. The stored quantity multipliers and the direction are unchanged.
   quantity multiplier is also saved per precision: its stored values are untouched, but a
   restored precision shows the multiplier saved for that precision.
 
+## Order Type Tabs
+
+The user's layout is `条件委托 | 市价 | 只做 Maker ▾`, with `限价` moved into the menu
+(`dom/order-type-tabs.js`). Binance's order form has `LIMIT` and `MARKET` tabs and one
+slot tab whose menu picks Conditional, Trailing Stop, Post Only, TWAP or Scaled; the slot
+shows the type last picked there and carries its `data-tab-key`. So once a conditional
+order was placed, Binance shows no Post Only tab. The menu opens on hover only (React
+derives it from `mouseover`/`mouseout`; a click on the trigger does nothing), is portaled
+to the body, and its listbox has the ID named by the slot combobox's `aria-controls`.
+Options carry stable test IDs (`conditional`, `trailingStop`, `postOnly`,
+`ordertype_twap_login`, `ordertype_scaled_login`). A picked option takes effect within
+about 50 ms and Binance closes the menu. The menu opens on a Binance timer: two to three
+seconds in a visible tab, 2.5 s and 14 s in a hidden one, where Chrome throttles timers;
+picking worked in both. The wait is ten seconds. Verified on 2026-12-18.
+
+- The script hides the `LIMIT` tab unless it is selected and inserts a `条件委托` button
+  (Binance's own tab classes, not `role="tab"`, so account-order tab searches ignore it)
+  before `MARKET`. It picks Conditional in the menu.
+- While Conditional is selected, the slot reads `只做 Maker` in the inactive color and a
+  click on it picks Post Only in the menu instead of reselecting Conditional.
+- On every open the menu gets a `限价` option first, which clicks the hidden `LIMIT` tab,
+  and hides its own Conditional option. A selected `LIMIT` tab shows in place.
+- Ladders that need Post Only pick it in the menu when no Post Only tab is visible.
+- An orderbook click outside Limit and Post Only places nothing and reports
+  `单击下单未执行：请先切到只做 Maker 或限价`; in another type it would fill that form, for
+  example a conditional order at its trigger. It does not switch the type, which would
+  discard a conditional draft.
+- A Market tab outside a tab list, or a list without Limit or the slot, still unrecognized
+  three seconds later raises the `order-type-menu` dependency alert, so one partial React
+  render does not. A slot, menu option or Limit tab not found when switching raises it at
+  once; the ladder then stops with `只做 Maker 未生效`. Each reason is reported once. A menu
+  that does not open in time only fails that switch: it is a slow page, not a changed
+  dependency.
+- A click on `条件委托` while Conditional is selected does nothing, so a conditional draft
+  is kept.
+
 ## Ladder Taker Orders
 
 The ladder title row reads `阶梯下单 · 吃单` and is followed by `关 / 20% / 50% / 80%`.
@@ -1166,6 +1202,12 @@ Before opening the native dialog, the script decides whether the current symbol 
 
 After a confirmed Cancel All, an account-wide `当前委托(0)` count proves completion. While other contracts keep that count above zero, the absence of visible current-symbol rows is only a candidate: the native Basic list must also have committed its own empty state (`loading` false, no current-symbol items, the list's `emptyState` mounted), read through the same current-Fiber adapter as capacity recovery, and the candidate must hold for the settle window. If no rows are visible but that state is not committed by the deadline, report `等待撤单完成时未确认当前委托列表已加载完成` rather than a completion or a remaining order. On 2026-12-03 a live EVAAUSDT Cancel All briefly set `loading` true while the old row stayed mounted, then committed the empty state after the count reached zero; with an EVAAUSDT order open, the BTCUSDT Basic list with the symbol filter on committed the empty state while the count was one. A reload that removes the rows before the data arrives was not observed live and is covered by the offline fixture.
 
+When the Open Orders panel is missing at the deadline, the failure names what was missing
+and when it was first lost: `等待撤单完成时未找到当前委托面板（当前选中：仓位(2)，撤单确认后 1.2 秒起）`,
+`（未找到当前委托标签…）` or `（当前委托已选中，但未识别到委托列表…）`. On 2026-12-18 a NOTUSDT
+Cancel All beside a running continuous close ladder ended with the bare message, and
+whether the tab was left or the list was not recognized could not be told afterwards.
+
 On 2026-12-04 the installed 2.7.281 was checked with far-from-market Post Only test orders (two EVAAUSDT, one DOGEUSDT; leverage raised for the test and restored), confirming only after the script reported `撤单确认弹窗已打开` and 0.5 s more. EVAAUSDT Cancel All recognized the native question for its two Basic orders and sent one `cancel-orders` request for EVAAUSDT; the list showed `loading` with its rows kept, then committed the empty state with the count at one (DOGEUSDT), and `撤单已完成` followed after the settle window. A second request on EVAAUSDT with only the DOGEUSDT order open reported `当前交易对无挂单` from the committed empty list in about 40 ms without a dialog. DOGEUSDT Cancel All then completed through the zero-count path. Every run restored the original account tab, left no fills or orders, and raised no dependency alert. Selecting the Conditional sub-tab during the waits before the native click was not reproduced live; it needs sub-second manual timing and is covered by clock-gated offline tests. A loading list that shows the empty text before its data was not observed either.
 
 SVG action controls need separate treatment from normal buttons. A visible Binance SVG can have `getClientRects()` dimensions without `offsetWidth` / `offsetHeight`, and the SVG itself may not expose a native `.click()` method. If no clickable ancestor exists, dispatch a bubbling `MouseEvent("click")` and verify the live page state changes. A row's cancel control is the nearest clickable ancestor only when it lies inside that row; otherwise the icon itself is the target. In FlexLayout the enclosing `role=tabpanel` carries `tabindex`. On 2026-12-13 the unscoped `closest()` returned that panel for every TNSRUSDT row, so all rows were dropped and a close ladder failed with `当前委托完整列表 7 秒内未加载完成`.
@@ -1247,6 +1289,7 @@ Run manual checks when behavior touches trading flow, DOM selectors, account ord
 
 - switch symbol, then immediately click an orderbook price
 - test both `LIMIT` and `MARKET`
+- check the order type row reads `条件委托 | 市价 | 只做 Maker`; click `条件委托`, then the slot, and verify each click switches once; pick `限价` from the menu and verify it shows selected; with the form left on Conditional, run a ladder and verify it switches to Post Only; click the orderbook on Conditional and verify nothing is placed
 - test open and close modes
 - verify rules-not-ready refuses to order
 - verify orderbook precision recommendation comes from latest-trade price movement, not from the current orderbook display precision
