@@ -109,11 +109,11 @@ test('user keeps stable watchdog refreshes independent of orderbook size and lim
   const counts = await probe.evaluate(boundary => boundary.dispose());
   await probe.dispose();
 
-  // Then refreshes never scan or measure book rows and perform only one panel layout check per cycle.
+  // Then refreshes never scan or measure book rows, and the panel in the form's flow needs no layout check.
   expect(counts.orderbookScans).toBe(0);
   expect(counts.orderbookLayoutReads).toBe(0);
-  expect(counts.spacerRectReads).toBe(3);
-  expect(counts.panelHeightReads).toBe(3);
+  expect(counts.panelRectReads).toBe(0);
+  expect(counts.panelHeightReads).toBe(0);
   expect(counts.panelMutations).toBe(0);
   await expect(page.locator(PANEL)).toHaveCount(1);
   await expect(page.locator('#jh-binance-close-qty-final')).toHaveText('0.07');

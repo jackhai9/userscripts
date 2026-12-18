@@ -3,7 +3,7 @@
 // @namespace    binance.orderbook.trade
 // @icon         data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2064%2064%22%3E%3Crect%20width%3D%2264%22%20height%3D%2264%22%20rx%3D%2214%22%20fill%3D%22%23f0b90b%22%2F%3E%3Ctext%20x%3D%2232%22%20y%3D%2249%22%20text-anchor%3D%22middle%22%20font-family%3D%22Arial%2C%20sans-serif%22%20font-size%3D%2242%22%20font-weight%3D%22800%22%20fill%3D%22%23111827%22%3EJ%3C%2Ftext%3E%3C%2Fsvg%3E
 // @icon64       data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2064%2064%22%3E%3Crect%20width%3D%2264%22%20height%3D%2264%22%20rx%3D%2214%22%20fill%3D%22%23f0b90b%22%2F%3E%3Ctext%20x%3D%2232%22%20y%3D%2249%22%20text-anchor%3D%22middle%22%20font-family%3D%22Arial%2C%20sans-serif%22%20font-size%3D%2242%22%20font-weight%3D%22800%22%20fill%3D%22%23111827%22%3EJ%3C%2Ftext%3E%3C%2Fsvg%3E
-// @version      2.7.318
+// @version      2.7.319
 // @author       jackhai9
 // @description  单击订单簿价格，按当前开仓/平仓 tab 自动填数量并执行下单，内置数量倍率面板
 // @match        https://www.binance.com/*/futures/*
@@ -462,6 +462,16 @@
       ),
       reasons: Object.freeze({
         "page-header": localizedText("顶部导航栏结构", "page header structure")
+      })
+    }),
+    "order-form-height": Object.freeze({
+      label: localizedText("下单区高度", "Order form height"),
+      consequence: localizedText(
+        "下单区仍限高 730px，下半部分需要在下单区内滚动才能看到",
+        "the order form stays capped at 730px; scroll inside it to reach its lower part"
+      ),
+      reasons: Object.freeze({
+        "form-box": localizedText("下单区外框结构", "order form box structure")
       })
     }),
     "order-type-menu": Object.freeze({
@@ -3244,9 +3254,9 @@
     if (matchesBinancePageText(value, BINANCE_PAGE_TEXT.tradeMode.CLOSE)) return "CLOSE";
     return null;
   }
-  function readTradeAvailableBalance(root, { isVisibleElement }) {
+  function readTradeAvailableBalance(root, { panelId, isVisibleElement }) {
     if (!root?.querySelectorAll || typeof isVisibleElement !== "function") return null;
-    const candidates = Array.from(root.querySelectorAll("span")).filter((label) => isVisibleElement(label) && matchesBinancePageText(label.textContent, BINANCE_PAGE_TEXT.availableBalance)).map((label) => {
+    const candidates = Array.from(root.querySelectorAll("span")).filter((label) => !label.closest(`#${panelId}`) && isVisibleElement(label) && matchesBinancePageText(label.textContent, BINANCE_PAGE_TEXT.availableBalance)).map((label) => {
       const valueNodes = Array.from(label.parentElement?.children || []).filter((node) => node !== label && isVisibleElement(node));
       if (valueNodes.length !== 1) return null;
       const match = AVAILABLE_BALANCE_PATTERN.exec(
@@ -3260,6 +3270,14 @@
     const element = node?.nodeType === 1 ? node : node?.parentElement;
     if (!element) return false;
     return element.matches?.(CLOSE_QUANTITY_SELECTOR) || !!element.closest?.(CLOSE_QUANTITY_SELECTOR) || !!element.querySelector?.(CLOSE_QUANTITY_SELECTOR);
+  }
+  function isPanelMutation(mutation, panelId) {
+    const { target } = mutation;
+    const element = target.nodeType === 1 ? target : target.parentElement;
+    if (element?.closest(`#${panelId}`)) return true;
+    if (mutation.type !== "childList") return false;
+    const nodes = [...mutation.addedNodes, ...mutation.removedNodes];
+    return nodes.length > 0 && nodes.every((node) => node.nodeType === 1 && node.id === panelId);
   }
   function mutationTouchesCloseQuantity(mutation) {
     if (!mutation) return false;
@@ -3574,41 +3592,24 @@
       before: modeAndOrderTypeRow
     };
   }
-  function placeTradePanelSpacer(spacer, insertionPoint) {
+  function placeTradePanel(panel, insertionPoint) {
     const { parent, before } = insertionPoint || {};
-    if (!spacer || !parent || !before || before.parentElement !== parent) return false;
-    if (spacer.parentElement !== parent || spacer.nextElementSibling !== before) {
-      parent.insertBefore(spacer, before);
+    if (!panel || !parent || !before || before.parentElement !== parent) return false;
+    if (panel.parentElement !== parent || panel.nextElementSibling !== before) {
+      parent.insertBefore(panel, before);
     }
     return true;
   }
-  function calculateFloatingPanelLayout({
-    anchorRect,
-    panelHeight,
-    viewportWidth,
-    viewportHeight,
-    minimumWidth = 280,
-    margin = 8
-  }) {
-    if (!anchorRect?.width || !anchorRect?.height) return null;
-    const width = Math.min(
-      Math.max(anchorRect.width, minimumWidth),
-      viewportWidth - margin * 2
-    );
-    const estimatedHeight = Math.max(panelHeight, 76);
-    const left = Math.max(
-      margin,
-      Math.min(anchorRect.left, viewportWidth - width - margin)
-    );
-    const top2 = Math.max(
-      margin,
-      Math.min(anchorRect.top, viewportHeight - estimatedHeight - margin)
-    );
-    return {
-      width: Math.round(width),
-      left: Math.round(left),
-      top: Math.round(top2)
-    };
+  var FLEX_LAYOUT_SELECTOR = ".flexlayout__layout";
+  var ORDER_FORM_AREA_SELECTOR = '[style*="grid-area: orderform"]';
+  function findFlexLayoutOrderFormBox(document2) {
+    if (!document2.querySelector(FLEX_LAYOUT_SELECTOR)) return { layout: "grid" };
+    const areas = document2.querySelectorAll(ORDER_FORM_AREA_SELECTOR);
+    const box = areas.length === 1 ? areas[0].parentElement : null;
+    if (!box || box === document2.body || document2.defaultView.getComputedStyle(box).display === "grid") {
+      return { layout: "flex", box: null };
+    }
+    return { layout: "flex", box };
   }
   function waitForTradeFormMutationState(observationRoot, readState, timeoutMs) {
     const currentState = readState();
@@ -5275,17 +5276,6 @@
     return value;
   }
 
-  // src/shared/binance-layers.js
-  var BINANCE_SCRIPT_LAYERS = Object.freeze({
-    orderbookPanel: 900,
-    status: 901,
-    strategy29Summary: 902,
-    strategy27Panel: 903,
-    cmcPanel: 904,
-    tradingPanel: 905,
-    headerToolbarMenu: 906
-  });
-
   // src/shared/chart-mutation-owners.js
   var OWNER_SLOT = Symbol.for("jh-userscripts.chart-mutation-owners");
   var VERSION = 1;
@@ -6933,6 +6923,17 @@
     return { popover, checkbox, checked: checkedValue === "true" };
   }
 
+  // src/shared/binance-layers.js
+  var BINANCE_SCRIPT_LAYERS = Object.freeze({
+    orderbookPanel: 900,
+    status: 901,
+    strategy29Summary: 902,
+    strategy27Panel: 903,
+    cmcPanel: 904,
+    tradingPanel: 905,
+    headerToolbarMenu: 906
+  });
+
   // src/shared/binance-header-toolbar.js
   var HEADER_TOOLBAR_ATTRIBUTE = "data-jh-header-toolbar";
   var HEADER_TOOLBAR_ITEM_ATTRIBUTE = "data-jh-header-toolbar-item";
@@ -7205,7 +7206,6 @@
   // src/binance-orderbook-trade/dom/panel-placement-observer.js
   function createPanelPlacementObserver(document2, {
     panelId,
-    spacerId,
     onReady,
     waitLimitMs,
     setTimeout: setTimeout2,
@@ -7215,13 +7215,11 @@
       throw new Error("Panel placement observer requires a positive wait limit and timer functions");
     }
     const view = document2.defaultView;
-    const ownedSelector = `#${panelId}, #${spacerId}`;
+    const ownedSelector = `#${panelId}`;
     let mutationObserver = null;
-    let resizeObserver = null;
-    let insertionPoint = null;
-    let spacer = null;
     let expiryTimer = null;
     let expired = false;
+    let placementObserver = null;
     function isOwned(node) {
       const element = node.nodeType === view.Node.ELEMENT_NODE ? node : node.parentElement;
       return Boolean(element?.closest(ownedSelector));
@@ -7254,16 +7252,11 @@
       }
       return false;
     }
-    function stopSizeObservation() {
-      resizeObserver?.disconnect();
-      resizeObserver = null;
-      spacer = null;
-    }
     function release() {
       mutationObserver?.disconnect();
       mutationObserver = null;
-      stopSizeObservation();
-      insertionPoint = null;
+      placementObserver?.disconnect();
+      placementObserver = null;
       if (expiryTimer !== null) clearTimeout2(expiryTimer);
       expiryTimer = null;
     }
@@ -7271,43 +7264,40 @@
       release();
       expired = false;
     }
-    function wait(nextInsertionPoint, nextSpacer) {
-      if (expired) return;
-      insertionPoint = nextInsertionPoint;
-      if (!mutationObserver) {
-        expiryTimer = setTimeout2(() => {
-          expiryTimer = null;
-          release();
-          expired = true;
-        }, waitLimitMs);
-        mutationObserver = new view.MutationObserver((mutations) => {
-          if (!mutations.some(touchesNativePlacement)) return;
-          const current = findTradePanelInsertionPoint(document2);
-          if (!current) {
-            insertionPoint = null;
-            stopSizeObservation();
-            return;
-          }
-          if (current.parent === insertionPoint?.parent && current.before === insertionPoint?.before && spacer?.isConnected) return;
-          onReady();
-        });
-        mutationObserver.observe(document2.documentElement, {
-          childList: true,
-          subtree: true,
-          characterData: true
-        });
-      }
-      if (spacer === nextSpacer) return;
-      stopSizeObservation();
-      if (!nextSpacer) return;
-      spacer = nextSpacer;
-      resizeObserver = new view.ResizeObserver((entries) => {
-        const entry = entries.find((candidate) => candidate.target === spacer);
-        if (entry && entry.contentRect.width > 0 && entry.contentRect.height > 0) onReady();
+    function wait() {
+      if (expired || mutationObserver) return;
+      placementObserver?.disconnect();
+      placementObserver = null;
+      expiryTimer = setTimeout2(() => {
+        expiryTimer = null;
+        release();
+        expired = true;
+      }, waitLimitMs);
+      mutationObserver = new view.MutationObserver((mutations) => {
+        if (!mutations.some(touchesNativePlacement)) return;
+        if (findTradePanelInsertionPoint(document2)) onReady();
       });
-      resizeObserver.observe(spacer);
+      mutationObserver.observe(document2.documentElement, {
+        childList: true,
+        subtree: true,
+        characterData: true
+      });
     }
-    return { wait, stop };
+    function watch(panel) {
+      stop();
+      const parent = panel.parentElement;
+      const before = panel.nextElementSibling;
+      placementObserver = new view.MutationObserver(() => {
+        if (panel.isConnected && panel.parentElement === parent && panel.nextElementSibling === before) return;
+        placementObserver.disconnect();
+        placementObserver = null;
+        onReady();
+      });
+      for (let ancestor = parent; ancestor && ancestor !== document2.documentElement; ancestor = ancestor.parentElement) {
+        placementObserver.observe(ancestor, { childList: true });
+      }
+    }
+    return { wait, watch, stop };
   }
 
   // src/binance-orderbook-trade/chart-storage/json.js
@@ -8448,8 +8438,6 @@
     );
     const BINANCE_POST_ONLY_TIME_IN_FORCE = "GTC";
     const PANEL_ID = "jh-binance-close-qty-multiplier-panel";
-    const PANEL_Z_INDEX = BINANCE_SCRIPT_LAYERS.orderbookPanel;
-    const SPACER_ID = "jh-binance-close-qty-multiplier-spacer";
     const INPUT_ID = "jh-binance-close-qty-multiplier-input";
     const DEC_ID = "jh-binance-close-qty-multiplier-dec";
     const INC_ID = "jh-binance-close-qty-multiplier-inc";
@@ -8619,7 +8607,6 @@
     const OPTION_LABEL_COLUMN_WIDTH = Object.freeze({ "zh-CN": 36, en: 60 });
     const LADDER_CONTROL_BUTTON_HEIGHT = 32;
     const LADDER_CONTROL_BUTTON_FONT_SIZE = 14;
-    const PANEL_BOTTOM_TOOLTIP_GAP = 12;
     const TRADE_UI_STATE_TIMEOUT_MS = 1e3;
     const ORDER_TYPE_MENU_TIMEOUT_MS = 1e4;
     const ORDER_TYPE_MENU_POLL_MS = 50;
@@ -8710,11 +8697,9 @@
     let ladderPanelBodySignature = "";
     let latestTakerStats = null;
     let panelPositionInvalidated = true;
-    let panelObservedSize = "";
-    let panelResizeObserver = null;
+    let panelElement = null;
     const panelPlacementObserver = createPanelPlacementObserver(document, {
       panelId: PANEL_ID,
-      spacerId: SPACER_ID,
       waitLimitMs: PANEL_PLACEMENT_WAIT_LIMIT_MS,
       setTimeout: window.setTimeout.bind(window),
       clearTimeout: window.clearTimeout.bind(window),
@@ -9612,7 +9597,7 @@
     }
     function isTradeUiNode(node) {
       if (!(node instanceof Element)) return false;
-      if (node.closest(`#${PANEL_ID}`) || node.closest(`#${SPACER_ID}`)) return false;
+      if (node.closest(`#${PANEL_ID}`)) return false;
       if (isTradeModeTab2(node) || isTradeActionButton2(node)) return true;
       return !!node.closest(
         '#position-direction, .bn-tabs__buySell, [data-testid="max-sell-amount"], [data-testid="max-buy-amount"], input[id^="unitAmount-"], input[id^="limitPrice-"]'
@@ -15188,6 +15173,7 @@
       let bestScore = Infinity;
       const nodes = root.querySelectorAll("div, span, p, small");
       for (const node of nodes) {
+        if (node.closest(`#${PANEL_ID}`)) continue;
         const text = (node.textContent || "").trim();
         if (!includesBinancePageText(text, BINANCE_PAGE_TEXT.closeableQuantity)) continue;
         const m = text.match(new RegExp(
@@ -15271,7 +15257,7 @@
       };
     }
     function isConfirmedZeroOpenBalance(qty) {
-      const available = readTradeAvailableBalance(getTradeMutationRoot(), { isVisibleElement });
+      const available = readTradeAvailableBalance(getTradeMutationRoot(), { panelId: PANEL_ID, isVisibleElement });
       const normalizedQty = normalizeDecimalString(String(qty ?? ""));
       const normalizedBalance = normalizeDecimalString(available?.amount ?? "");
       return normalizedQty !== null && normalizedBalance !== null && compareDecimalStrings(normalizedQty, "0") === 0 && compareDecimalStrings(normalizedBalance, "0") === 0;
@@ -16730,104 +16716,38 @@
       refreshLadderPanel(panel, tradeMode, closeContext);
       refreshOrderbookPrecisionRecommendation(panel);
     }
-    function findQtyFormItem(input) {
-      if (!input) return null;
-      return input.closest('div[target^="unitAmount-"]') || input.closest(".bn-formItem") || input.parentElement || null;
-    }
-    function ensureSpacer(insertionPoint, panelHeight) {
-      let spacer = document.getElementById(SPACER_ID);
-      if (!insertionPoint) {
-        if (spacer) spacer.remove();
-        return null;
-      }
-      if (!spacer) {
-        spacer = document.createElement("div");
-        spacer.id = SPACER_ID;
-      }
-      spacer.style.width = "100%";
-      spacer.style.height = `${panelHeight}px`;
-      spacer.style.margin = "8px 0 0 0";
-      spacer.style.pointerEvents = "none";
-      return placeTradePanelSpacer(spacer, insertionPoint) ? spacer : null;
-    }
-    function placePanelFloating(panel, anchorRect) {
-      if (panel.parentElement !== document.body) {
-        document.body.appendChild(panel);
-      }
-      panel.style.position = "fixed";
-      panel.style.maxWidth = "none";
-      panel.style.margin = "0";
-      panel.style.zIndex = String(PANEL_Z_INDEX);
-      const layout = calculateFloatingPanelLayout({
-        anchorRect,
-        panelHeight: panel.offsetHeight || 0,
-        viewportWidth: window.innerWidth || document.documentElement.clientWidth || 0,
-        viewportHeight: window.innerHeight || document.documentElement.clientHeight || 0
-      });
-      if (!layout) {
-        panel.style.visibility = "hidden";
-        panel.style.pointerEvents = "none";
-        return;
-      }
-      panel.style.width = `${layout.width}px`;
-      panel.style.left = `${layout.left}px`;
-      panel.style.top = `${layout.top}px`;
-      panel.style.right = "";
-      panel.style.bottom = "";
-      panel.style.visibility = "visible";
-      panel.style.pointerEvents = "auto";
-    }
     function positionPanel(panel) {
+      syncOrderFormFit();
       const insertionPoint = findTradePanelInsertionPoint(document);
-      const spacer = ensureSpacer(
-        insertionPoint,
-        Math.max((panel.offsetHeight || 0) + PANEL_BOTTOM_TOOLTIP_GAP, 76)
-      );
-      const anchorRect = spacer?.getBoundingClientRect() || null;
-      placePanelFloating(panel, anchorRect);
-      const positioned = Boolean(anchorRect?.width && anchorRect?.height);
-      if (positioned) panelPlacementObserver.stop();
-      else if (!document.hidden && isFuturesTradingPage()) panelPlacementObserver.wait(insertionPoint, spacer);
-      return positioned;
-    }
-    function observePanelSize(panel) {
-      panelResizeObserver?.disconnect();
-      panelObservedSize = "";
-      panelResizeObserver = new ResizeObserver((entries) => {
-        const entry = entries.find((candidate) => candidate.target === panel);
-        if (!entry) return;
-        const nextSize = `${Math.round(entry.contentRect.width)}:${Math.round(entry.contentRect.height)}`;
-        if (panelObservedSize === nextSize) return;
-        panelObservedSize = nextSize;
-        panelPositionInvalidated = true;
-        scheduleRenderPanel();
-      });
-      panelResizeObserver.observe(panel);
+      if (insertionPoint && placeTradePanel(panel, insertionPoint)) {
+        panel.style.display = "";
+        panelPlacementObserver.watch(panel);
+        return true;
+      }
+      if (panel.parentElement !== document.body) document.body.appendChild(panel);
+      panel.style.display = "none";
+      if (!document.hidden && isFuturesTradingPage()) panelPlacementObserver.wait();
+      return false;
     }
     function isPanelPositionCurrent(panel) {
-      const spacer = document.getElementById(SPACER_ID);
       const insertionPoint = findTradePanelInsertionPoint(document);
-      if (!spacer || !insertionPoint || spacer.parentElement !== insertionPoint.parent || spacer.nextElementSibling !== insertionPoint.before) {
-        return false;
-      }
-      const layout = calculateFloatingPanelLayout({
-        anchorRect: spacer.getBoundingClientRect(),
-        panelHeight: panel.offsetHeight || 0,
-        viewportWidth: window.innerWidth || document.documentElement.clientWidth || 0,
-        viewportHeight: window.innerHeight || document.documentElement.clientHeight || 0
-      });
       return Boolean(
-        layout && Number.parseFloat(panel.style.width) === layout.width && Number.parseFloat(panel.style.left) === layout.left && Number.parseFloat(panel.style.top) === layout.top
+        insertionPoint && panel.parentElement === insertionPoint.parent && panel.nextElementSibling === insertionPoint.before
       );
     }
     function ensurePanel() {
-      let panel = document.getElementById(PANEL_ID);
-      if (panel) return panel;
-      panel = document.createElement("div");
+      if (panelElement) return panelElement;
+      const panel = document.createElement("div");
+      panelElement = panel;
       panel.id = PANEL_ID;
-      panel.style.position = "fixed";
-      panel.style.zIndex = String(PANEL_Z_INDEX);
-      panel.style.width = "320px";
+      panel.style.boxSizing = "border-box";
+      panel.style.flex = "none";
+      panel.style.margin = "8px 0 0";
+      panel.style.fontWeight = "400";
+      panel.style.letterSpacing = "normal";
+      panel.style.textAlign = "left";
+      panel.style.whiteSpace = "normal";
+      panel.style.display = "none";
       panel.style.padding = "8px 10px";
       panel.style.borderRadius = "10px";
       panel.style.background = BINANCE_THEME.surface;
@@ -16837,7 +16757,6 @@
       panel.style.lineHeight = "18px";
       panel.style.fontFamily = "BinancePlex, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, sans-serif";
       panel.style.boxShadow = "none";
-      panel.style.visibility = "hidden";
       const initialStatus = ui(PANEL_COPY.state.idle);
       panel.innerHTML = [
         '<div data-panel-zone="single-order">',
@@ -16885,7 +16804,6 @@
       ].join("");
       panelPositionInvalidated = true;
       document.body.appendChild(panel);
-      observePanelSize(panel);
       const input = panel.querySelector(`#${INPUT_ID}`);
       const decBtn = panel.querySelector(`#${DEC_ID}`);
       const incBtn = panel.querySelector(`#${INC_ID}`);
@@ -17238,11 +17156,8 @@
     }
     function removePanel() {
       panelPlacementObserver.stop();
-      panelResizeObserver?.disconnect();
-      panelResizeObserver = null;
-      panelObservedSize = "";
-      document.getElementById(PANEL_ID)?.remove();
-      document.getElementById(SPACER_ID)?.remove();
+      panelElement?.remove();
+      panelElement = null;
       ladderPanelBodySignature = "";
       panelPositionInvalidated = true;
     }
@@ -17327,7 +17242,8 @@
         scheduleRenderPanel({ followUpMs: timeoutMs });
         return;
       }
-      tradeUiMutationObserver = new MutationObserver((mutations) => {
+      tradeUiMutationObserver = new MutationObserver((allMutations) => {
+        const mutations = allMutations.filter((mutation) => !isPanelMutation(mutation, PANEL_ID));
         const closeQuantityChanged = mutations.some(mutationTouchesCloseQuantity);
         let matched = false;
         for (const mutation of mutations) {
@@ -17960,6 +17876,42 @@
       scheduleRenderPanel();
       queueAutoOpenLeveragePositionCheck("symbol_change");
     }
+    const ORDER_FORM_FIT_ATTR = "data-jh-order-form-fit";
+    const ORDER_FORM_BOX_GRACE_MS = 6e4;
+    const reportOrderFormHeightBreak = reportDependencyBreak("order-form-height");
+    let orderFormFitBox = null;
+    let orderFormBoxMissingSince = null;
+    let orderFormHeightBreakReported = false;
+    (function injectOrderFormFitStyle() {
+      const style = document.createElement("style");
+      style.id = "jh-order-form-fit-style";
+      style.textContent = `[${ORDER_FORM_FIT_ATTR}] { height: auto !important; max-height: none !important; }`;
+      (document.head || document.documentElement).appendChild(style);
+    })();
+    function syncOrderFormFit() {
+      if (orderFormFitBox?.isConnected) return;
+      orderFormFitBox = null;
+      const found = findFlexLayoutOrderFormBox(document);
+      if (found.layout === "grid" || !findTradePanelInsertionPoint(document)) {
+        orderFormBoxMissingSince = null;
+        return;
+      }
+      if (found.box) {
+        found.box.setAttribute(ORDER_FORM_FIT_ATTR, "");
+        orderFormFitBox = found.box;
+        orderFormBoxMissingSince = null;
+        return;
+      }
+      const now = performance.now();
+      orderFormBoxMissingSince ?? (orderFormBoxMissingSince = now);
+      if (now - orderFormBoxMissingSince >= ORDER_FORM_BOX_GRACE_MS && !orderFormHeightBreakReported) {
+        orderFormHeightBreakReported = true;
+        reportOrderFormHeightBreak({
+          reason: "form-box",
+          detail: `no single sidebar box around the grid-area orderform element for ${ORDER_FORM_BOX_GRACE_MS / 1e3} s`
+        });
+      }
+    }
     const LEGEND_LINK_HEADER_GRACE_MS = 6e4;
     const reportLegendLinkBreak = reportDependencyBreak("legend-link");
     let legendLinkHeaderMissingSince = null;
@@ -18068,6 +18020,7 @@
       }
       syncLegendLinkView();
       syncAccountOrdersContract();
+      syncOrderFormFit();
     }
     function startRouteWatcher() {
       if (document.hidden) return;
@@ -18113,16 +18066,13 @@
         stopRouteWatcher();
         legendLinkHeaderMissingSince = null;
         accountOrdersTabMissingSince = null;
+        orderFormBoxMissingSince = null;
         return;
       }
       panelPositionInvalidated = true;
       startRouteWatcher();
       syncRouteState();
     });
-    window.addEventListener("resize", () => {
-      panelPositionInvalidated = true;
-      scheduleRenderPanel();
-    }, { passive: true });
     if (document.readyState === "loading") {
       document.addEventListener("DOMContentLoaded", renderPanel, { once: true });
     } else {

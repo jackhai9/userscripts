@@ -3,7 +3,7 @@
 // @namespace    binance.orderbook.trade
 // @icon         data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2064%2064%22%3E%3Crect%20width%3D%2264%22%20height%3D%2264%22%20rx%3D%2214%22%20fill%3D%22%23f0b90b%22%2F%3E%3Ctext%20x%3D%2232%22%20y%3D%2249%22%20text-anchor%3D%22middle%22%20font-family%3D%22Arial%2C%20sans-serif%22%20font-size%3D%2242%22%20font-weight%3D%22800%22%20fill%3D%22%23111827%22%3EJ%3C%2Ftext%3E%3C%2Fsvg%3E
 // @icon64       data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2064%2064%22%3E%3Crect%20width%3D%2264%22%20height%3D%2264%22%20rx%3D%2214%22%20fill%3D%22%23f0b90b%22%2F%3E%3Ctext%20x%3D%2232%22%20y%3D%2249%22%20text-anchor%3D%22middle%22%20font-family%3D%22Arial%2C%20sans-serif%22%20font-size%3D%2242%22%20font-weight%3D%22800%22%20fill%3D%22%23111827%22%3EJ%3C%2Ftext%3E%3C%2Fsvg%3E
-// @version      2.7.318
+// @version      2.7.319
 // @author       jackhai9
 // @description  单击订单簿价格，按当前开仓/平仓 tab 自动填数量并执行下单，内置数量倍率面板
 // @match        https://www.binance.com/*/futures/*
@@ -225,7 +225,6 @@ import {
   isNativeOrderbookPrecisionMenuOpen,
 } from './dom/orderbook-precision.js';
 import {
-  calculateFloatingPanelLayout,
   collectTradeButtonsFromScopes,
   createBoundedInputWriter,
   createTradeInputResolver,
@@ -234,13 +233,15 @@ import {
   findTradeFormRoot,
   findTradePanelInsertionPoint,
   findCurrentLeverageButtonFromScopes,
+  findFlexLayoutOrderFormBox,
+  isPanelMutation,
   isScriptOwnedTradeInputRecoveryState,
   isTradeActionButton as isTradeActionButtonDom,
   isTradeModeTab as isTradeModeTabDom,
   mutationTouchesCloseQuantity,
   parseTradeModeLabel,
   parseLeverageButtonText,
-  placeTradePanelSpacer,
+  placeTradePanel,
   readTradeAvailableBalance,
   waitForTradeActionButtonFrameState,
   waitForTradeFormFrameState,
@@ -297,7 +298,6 @@ import {
 import { findBinanceTradingViewTarget } from '../shared/tradingview-target.js';
 import { setElementText } from '../shared/dom-text.js';
 import { BINANCE_THEME } from '../shared/binance-theme.js';
-import { BINANCE_SCRIPT_LAYERS } from '../shared/binance-layers.js';
 import { registerChartMutationOwner } from '../shared/chart-mutation-owners.js';
 import {
   afterTradingViewMarkerSaves,
@@ -446,8 +446,6 @@ const hasCancellationAccountStream = installOrderSoundScope(
   );
   const BINANCE_POST_ONLY_TIME_IN_FORCE = 'GTC';
   const PANEL_ID = 'jh-binance-close-qty-multiplier-panel';
-  const PANEL_Z_INDEX = BINANCE_SCRIPT_LAYERS.orderbookPanel;
-  const SPACER_ID = 'jh-binance-close-qty-multiplier-spacer';
   const INPUT_ID = 'jh-binance-close-qty-multiplier-input';
   const DEC_ID = 'jh-binance-close-qty-multiplier-dec';
   const INC_ID = 'jh-binance-close-qty-multiplier-inc';
@@ -640,7 +638,6 @@ const hasCancellationAccountStream = installOrderSoundScope(
   const OPTION_LABEL_COLUMN_WIDTH = Object.freeze({ 'zh-CN': 36, en: 60 });
   const LADDER_CONTROL_BUTTON_HEIGHT = 32;
   const LADDER_CONTROL_BUTTON_FONT_SIZE = 14;
-  const PANEL_BOTTOM_TOOLTIP_GAP = 12;
   const TRADE_UI_STATE_TIMEOUT_MS = 1000;
   const ORDER_TYPE_MENU_TIMEOUT_MS = 10000;
   const ORDER_TYPE_MENU_POLL_MS = 50;
@@ -742,11 +739,10 @@ const hasCancellationAccountStream = installOrderSoundScope(
   /** Taker fills of the latest ladder task; kept after it ends until the next task starts. */
   let latestTakerStats = null;
   let panelPositionInvalidated = true;
-  let panelObservedSize = '';
-  let panelResizeObserver = null;
+  /** The panel element, kept while React has it out of the page (see `ensurePanel`). */
+  let panelElement = null;
   const panelPlacementObserver = createPanelPlacementObserver(document, {
     panelId: PANEL_ID,
-    spacerId: SPACER_ID,
     waitLimitMs: PANEL_PLACEMENT_WAIT_LIMIT_MS,
     setTimeout: window.setTimeout.bind(window),
     clearTimeout: window.clearTimeout.bind(window),
@@ -1789,7 +1785,7 @@ const hasCancellationAccountStream = installOrderSoundScope(
 
   function isTradeUiNode(node) {
     if (!(node instanceof Element)) return false;
-    if (node.closest(`#${PANEL_ID}`) || node.closest(`#${SPACER_ID}`)) return false;
+    if (node.closest(`#${PANEL_ID}`)) return false;
     if (isTradeModeTab(node) || isTradeActionButton(node)) return true;
     return !!node.closest(
       '#position-direction, .bn-tabs__buySell, [data-testid="max-sell-amount"], [data-testid="max-buy-amount"], input[id^="unitAmount-"], input[id^="limitPrice-"]'
@@ -8407,6 +8403,7 @@ const hasCancellationAccountStream = installOrderSoundScope(
     let bestScore = Infinity;
     const nodes = root.querySelectorAll('div, span, p, small');
     for (const node of nodes) {
+      if (node.closest(`#${PANEL_ID}`)) continue;
       const text = (node.textContent || '').trim();
       if (!includesBinancePageText(text, BINANCE_PAGE_TEXT.closeableQuantity)) continue;
       const m = text.match(new RegExp(
@@ -8494,7 +8491,7 @@ const hasCancellationAccountStream = installOrderSoundScope(
   }
 
   function isConfirmedZeroOpenBalance(qty) {
-    const available = readTradeAvailableBalance(getTradeMutationRoot(), { isVisibleElement });
+    const available = readTradeAvailableBalance(getTradeMutationRoot(), { panelId: PANEL_ID, isVisibleElement });
     const normalizedQty = normalizeDecimalString(String(qty ?? ''));
     const normalizedBalance = normalizeDecimalString(available?.amount ?? '');
     return (
@@ -10270,128 +10267,52 @@ const hasCancellationAccountStream = installOrderSoundScope(
     refreshOrderbookPrecisionRecommendation(panel);
   }
 
-  function findQtyFormItem(input) {
-    if (!input) return null;
-    return (
-      input.closest('div[target^="unitAmount-"]') ||
-      input.closest('.bn-formItem') ||
-      input.parentElement ||
-      null
-    );
-  }
-
-  function ensureSpacer(insertionPoint, panelHeight) {
-    let spacer = document.getElementById(SPACER_ID);
-    if (!insertionPoint) {
-      if (spacer) spacer.remove();
-      return null;
-    }
-    if (!spacer) {
-      spacer = document.createElement('div');
-      spacer.id = SPACER_ID;
-    }
-    spacer.style.width = '100%';
-    spacer.style.height = `${panelHeight}px`;
-    spacer.style.margin = '8px 0 0 0';
-    spacer.style.pointerEvents = 'none';
-
-    return placeTradePanelSpacer(spacer, insertionPoint) ? spacer : null;
-  }
-
-  function placePanelFloating(panel, anchorRect) {
-    if (panel.parentElement !== document.body) {
-      document.body.appendChild(panel);
-    }
-    panel.style.position = 'fixed';
-    panel.style.maxWidth = 'none';
-    panel.style.margin = '0';
-    panel.style.zIndex = String(PANEL_Z_INDEX);
-
-    const layout = calculateFloatingPanelLayout({
-      anchorRect,
-      panelHeight: panel.offsetHeight || 0,
-      viewportWidth: window.innerWidth || document.documentElement.clientWidth || 0,
-      viewportHeight: window.innerHeight || document.documentElement.clientHeight || 0,
-    });
-    if (!layout) {
-      panel.style.visibility = 'hidden';
-      panel.style.pointerEvents = 'none';
-      return;
-    }
-
-    panel.style.width = `${layout.width}px`;
-    panel.style.left = `${layout.left}px`;
-    panel.style.top = `${layout.top}px`;
-    panel.style.right = '';
-    panel.style.bottom = '';
-    panel.style.visibility = 'visible';
-    panel.style.pointerEvents = 'auto';
-  }
-
+  /**
+   * The panel sits in Binance's trade header in normal flow, so it scrolls with the order form and needs no
+   * layout reads. A page without the header (one-way mode, signed out) keeps it parked, hidden, on <body>.
+   */
   function positionPanel(panel) {
+    syncOrderFormFit();
     const insertionPoint = findTradePanelInsertionPoint(document);
-    const spacer = ensureSpacer(
-      insertionPoint,
-      Math.max((panel.offsetHeight || 0) + PANEL_BOTTOM_TOOLTIP_GAP, 76)
-    );
-    const anchorRect = spacer?.getBoundingClientRect() || null;
-    placePanelFloating(panel, anchorRect);
-    const positioned = Boolean(anchorRect?.width && anchorRect?.height);
-    if (positioned) panelPlacementObserver.stop();
-    else if (!document.hidden && isFuturesTradingPage()) panelPlacementObserver.wait(insertionPoint, spacer);
-    return positioned;
-  }
-
-  function observePanelSize(panel) {
-    panelResizeObserver?.disconnect();
-    panelObservedSize = '';
-    panelResizeObserver = new ResizeObserver((entries) => {
-      const entry = entries.find((candidate) => candidate.target === panel);
-      if (!entry) return;
-      const nextSize = `${Math.round(entry.contentRect.width)}:${Math.round(entry.contentRect.height)}`;
-      if (panelObservedSize === nextSize) return;
-      panelObservedSize = nextSize;
-      panelPositionInvalidated = true;
-      scheduleRenderPanel();
-    });
-    panelResizeObserver.observe(panel);
+    if (insertionPoint && placeTradePanel(panel, insertionPoint)) {
+      panel.style.display = '';
+      panelPlacementObserver.watch(panel);
+      return true;
+    }
+    if (panel.parentElement !== document.body) document.body.appendChild(panel);
+    panel.style.display = 'none';
+    if (!document.hidden && isFuturesTradingPage()) panelPlacementObserver.wait();
+    return false;
   }
 
   function isPanelPositionCurrent(panel) {
-    const spacer = document.getElementById(SPACER_ID);
     const insertionPoint = findTradePanelInsertionPoint(document);
-    if (
-      !spacer
-      || !insertionPoint
-      || spacer.parentElement !== insertionPoint.parent
-      || spacer.nextElementSibling !== insertionPoint.before
-    ) {
-      return false;
-    }
-
-    const layout = calculateFloatingPanelLayout({
-      anchorRect: spacer.getBoundingClientRect(),
-      panelHeight: panel.offsetHeight || 0,
-      viewportWidth: window.innerWidth || document.documentElement.clientWidth || 0,
-      viewportHeight: window.innerHeight || document.documentElement.clientHeight || 0,
-    });
     return Boolean(
-      layout
-      && Number.parseFloat(panel.style.width) === layout.width
-      && Number.parseFloat(panel.style.left) === layout.left
-      && Number.parseFloat(panel.style.top) === layout.top
+      insertionPoint
+      && panel.parentElement === insertionPoint.parent
+      && panel.nextElementSibling === insertionPoint.before
     );
   }
 
+  /**
+   * React may take the panel out of the page together with a replaced header; the same element, with its
+   * listeners and input state, goes back in rather than a second panel being built.
+   */
   function ensurePanel() {
-    let panel = document.getElementById(PANEL_ID);
-    if (panel) return panel;
+    if (panelElement) return panelElement;
 
-    panel = document.createElement('div');
+    const panel = document.createElement('div');
+    panelElement = panel;
     panel.id = PANEL_ID;
-    panel.style.position = 'fixed';
-    panel.style.zIndex = String(PANEL_Z_INDEX);
-    panel.style.width = '320px';
+    // Set in full because the panel inherits from Binance's form, not from <body>.
+    panel.style.boxSizing = 'border-box';
+    panel.style.flex = 'none';
+    panel.style.margin = '8px 0 0';
+    panel.style.fontWeight = '400';
+    panel.style.letterSpacing = 'normal';
+    panel.style.textAlign = 'left';
+    panel.style.whiteSpace = 'normal';
+    panel.style.display = 'none';
     panel.style.padding = '8px 10px';
     panel.style.borderRadius = '10px';
     panel.style.background = BINANCE_THEME.surface;
@@ -10401,7 +10322,6 @@ const hasCancellationAccountStream = installOrderSoundScope(
     panel.style.lineHeight = '18px';
     panel.style.fontFamily = 'BinancePlex, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, sans-serif';
     panel.style.boxShadow = 'none';
-    panel.style.visibility = 'hidden';
     const initialStatus = ui(PANEL_COPY.state.idle);
     panel.innerHTML = [
       '<div data-panel-zone="single-order">',
@@ -10449,7 +10369,6 @@ const hasCancellationAccountStream = installOrderSoundScope(
     ].join('');
     panelPositionInvalidated = true;
     document.body.appendChild(panel);
-    observePanelSize(panel);
 
     const input = panel.querySelector(`#${INPUT_ID}`);
     const decBtn = panel.querySelector(`#${DEC_ID}`);
@@ -10831,11 +10750,8 @@ const hasCancellationAccountStream = installOrderSoundScope(
 
   function removePanel() {
     panelPlacementObserver.stop();
-    panelResizeObserver?.disconnect();
-    panelResizeObserver = null;
-    panelObservedSize = '';
-    document.getElementById(PANEL_ID)?.remove();
-    document.getElementById(SPACER_ID)?.remove();
+    panelElement?.remove();
+    panelElement = null;
     ladderPanelBodySignature = '';
     panelPositionInvalidated = true;
   }
@@ -10928,7 +10844,9 @@ const hasCancellationAccountStream = installOrderSoundScope(
       return;
     }
 
-    tradeUiMutationObserver = new MutationObserver((mutations) => {
+    tradeUiMutationObserver = new MutationObserver((allMutations) => {
+      // The panel's buttons would otherwise match the added-node `button` check in mutationTouchesTradeUi.
+      const mutations = allMutations.filter(mutation => !isPanelMutation(mutation, PANEL_ID));
       const closeQuantityChanged = mutations.some(mutationTouchesCloseQuantity);
       let matched = false;
       for (const mutation of mutations) {
@@ -11686,6 +11604,54 @@ const hasCancellationAccountStream = installOrderSoundScope(
   }
 
   /**
+   * FlexLayout caps the order form's sidebar box at 730px and scrolls the form inside it, which with the
+   * panel in the form hid its lower part (NVDAUSDT, 2026-12-18). The box is fitted to its content: the
+   * account box below it is flex-sized and gives up the space, so FlexLayout, the sidebar and the page keep
+   * their size (measured the same day). A form that renders without that box for this long means Binance
+   * changed the sidebar.
+   */
+  const ORDER_FORM_FIT_ATTR = 'data-jh-order-form-fit';
+  const ORDER_FORM_BOX_GRACE_MS = 60_000;
+  const reportOrderFormHeightBreak = reportDependencyBreak('order-form-height');
+  let orderFormFitBox = null;
+  /** `performance.now()` when the visible FlexLayout form first lacked its box; cleared on hide. */
+  let orderFormBoxMissingSince = null;
+  let orderFormHeightBreakReported = false;
+
+  (function injectOrderFormFitStyle() {
+    const style = document.createElement('style');
+    style.id = 'jh-order-form-fit-style';
+    style.textContent = `[${ORDER_FORM_FIT_ATTR}] { height: auto !important; max-height: none !important; }`;
+    (document.head || document.documentElement).appendChild(style);
+  })();
+
+  /** Runs on panel placement and route syncs, not on every render; a fitted box that stays connected is kept. */
+  function syncOrderFormFit() {
+    if (orderFormFitBox?.isConnected) return;
+    orderFormFitBox = null;
+    const found = findFlexLayoutOrderFormBox(document);
+    if (found.layout === 'grid' || !findTradePanelInsertionPoint(document)) {
+      orderFormBoxMissingSince = null;
+      return;
+    }
+    if (found.box) {
+      found.box.setAttribute(ORDER_FORM_FIT_ATTR, '');
+      orderFormFitBox = found.box;
+      orderFormBoxMissingSince = null;
+      return;
+    }
+    const now = performance.now();
+    orderFormBoxMissingSince ??= now;
+    if (now - orderFormBoxMissingSince >= ORDER_FORM_BOX_GRACE_MS && !orderFormHeightBreakReported) {
+      orderFormHeightBreakReported = true;
+      reportOrderFormHeightBreak({
+        reason: 'form-box',
+        detail: `no single sidebar box around the grid-area orderform element for ${ORDER_FORM_BOX_GRACE_MS / 1000} s`,
+      });
+    }
+  }
+
+  /**
    * The header normally renders with the page, but a hidden tab may defer it. Only a header that
    * stays unrendered this long on a visible trading page means Binance changed it.
    */
@@ -11820,6 +11786,7 @@ const hasCancellationAccountStream = installOrderSoundScope(
     }
     syncLegendLinkView();
     syncAccountOrdersContract();
+    syncOrderFormFit();
   }
 
   function startRouteWatcher() {
@@ -11870,17 +11837,13 @@ const hasCancellationAccountStream = installOrderSoundScope(
       stopRouteWatcher();
       legendLinkHeaderMissingSince = null;
       accountOrdersTabMissingSince = null;
+      orderFormBoxMissingSince = null;
       return;
     }
     panelPositionInvalidated = true;
     startRouteWatcher();
     syncRouteState();
   });
-
-  window.addEventListener('resize', () => {
-    panelPositionInvalidated = true;
-    scheduleRenderPanel();
-  }, { passive: true });
 
   if (document.readyState === 'loading') {
     document.addEventListener('DOMContentLoaded', renderPanel, { once: true });

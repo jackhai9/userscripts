@@ -119,14 +119,13 @@ export function installOrderEntryReadProbe({ ownerDocument = document } = {}) {
   const view = ownerDocument.defaultView;
   const orderbook = ownerDocument.querySelector('#futuresOrderbook');
   const panel = ownerDocument.querySelector('#jh-binance-close-qty-multiplier-panel');
-  const spacer = ownerDocument.querySelector('#jh-binance-close-qty-multiplier-spacer');
-  if (!view || !orderbook || !panel || !spacer) throw new Error('Read instrumentation requires the native book and mounted panel');
+  if (!view || !orderbook || !panel) throw new Error('Read instrumentation requires the native book and mounted panel');
   const counts = {
     queryCalls: 0,
     orderbookScans: 0,
     layoutReads: 0,
     orderbookLayoutReads: 0,
-    spacerRectReads: 0,
+    panelRectReads: 0,
     panelHeightReads: 0,
     panelMutations: 0,
   };
@@ -155,7 +154,7 @@ export function installOrderEntryReadProbe({ ownerDocument = document } = {}) {
     replaceMethod(view.Element.prototype, key, element => {
       counts.layoutReads += 1;
       if (inOrderbook(element)) counts.orderbookLayoutReads += 1;
-      if (element === spacer && key === 'getBoundingClientRect') counts.spacerRectReads += 1;
+      if (element === panel && key === 'getBoundingClientRect') counts.panelRectReads += 1;
     });
   }
   for (const key of ['offsetWidth', 'offsetHeight']) {

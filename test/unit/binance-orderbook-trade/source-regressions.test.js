@@ -109,17 +109,6 @@ test('user receives fixed layout slots for dynamic text and actions', () => {
   assert.match(stop, /white-space:nowrap;overflow:hidden/);
 });
 
-test('user receives a floating panel below the native Binance portal layer', () => {
-  // Given creation and floating placement share one stacking contract.
-  const names = ['ensurePanel', 'placePanelFloating'];
-  // When their stacking declarations are inspected.
-  const bodies = names.map(readFunctionBody);
-  // Then both use the agreed level without the former overlay-blocking level.
-  assert.match(source, /const PANEL_Z_INDEX = BINANCE_SCRIPT_LAYERS\.orderbookPanel;/);
-  for (const body of bodies) assert.match(body, /panel\.style\.zIndex = String\(PANEL_Z_INDEX\)/);
-  assert.doesNotMatch(source, /panel\.style\.zIndex = '999999'/);
-});
-
 test('user receives semantic panel groups and multiplier controls in the declared visual order', () => {
   // Given the template declares separate groups and ordered multiplier controls.
   const groupMarkers = ['data-panel-zone="single-order"', 'data-panel-group="direction"',

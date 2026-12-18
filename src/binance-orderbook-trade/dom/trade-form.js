@@ -43,11 +43,12 @@ export function parseTradeModeLabel(value) {
   return null;
 }
 
-export function readTradeAvailableBalance(root, { isVisibleElement }) {
+export function readTradeAvailableBalance(root, { panelId, isVisibleElement }) {
   if (!root?.querySelectorAll || typeof isVisibleElement !== 'function') return null;
   const candidates = Array.from(root.querySelectorAll('span'))
     .filter((label) => (
-      isVisibleElement(label)
+      !label.closest(`#${panelId}`)
+      && isVisibleElement(label)
       && matchesBinancePageText(label.textContent, BINANCE_PAGE_TEXT.availableBalance)
     ))
     .map((label) => {
@@ -69,6 +70,19 @@ function isCloseQuantityNode(node) {
   return element.matches?.(CLOSE_QUANTITY_SELECTOR)
     || !!element.closest?.(CLOSE_QUANTITY_SELECTOR)
     || !!element.querySelector?.(CLOSE_QUANTITY_SELECTOR);
+}
+
+/**
+ * The panel lives in the trade form: its own updates, and its insertion into or removal from the header,
+ * are not native form changes.
+ */
+export function isPanelMutation(mutation, panelId) {
+  const { target } = mutation;
+  const element = target.nodeType === 1 ? target : target.parentElement;
+  if (element?.closest(`#${panelId}`)) return true;
+  if (mutation.type !== 'childList') return false;
+  const nodes = [...mutation.addedNodes, ...mutation.removedNodes];
+  return nodes.length > 0 && nodes.every(node => node.nodeType === 1 && node.id === panelId);
 }
 
 export function mutationTouchesCloseQuantity(mutation) {
@@ -507,44 +521,36 @@ export function findTradePanelInsertionPoint(root) {
   };
 }
 
-export function placeTradePanelSpacer(spacer, insertionPoint) {
+/** Puts the panel in the native trade header, in normal flow, so it scrolls with the form. */
+export function placeTradePanel(panel, insertionPoint) {
   const { parent, before } = insertionPoint || {};
-  if (!spacer || !parent || !before || before.parentElement !== parent) return false;
-  if (spacer.parentElement !== parent || spacer.nextElementSibling !== before) {
-    parent.insertBefore(spacer, before);
+  if (!panel || !parent || !before || before.parentElement !== parent) return false;
+  if (panel.parentElement !== parent || panel.nextElementSibling !== before) {
+    parent.insertBefore(panel, before);
   }
   return true;
 }
 
-export function calculateFloatingPanelLayout({
-  anchorRect,
-  panelHeight,
-  viewportWidth,
-  viewportHeight,
-  minimumWidth = 280,
-  margin = 8,
-}) {
-  if (!anchorRect?.width || !anchorRect?.height) return null;
+const FLEX_LAYOUT_SELECTOR = '.flexlayout__layout';
+const ORDER_FORM_AREA_SELECTOR = '[style*="grid-area: orderform"]';
 
-  const width = Math.min(
-    Math.max(anchorRect.width, minimumWidth),
-    viewportWidth - margin * 2,
-  );
-  const estimatedHeight = Math.max(panelHeight, 76);
-  const left = Math.max(
-    margin,
-    Math.min(anchorRect.left, viewportWidth - width - margin),
-  );
-  const top = Math.max(
-    margin,
-    Math.min(anchorRect.top, viewportHeight - estimatedHeight - margin),
-  );
-
-  return {
-    width: Math.round(width),
-    left: Math.round(left),
-    top: Math.round(top),
-  };
+/**
+ * On Binance's FlexLayout futures page the order form sits outside FlexLayout in a sidebar box whose height is
+ * `calc(var(--base-height-of-sidebar-in-flexLayout)*0.6+94px)` capped at 730px; the form scrolls inside it
+ * (NVDAUSDT, 2026-12-18). Returns that box, the parent of the `grid-area: orderform` element, so it can be fitted
+ * to its content. The grid page has no FlexLayout and places the same element as an item of its page grid, which
+ * is left alone.
+ *
+ * @returns {{ layout: 'grid' } | { layout: 'flex', box: Element | null }}
+ */
+export function findFlexLayoutOrderFormBox(document) {
+  if (!document.querySelector(FLEX_LAYOUT_SELECTOR)) return { layout: 'grid' };
+  const areas = document.querySelectorAll(ORDER_FORM_AREA_SELECTOR);
+  const box = areas.length === 1 ? areas[0].parentElement : null;
+  if (!box || box === document.body || document.defaultView.getComputedStyle(box).display === 'grid') {
+    return { layout: 'flex', box: null };
+  }
+  return { layout: 'flex', box };
 }
 
 export function waitForTradeFormMutationState(observationRoot, readState, timeoutMs) {

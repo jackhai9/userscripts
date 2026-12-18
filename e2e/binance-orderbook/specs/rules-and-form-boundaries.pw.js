@@ -24,7 +24,7 @@ async function switchSymbol(page, symbol) {
 }
 
 async function renderPanel(page) {
-  await page.evaluate(() => window.dispatchEvent(new Event('resize')));
+  await page.evaluate(() => window.__TM_CLOSE_LONG_DEBUG__.renderPanel());
   await page.clock.runFor(16);
 }
 
@@ -334,9 +334,9 @@ for (const mark of [
       const input = document.querySelector('#limitPrice-open');
       input.value = '';
       input.dispatchEvent(new Event('input', { bubbles: true }));
-      window.dispatchEvent(new Event('resize'));
     }, mark);
-    await page.clock.runFor(100);
+    // The five-second route watchdog renders the panel.
+    await page.clock.runFor(5000);
 
     // Then the visible quantity and notional explanation match the available reference exactly.
     await expect(page.locator(FINAL_QUANTITY)).toHaveText(mark.quantity);

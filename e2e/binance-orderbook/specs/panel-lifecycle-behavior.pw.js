@@ -369,7 +369,10 @@ test('user reacquires a replaced native form root while retaining the same panel
   // When React replaces the native form and its normal renderer rebinds the current mode.
   await page.evaluate(symbol => {
     const form = document.querySelector('#trade-form');
-    form.replaceWith(form.cloneNode(true));
+    // React rebuilds the form from its own tree, which does not hold the panel.
+    const next = form.cloneNode(true);
+    next.querySelector('#jh-binance-close-qty-multiplier-panel').remove();
+    form.replaceWith(next);
     window.__BINANCE_FIXTURE__.switchSymbol(symbol);
     window.__TM_CLOSE_LONG_DEBUG__.renderPanel();
   }, CURRENT_SYMBOL);
@@ -380,7 +383,8 @@ test('user reacquires a replaced native form root while retaining the same panel
   await expect(page.locator(PANEL)).toHaveCount(1);
   await expect(page.locator(INPUT)).toHaveValue('8');
   expect(await page.evaluate(() => window.__TM_CLOSE_LONG_DEBUG__.findQtyInput().id)).toBe('unitAmount-open');
-  await expect(page.locator('#jh-binance-close-qty-multiplier-spacer')).toHaveCount(1);
+  expect(await page.locator(PANEL).evaluate(panel => panel.closest('#trade-form') === document.querySelector('#trade-form')))
+    .toBe(true);
   await originalForm.dispose();
   await originalPanel.dispose();
   await expectNoOrderActions(page);
@@ -401,7 +405,6 @@ test('user removes the panel outside futures routes and restores saved settings 
 
   // Then trading UI remains removed while its scoped setting is retained.
   await expect(page.locator(PANEL)).toHaveCount(0);
-  await expect(page.locator('#jh-binance-close-qty-multiplier-spacer')).toHaveCount(0);
   expect(await multiplierValue(page, 'OPEN')).toBe('9');
 
   // When the native SPA returns to the English futures route and foreground lifecycle resumes.

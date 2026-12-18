@@ -34,21 +34,56 @@ animation-frame loop, or progress-driven DOM mutation. `prefers-reduced-motion`
 replaces movement with a static underline; `aria-busy` exposes the same active
 state. Successful completion, failure, or completed stopping removes the marker.
 
-### Initial panel placement
+### Panel placement
 
-The floating trade panel stays hidden until the native header satisfies its
-insertion contract and its spacer has nonzero layout area. While a visible
-trading page is waiting, a temporary structural observer detects native header
-mounts without measuring layout or reacting to script-owned and market-data
-mutations. A temporary spacer ResizeObserver handles zero-area layout recovery.
-Both observers disconnect after successful placement, on page hiding, when
+Since 2.7.319 the trade panel is a child of Binance's trade header, directly
+before the row holding `#position-direction` (`findTradePanelInsertionPoint`),
+in normal flow: it scrolls with the order form and the page, follows the form's
+width and visibility, and needs no layout reads. It replaced a `position: fixed`
+panel on `<body>` placed over a script spacer at that spot, which stayed put when
+the form or page scrolled and covered native content (NVDAUSDT, 2026-12-18).
+Before the move, no `<form>`, `<label>` or `<fieldset>` was found above the spot,
+and no React event handler between it and `#__APP` (whose listeners are React's
+root delegation). Form-scoped readers and the trade-UI mutation filter
+(`isPanelMutation`) exclude the panel.
+
+A page without the insertion contract (header not mounted yet, one-way mode,
+signed out) keeps the same panel element parked, hidden, on `<body>`. While a
+visible trading page is waiting, a temporary structural observer detects native
+header mounts without measuring layout or reacting to script-owned and
+market-data mutations. It disconnects after placement, on page hiding, when
 leaving the trading route, and on pagehide. Each waiting episode also expires
-after 15 seconds: pages that never satisfy the contract (one-way mode, signed
-out, collapsed form) fall back to the 5-second route watchdog instead of keeping
-a document-wide observer, and failed renders cannot re-arm an expired episode
-until one of the events above starts a new one. Returning to the foreground schedules
-an invalidated panel immediately; first placement does not depend on the route
-watchdog. These observers do not change trading tasks or chart initialization.
+after 15 seconds: pages that never satisfy the contract fall back to the
+5-second route watchdog instead of keeping a document-wide observer, and failed
+renders cannot re-arm an expired episode until one of the events above starts a
+new one. Returning to the foreground schedules an invalidated panel immediately;
+first placement does not depend on the route watchdog.
+
+Once placed, the childList of each ancestor of the panel (no subtree) is
+watched; a callback only compares node identities. When React replaces the
+header, the form, or the row the panel sits before, the same panel element, with
+its listeners and the multiplier being typed, goes back in on the next frame
+rather than a second panel being built. A focused multiplier input loses focus
+when that happens. These observers do not change trading tasks or chart
+initialization.
+
+### FlexLayout order form height
+
+On the FlexLayout page the order form sits outside FlexLayout in a sidebar box
+(`h-[calc(var(--base-height-of-sidebar-in-flexLayout)*0.6+94px)] max-h-[730px]`)
+whose form scrolls inside it; with the panel the form is about 958px, so 228px
+were reachable only by that inner scroll (NVDAUSDT, 2026-12-18). The parent of
+the single `[style*="grid-area: orderform"]` element, when the page has
+`.flexlayout__layout` and that parent is not a grid container, gets
+`data-jh-order-form-fit`, which sets `height: auto` and `max-height: none`. The
+form's `h-full` chain then follows its content. The account box below is
+flex-sized (`flex-1`) and gave up the 228px with nothing clipped, while
+FlexLayout, the sidebar and the page kept their sizes (measured the same day).
+The grid page has no FlexLayout and its `orderform` element is an item of the
+page grid, so nothing there is changed. The box is resolved on panel placement
+and route syncs, kept while connected; a FlexLayout page that renders the trade
+header without that box for 60 seconds raises the `order-form-height`
+dependency alert once (hiding the page restarts the wait).
 
 ### Header toolbar
 
@@ -87,7 +122,7 @@ is needed. Chrome opens it as a new tab in the Binance tab's own window.
 
 The link syncs on route syncs (SPA changes and the 5-second watchdog), not on
 panel renders, because fitting the toolbar reads layout; an unchanged mount only
-updates the link. It is independent of the floating panel's visibility. A header
+updates the link. It is independent of the trade panel's visibility. A header
 contract error, or a visible trading page whose header stays unrendered for 60
 seconds, raises the `legend-link` dependency alert once; hiding the page restarts
 that wait.

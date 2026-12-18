@@ -185,7 +185,6 @@ test('user leaves a futures route while an order is pending without allowing a l
 
   // Then the trading panel is removed while the one earlier request remains pending.
   await expect(page.locator(PANEL)).toHaveCount(0);
-  await expect(page.locator('#jh-binance-close-qty-multiplier-spacer')).toHaveCount(0);
   expect(host.pendingSubmitSequences()).toEqual([1]);
   expect(await eventsOfType(page, 'order-submitted')).toHaveLength(1);
 
