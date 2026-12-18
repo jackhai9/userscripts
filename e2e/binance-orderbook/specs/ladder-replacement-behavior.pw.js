@@ -507,7 +507,7 @@ for (const [when, fillsEarly] of [['while its cancellation is in flight', false]
     // Then the fill explains the rejection, and the runner rereads the decreased position and submits the rebuilt plan.
     const status = page.locator('#jh-binance-ladder-status');
     await expect.poll(() => diagnostics, { timeout: 10_000 }).toEqual([
-      { orderId: first.orderId, reason: 'response code -2011 status undefined',
+      { orderId: first.orderId, reason: 'response code -2011 status undefined (Unknown order sent.)',
         ended: { x: 'TRADE', X: 'FILLED', q: first.quantity, z: first.quantity } },
     ]);
     await expect.poll(async () => (await readFixtureState(page)).events
@@ -542,7 +542,7 @@ test('user continues reduce-only close recovery when a clicked order expired und
   // Then the expiry explains the rejection and the runner rebuilds and submits without a failure.
   const status = page.locator('#jh-binance-ladder-status');
   await expect.poll(() => diagnostics, { timeout: 10_000 }).toEqual([
-    { orderId: first.orderId, reason: 'response code 90802011 status undefined',
+    { orderId: first.orderId, reason: 'response code 90802011 status undefined (撤单失败，该委托单已经被撤销或者成交，请刷新您的委托列表)',
       ended: { x: 'EXPIRED', X: 'EXPIRED', er: '4', q: first.quantity, z: '0' } },
   ]);
   await expect.poll(async () => (await readFixtureState(page)).events
@@ -580,7 +580,7 @@ for (const [name, update] of [
     const status = page.locator('#jh-binance-ladder-status');
     await expect(status).toContainText('未收到匹配的成功撤单回执', { timeout: 15_000 });
     // Console arguments are serialized asynchronously, after the status may already show the stop.
-    await expect.poll(() => diagnostics).toEqual([{ orderId: first.orderId, reason: 'response code -2011 status undefined', ended: null }]);
+    await expect.poll(() => diagnostics).toEqual([{ orderId: first.orderId, reason: 'response code -2011 status undefined (Unknown order sent.)', ended: null }]);
     const state = await readFixtureState(page);
     expect(state.events.filter(({ type }) => type === 'row-cancel-requested').map(({ orderId }) => orderId))
       .toEqual([first.id]);

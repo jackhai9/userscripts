@@ -102,7 +102,8 @@ export function isMarkPriceNearBook(mark, bid, ask, percent) {
   return !!low && !!high && compareDecimalStrings(mark, low) >= 0 && compareDecimalStrings(mark, high) <= 0;
 }
 
-function requestQuantityText(value) {
+/** A native body's quantity as a decimal string; Binance sends it as a JSON number. */
+export function requestQuantityText(value) {
   if (typeof value === 'number') {
     if (!Number.isFinite(value) || value < 0) return null;
     return normalizeDecimalString(value.toLocaleString('en-US', { useGrouping: false, maximumSignificantDigits: 21 }));

@@ -20,6 +20,26 @@ function submitResponseBody(response) {
   throw new Error('A released submit response must explicitly succeed or reject with a reason');
 }
 
+/** The live algo-order acceptance (2026-12-18) echoes the request's identity and trigger. */
+function algoOrderResponseBody(response, request, sequence) {
+  const body = submitResponseBody(response);
+  if (!body.success) return body;
+  return {
+    code: '000000',
+    success: true,
+    data: {
+      algoId: 4000000000 + sequence,
+      clientAlgoId: request.clientAlgoId,
+      // A declared status models an acceptance the script must not count as a NEW order.
+      algoStatus: response.algoStatus ?? 'NEW',
+      orderType: request.orderType,
+      triggerPrice: request.triggerPrice,
+      quantity: String(request.quantity),
+      reduceOnly: request.timeInForce === 'GTE_GTC',
+    },
+  };
+}
+
 function readUserscriptVersion(source) {
   const match = source.match(/^\/\/\s*@version\s+(\S+)/m);
   if (!match) throw new Error('Generated userscript is missing @version metadata');
@@ -63,7 +83,9 @@ export async function openUserscriptScenario(page, scenario, {
       });
       return;
     }
-    if (url.pathname === '/bapi/futures/v1/private/future/order/place-order') {
+    const algoOrder = url.pathname === '/bapi/futures/v1/private/future/order/algo-order';
+    if (algoOrder || url.pathname === '/bapi/futures/v1/private/future/order/place-order') {
+      // Both order endpoints consume the declared responses in request order.
       let response = scenario.host.submitApiResponses[placeOrderRequestCount];
       placeOrderRequestCount += 1;
       if (!response) {
@@ -79,7 +101,9 @@ export async function openUserscriptScenario(page, scenario, {
       await route.fulfill({
         status: 200,
         contentType: 'application/json',
-        body: JSON.stringify(submitResponseBody(response)),
+        body: JSON.stringify(algoOrder
+          ? algoOrderResponseBody(response, route.request().postDataJSON(), placeOrderRequestCount)
+          : submitResponseBody(response)),
       });
       delivered?.resolve();
       return;

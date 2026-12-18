@@ -139,6 +139,9 @@ export function renderBinanceFuturesFixture(scenario) {
         openableQuantity: scenario.ui.openableQuantity,
         orderType: scenario.host.orderTypeMenu ? scenario.host.menuOrderType : 'POST_ONLY',
         menuOrderType: scenario.host.menuOrderType,
+        conditionalPriceType: scenario.host.conditionalPriceType,
+        conditionalTriggerType: scenario.host.conditionalTriggerType,
+        conditionalTakeProfitStopLoss: scenario.host.conditionalTakeProfitStopLoss,
         dialogOpen: false,
         events: [],
       };
@@ -181,7 +184,8 @@ export function renderBinanceFuturesFixture(scenario) {
           .reduce((total, item) => total + Number(item.quantity), 0);
       }
 
-      const ORDER_TYPE_LABELS = { LIMIT: '限价', MARKET: '市价', POST_ONLY: '只做Maker', CONDITIONAL: '条件委托' };
+      const ORDER_TYPE_LABELS = { LIMIT: '限价', MARKET: '市价', POST_ONLY: '只做Maker', CONDITIONAL: '条件委托', TRAILING: '跟踪委托' };
+      const MENU_LABEL_TEST_IDS = { POST_ONLY: 'postOnly', CONDITIONAL: 'conditional', TRAILING: 'trailingStop' };
       // The live menu's options, with their stable test IDs (2026-12-18).
       const ORDER_TYPE_MENU_OPTIONS = [
         ['conditional', 'CONDITIONAL', '条件委托'],
@@ -239,7 +243,7 @@ export function renderBinanceFuturesFixture(scenario) {
           const [limit, market, slot] = list.querySelectorAll(':scope > [role="tab"]');
           slot.dataset.tabKey = state.menuOrderType;
           const label = slot.querySelector('.bn-select-field-input > [data-testid]');
-          label.dataset.testid = state.menuOrderType === 'CONDITIONAL' ? 'conditional' : 'postOnly';
+          label.dataset.testid = MENU_LABEL_TEST_IDS[state.menuOrderType];
           label.textContent = ORDER_TYPE_LABELS[state.menuOrderType];
           for (const element of [limit, market, slot]) {
             element.setAttribute('aria-selected', selected(state.orderType, element.dataset.tabKey));
@@ -254,7 +258,7 @@ export function renderBinanceFuturesFixture(scenario) {
           + tab('MARKET', '<div data-testid="market">市价</div>')
           + tab(state.menuOrderType, '<div class="bn-select"><div class="bn-select-trigger">'
             + '<div class="bn-select-field" role="combobox" aria-haspopup="listbox" aria-expanded="false" aria-controls="fixture-order-type-menu">'
-            + '<div class="bn-select-field-input"><div data-testid="' + (state.menuOrderType === 'CONDITIONAL' ? 'conditional' : 'postOnly') + '">'
+            + '<div class="bn-select-field-input"><div data-testid="' + MENU_LABEL_TEST_IDS[state.menuOrderType] + '">'
             + ORDER_TYPE_LABELS[state.menuOrderType] + '</div></div></div></div></div>')
           + '</div>';
         if (!scenario.host.orderTypeTabsInteractive) return;
@@ -290,17 +294,99 @@ export function renderBinanceFuturesFixture(scenario) {
         });
       }
 
+      const CONDITIONAL_TRIGGER_TYPES = ['最新', '标记'];
+
+      function closeConditionalSelect() {
+        const list = document.querySelector('[data-conditional-list]');
+        if (!list) return;
+        document.querySelector('[aria-controls="' + list.id + '"]')?.setAttribute('aria-expanded', 'false');
+        list.closest('.bn-bubble-content').remove();
+      }
+
+      /** The live selects open on a click, portal an unlabelled option list and close after a pick (2026-12-18). */
+      function toggleConditionalSelect(name) {
+        const listId = 'fixture-conditional-' + name;
+        const open = document.getElementById(listId);
+        closeConditionalSelect();
+        if (open) return;
+        const values = name === 'price-type' ? scenario.host.conditionalPriceTypeOptions : CONDITIONAL_TRIGGER_TYPES;
+        const current = name === 'price-type' ? state.conditionalPriceType : state.conditionalTriggerType;
+        const bubble = document.createElement('div');
+        bubble.className = 'bn-bubble-content';
+        bubble.style.cssText = 'position:fixed;right:8px;top:8px;z-index:10000;background:#fff;';
+        bubble.innerHTML = '<div class="bn-select-overlay"><div class="bn-select-overlay-options" role="listbox" data-conditional-list id="' + listId + '">'
+          + values.map((value) => '<div role="option" class="bn-select-option" aria-selected="' + selected(current, value) + '">' + value + '</div>').join('')
+          + '</div></div>';
+        bubble.querySelectorAll('[role="option"]').forEach((option) => {
+          option.addEventListener('click', () => {
+            const value = option.textContent;
+            record('conditional-select-pick', { name, value });
+            closeConditionalSelect();
+            scheduleCommit(() => {
+              if (name === 'price-type') state.conditionalPriceType = value;
+              else state.conditionalTriggerType = value;
+              renderTradeMode();
+            });
+          });
+        });
+        document.body.append(bubble);
+        document.querySelector('[aria-controls="' + listId + '"]').setAttribute('aria-expanded', 'true');
+        record('conditional-select-opened', { name });
+      }
+
+      /** The trigger row and the price row; 市价 replaces the price input with a disabled market field. */
+      function conditionalFields(mode) {
+        const select = (name, value) => '<div class="bn-select"><div class="bn-select-trigger" data-conditional-select="' + name + '">'
+          + '<div class="bn-select-field" role="combobox" aria-haspopup="listbox" aria-expanded="false" aria-controls="fixture-conditional-' + name + '">'
+          + value + '</div></div></div>';
+        const priceInput = state.conditionalPriceType === '市价'
+          ? '<input id="marketPrice-' + mode + '" disabled placeholder="市价" value="">'
+          : '<input id="limitPrice-' + mode + '" value="">';
+        return '<div class="conditional-row"><input id="triggerPrice-' + mode + '" value="">' + select('trigger-type', state.conditionalTriggerType) + '</div>'
+          + '<div class="conditional-row">' + priceInput + select('price-type', state.conditionalPriceType) + '</div>';
+      }
+
+      /** Mirrors the live algo-order bodies; Binance picks STOP or TAKE_PROFIT from the trigger's side of the last price. */
+      function conditionalRequestBody(side, positionSide, quantity, submitSequence) {
+        const orderEntry = document.querySelector('.order-entry');
+        const triggerPrice = orderEntry.querySelector('input[id^="triggerPrice-"]').value;
+        const market = state.conditionalPriceType === '市价';
+        const stop = (side === 'BUY') === (Number(triggerPrice) >= 81);
+        return {
+          symbol: scenario.currentSymbol,
+          side,
+          positionSide,
+          quantity: Number(quantity),
+          newClientOrderId: 'web_coin_fixture_' + submitSequence,
+          ...(state.tradeMode === 'CLOSE' ? { timeInForce: 'GTE_GTC' } : {}),
+          workingType: state.conditionalTriggerType === '最新' ? 'CONTRACT_PRICE' : 'MARK_PRICE',
+          priceProtect: true,
+          algoType: 'CONDITIONAL',
+          orderType: (stop ? 'STOP' : 'TAKE_PROFIT') + (market ? '_MARKET' : ''),
+          clientAlgoId: 'web_algo_coin_fixture_' + submitSequence,
+          triggerPrice,
+          ...(market ? {} : { price: orderEntry.querySelector('input[id^="limitPrice-"]').value }),
+          ...(state.conditionalTakeProfitStopLoss ? { attachedOrders: [] } : {}),
+          ...scenario.host.algoOrderBodyOverrides,
+        };
+      }
+
       function renderTradeMode() {
+        closeConditionalSelect();
         const direction = document.querySelector('#position-direction');
         direction.innerHTML =
           '<div role="tab" data-trade-mode="OPEN" aria-selected="' + selected(state.tradeMode, 'OPEN') + '">开仓</div>' +
           '<div role="tab" data-trade-mode="CLOSE" aria-selected="' + selected(state.tradeMode, 'CLOSE') + '">平仓</div>';
         const orderEntry = document.querySelector('.order-entry');
         // A market form has no price input, as observed on the live MARKET tab.
-        const priceInput = (mode) => (state.orderType === 'MARKET' ? '' : '<input id="limitPrice-' + mode + '" value="81.0">');
+        const priceInput = (mode) => (state.orderType === 'MARKET' ? ''
+          : state.orderType === 'CONDITIONAL' ? conditionalFields(mode)
+            : '<input id="limitPrice-' + mode + '" value="81.0">');
+        const takeProfitStopLoss = state.orderType === 'CONDITIONAL'
+          ? '<div role="checkbox" data-conditional-tpsl aria-checked="' + state.conditionalTakeProfitStopLoss + '">止盈/止损</div>' : '';
         if (state.tradeMode === 'OPEN') {
           orderEntry.innerHTML =
-            priceInput('open') + '<input id="unitAmount-open" value="">' +
+            priceInput('open') + '<input id="unitAmount-open" value="">' + takeProfitStopLoss +
             '<button type="button">开多</button><button type="button">开空</button>' +
             '<div data-testid="max-buy-amount">可开 ' + state.openableQuantity + ' HYPE</div>' +
             '<div data-testid="max-sell-amount">可开 ' + state.openableQuantity + ' HYPE</div>';
@@ -311,6 +397,9 @@ export function renderBinanceFuturesFixture(scenario) {
             '<div data-testid="max-sell-amount">可平 ' + currentPositionQuantity('LONG') + ' HYPE</div>' +
             '<div data-testid="max-buy-amount">可平 ' + currentPositionQuantity('SHORT') + ' HYPE</div>';
         }
+        orderEntry.querySelectorAll('[data-conditional-select]').forEach((trigger) => {
+          trigger.addEventListener('click', () => toggleConditionalSelect(trigger.dataset.conditionalSelect));
+        });
         direction.querySelectorAll('[data-trade-mode]').forEach((tab) => {
           tab.addEventListener('click', () => scheduleCommit(() => {
             state.tradeMode = tab.dataset.tradeMode;
@@ -346,14 +435,17 @@ export function renderBinanceFuturesFixture(scenario) {
             const action = button.textContent.trim();
             const price = orderEntry.querySelector('input[id^="limitPrice-"]')?.value || '';
             const quantity = orderEntry.querySelector('input[id^="unitAmount-"]')?.value || '';
-            const clientOrderId = 'web_fixture_' + submitSequence;
-            record('order-submitted', { submitSequence, action, price, quantity, orderType: state.orderType, clientOrderId });
-            // Mirrors the observed native body; hedge mode closes a long with SELL + positionSide LONG.
-            const requestBody = {
+            const conditional = state.orderType === 'CONDITIONAL';
+            const clientOrderId = conditional ? 'web_algo_coin_fixture_' + submitSequence : 'web_fixture_' + submitSequence;
+            // Hedge mode closes a long with SELL + positionSide LONG.
+            const side = ['开多', '平空'].includes(action) ? 'BUY' : 'SELL';
+            const positionSide = ['开多', '平多'].includes(action) ? 'LONG' : 'SHORT';
+            // Mirrors the observed native bodies of both endpoints.
+            const requestBody = conditional ? conditionalRequestBody(side, positionSide, quantity, submitSequence) : {
               symbol: scenario.currentSymbol,
               type: state.orderType === 'MARKET' ? 'MARKET' : 'LIMIT',
-              side: ['开多', '平空'].includes(action) ? 'BUY' : 'SELL',
-              positionSide: ['开多', '平多'].includes(action) ? 'LONG' : 'SHORT',
+              side,
+              positionSide,
               quantity: Number(quantity),
               ...(state.orderType === 'MARKET' ? {} : { price, timeInForce: 'GTX' }),
               newClientOrderId: clientOrderId,
@@ -361,6 +453,10 @@ export function renderBinanceFuturesFixture(scenario) {
               submitSequence,
               ...scenario.host.placeOrderBodyOverrides,
             };
+            const endpoint = conditional ? 'algo-order' : 'place-order';
+            record('order-submitted', {
+              submitSequence, action, price, quantity, orderType: state.orderType, clientOrderId, endpoint, requestBody,
+            });
             const showFeedback = (outcome) => {
               const feedback = document.createElement('div');
               feedback.setAttribute('role', 'alert');
@@ -368,7 +464,7 @@ export function renderBinanceFuturesFixture(scenario) {
               document.body.append(feedback);
               record('order-submit-feedback', { action: button.textContent.trim(), submitSequence, outcome });
             };
-            window.fetch('/bapi/futures/v1/private/future/order/place-order', {
+            window.fetch('/bapi/futures/v1/private/future/order/' + endpoint, {
               method: 'POST',
               headers: { 'content-type': 'application/json' },
               body: JSON.stringify(requestBody),
@@ -381,7 +477,7 @@ export function renderBinanceFuturesFixture(scenario) {
               const outcome = response.ok && payload.success === true ? 'success'
                 : payload.success === false ? 'rejected' : 'unknown';
               record('order-submit-api-' + outcome, { submitSequence, code: payload.code });
-              if (outcome === 'success') publishSubmittedChartOrder(submitSequence, submitSymbol);
+              if (outcome === 'success' && !conditional) publishSubmittedChartOrder(submitSequence, submitSymbol);
               if (outcome === 'unknown') return;
               if (scenario.host.submitFeedbackDelayMs > 0) {
                 setTimeout(() => showFeedback(outcome), scenario.host.submitFeedbackDelayMs);

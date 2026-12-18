@@ -32,6 +32,11 @@ const TRADE_PRICE_INPUT_SELECTOR = [
   'input[placeholder="委托价格"]',
 ].join(',');
 
+/** The conditional form's trigger input, and the disabled price field it shows once 市价 is chosen. */
+const TRADE_TRIGGER_PRICE_INPUT_SELECTOR = 'input[id^="triggerPrice-"]';
+const TRADE_MARKET_PRICE_INPUT_SELECTOR = 'input[id^="marketPrice-"]';
+const TRADE_LIMIT_PRICE_ID_SELECTOR = 'input[id^="limitPrice-"]';
+
 export function parseTradeModeLabel(value) {
   if (matchesBinancePageText(value, BINANCE_PAGE_TEXT.tradeMode.OPEN)) return 'OPEN';
   if (matchesBinancePageText(value, BINANCE_PAGE_TEXT.tradeMode.CLOSE)) return 'CLOSE';
@@ -105,8 +110,12 @@ export function findActiveTradeInputs(ownerDocument, {
   panelId,
   isVisibleElement,
   requirePrice = true,
+  priceField = 'limit',
 }) {
   if (!ownerDocument?.querySelectorAll || typeof isVisibleElement !== 'function') return null;
+  if (!['limit', 'trigger', 'none'].includes(priceField)) throw new Error(`Unknown trade price field: ${priceField}`);
+  const visibleInputs = (root, selector) => Array.from(root.querySelectorAll(selector))
+    .filter((input) => !input.closest(`#${panelId}`) && isVisibleElement(input));
 
   const activeTabs = Array.from(ownerDocument.querySelectorAll(TRADE_MODE_TAB_SELECTOR))
     .filter((tab) => !tab.closest(`#${panelId}`) && isVisibleElement(tab));
@@ -118,8 +127,22 @@ export function findActiveTradeInputs(ownerDocument, {
     for (const qtyInput of qtyInputs) {
       const root = findTradeFormRoot(activeTab, qtyInput);
       if (!root) continue;
-      const priceInputs = Array.from(root.querySelectorAll(TRADE_PRICE_INPUT_SELECTOR))
-        .filter((input) => !input.closest(`#${panelId}`) && isVisibleElement(input));
+      if (priceField === 'none') {
+        // The form owner and quantity only, for forms whose price inputs differ from the limit form's.
+        matches.push({ root, activeTab, priceInput: null, qtyInput });
+        continue;
+      }
+      if (priceField === 'trigger') {
+        // A market conditional form: one trigger input, no limitPrice- input (observed replaced by the
+        // disabled marketPrice- field when 市价 is chosen), and that disabled field.
+        const triggerInputs = visibleInputs(root, TRADE_TRIGGER_PRICE_INPUT_SELECTOR);
+        const marketPriceInputs = visibleInputs(root, TRADE_MARKET_PRICE_INPUT_SELECTOR);
+        if (triggerInputs.length !== 1 || visibleInputs(root, TRADE_LIMIT_PRICE_ID_SELECTOR).length !== 0
+          || marketPriceInputs.length !== 1 || !marketPriceInputs[0].disabled) continue;
+        matches.push({ root, activeTab, priceInput: triggerInputs[0], qtyInput });
+        continue;
+      }
+      const priceInputs = visibleInputs(root, TRADE_PRICE_INPUT_SELECTOR);
       if (priceInputs.length > 1 || (requirePrice && priceInputs.length !== 1)) continue;
       matches.push({ root, activeTab, priceInput: priceInputs[0] || null, qtyInput });
     }
@@ -146,11 +169,13 @@ export function createTradeInputResolver(ownerDocument, {
   let cachedRoot = initialRoot;
   const resolveInputs = (options = null) => {
     const requirePrice = options?.requirePrice !== false;
+    const priceField = options?.priceField ?? 'limit';
     if (cachedRoot?.isConnected) {
       const cachedInputs = findActiveTradeInputs(cachedRoot, {
         panelId,
         isVisibleElement,
         requirePrice,
+        priceField,
       });
       if (cachedInputs) {
         cachedRoot = cachedInputs.root;
@@ -164,6 +189,7 @@ export function createTradeInputResolver(ownerDocument, {
       panelId,
       isVisibleElement,
       requirePrice,
+      priceField,
     });
     if (discoveredInputs) cachedRoot = discoveredInputs.root;
     return discoveredInputs;

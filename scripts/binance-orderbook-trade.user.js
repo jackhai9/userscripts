@@ -3,7 +3,7 @@
 // @namespace    binance.orderbook.trade
 // @icon         data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2064%2064%22%3E%3Crect%20width%3D%2264%22%20height%3D%2264%22%20rx%3D%2214%22%20fill%3D%22%23f0b90b%22%2F%3E%3Ctext%20x%3D%2232%22%20y%3D%2249%22%20text-anchor%3D%22middle%22%20font-family%3D%22Arial%2C%20sans-serif%22%20font-size%3D%2242%22%20font-weight%3D%22800%22%20fill%3D%22%23111827%22%3EJ%3C%2Ftext%3E%3C%2Fsvg%3E
 // @icon64       data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2064%2064%22%3E%3Crect%20width%3D%2264%22%20height%3D%2264%22%20rx%3D%2214%22%20fill%3D%22%23f0b90b%22%2F%3E%3Ctext%20x%3D%2232%22%20y%3D%2249%22%20text-anchor%3D%22middle%22%20font-family%3D%22Arial%2C%20sans-serif%22%20font-size%3D%2242%22%20font-weight%3D%22800%22%20fill%3D%22%23111827%22%3EJ%3C%2Ftext%3E%3C%2Fsvg%3E
-// @version      2.7.316
+// @version      2.7.317
 // @author       jackhai9
 // @description  单击订单簿价格，按当前开仓/平仓 tab 自动填数量并执行下单，内置数量倍率面板
 // @match        https://www.binance.com/*/futures/*
@@ -42,6 +42,22 @@
       CARD: freezeLabels(["资金账户", "Funding"]),
       TOPTION: freezeLabels(["期权账户", "Options"]),
       FUTURE: freezeLabels(["U本位合约账户", "USDⓈ-M Futures"])
+    }),
+    /**
+     * Conditional form selects and its TP/SL switch, observed on zh-CN pages on 2026-12-18. Their English
+     * labels have not been observed, so an English form is reported as a dependency break, not guessed.
+     */
+    conditionalForm: Object.freeze({
+      priceType: Object.freeze({
+        LIMIT: freezeLabels(["限价"]),
+        MARKET: freezeLabels(["市价"]),
+        BEST_PRICE: freezeLabels(["最优价"])
+      }),
+      triggerType: Object.freeze({
+        LAST: freezeLabels(["最新"]),
+        MARK: freezeLabels(["标记"])
+      }),
+      takeProfitStopLoss: freezeLabels(["止盈/止损"])
     }),
     openableQuantity: freezeLabels(["可开"]),
     closeableQuantity: freezeLabels(["可平"]),
@@ -399,6 +415,18 @@
         "write-layout": localizedText("图表存储布局", "chart storage layout")
       })
     }),
+    "conditional-form": Object.freeze({
+      label: localizedText("条件委托单击下单", "Conditional single order"),
+      consequence: localizedText(
+        "下单框在条件委托时单击订单簿不会下单；请在币安表单中手动下条件单，或切到只做 Maker 或限价后单击",
+        "clicking the orderbook while the form is on Conditional places no order; place the conditional order in the Binance form by hand, or switch to Post Only or Limit and click"
+      ),
+      reasons: Object.freeze({
+        "form-selects": localizedText("委托价格和触发价类型选择框", "price type and trigger type selects"),
+        "select-trigger": localizedText("选择框展开入口", "select opener"),
+        "select-option": localizedText("选择框选项", "select option")
+      })
+    }),
     "i18n-usage": Object.freeze({
       label: localizedText("翻译统计拦截", "Translation usage block"),
       consequence: localizedText(
@@ -435,8 +463,8 @@
     "taker-mark-price": Object.freeze({
       label: localizedText("吃单标记价格", "Taker mark price"),
       consequence: localizedText(
-        "开仓吃单无法按标记价格核对最小下单金额，这些吃单会改为只做 Maker 挂单",
-        "opening taker orders cannot be checked against the minimum notional at the mark price, so they are placed Post Only"
+        "开仓吃单无法按标记价格核对最小下单金额，这些吃单会改为只做 Maker 挂单；条件委托的开仓单击也不会下单",
+        "opening taker orders cannot be checked against the minimum notional at the mark price, so they are placed Post Only; opening conditional clicks place no order"
       ),
       reasons: Object.freeze({
         "ticker-label": localizedText("行情栏标记价格", "ticker mark price")
@@ -2193,14 +2221,16 @@
       ticket.start();
       promise.then(async (response) => {
         if (response.status !== 200) {
-          ticket.noteFailure(`HTTP ${response.status}`);
+          const body2 = (await response.clone().text()).replace(/\s+/g, " ").trim().slice(0, 160);
+          ticket.noteFailure(body2 ? `HTTP ${response.status} ${body2}` : `HTTP ${response.status}`);
           return false;
         }
         const payload = await response.clone().json();
         const data = payload?.data;
         const cancelled = payload?.success === true && payload.code === "000000" && data?.status === "CANCELED";
         if (!cancelled) {
-          ticket.noteFailure(`response code ${payload?.code} status ${data?.status}`);
+          const message = typeof payload?.message === "string" && payload.message ? ` (${payload.message.slice(0, 120)})` : "";
+          ticket.noteFailure(`response code ${payload?.code} status ${data?.status}${message}`);
           return false;
         }
         const sameIdentity = (data.symbol === void 0 || data.symbol === request.symbol) && exactOrderId(data.orderId) === exactOrderId(request.orderId) && data.clientOrderId === request.clientOrderId;
@@ -2599,6 +2629,90 @@
       totalLine,
       ...TAKER_SAMPLE_HORIZONS_SECONDS.map(sampleLine)
     ];
+  }
+
+  // src/binance-orderbook-trade/core/conditional-order.js
+  var BINANCE_ALGO_ORDER_BAPI_PATH = "/bapi/futures/v1/private/future/order/algo-order";
+  var CONDITIONAL_ACTION_SIDES = Object.freeze({
+    开多: Object.freeze({ side: "BUY", positionSide: "LONG" }),
+    开空: Object.freeze({ side: "SELL", positionSide: "SHORT" }),
+    平多: Object.freeze({ side: "SELL", positionSide: "LONG" }),
+    平空: Object.freeze({ side: "BUY", positionSide: "SHORT" })
+  });
+  var MARKET_CONDITIONAL_ORDER_TYPES = /* @__PURE__ */ new Set(["STOP_MARKET", "TAKE_PROFIT_MARKET"]);
+  var OPEN_BODY_KEYS = Object.freeze([
+    "symbol",
+    "side",
+    "positionSide",
+    "quantity",
+    "newClientOrderId",
+    "workingType",
+    "priceProtect",
+    "algoType",
+    "orderType",
+    "clientAlgoId",
+    "triggerPrice"
+  ]);
+  var CLOSE_BODY_KEYS = Object.freeze([...OPEN_BODY_KEYS, "timeInForce"]);
+  function parseBody(bodyText) {
+    if (typeof bodyText !== "string") return null;
+    try {
+      const body = JSON.parse(bodyText);
+      return body && typeof body === "object" && !Array.isArray(body) ? body : null;
+    } catch (error) {
+      if (!(error instanceof SyntaxError)) throw error;
+      return null;
+    }
+  }
+  function isNonEmptyString(value) {
+    return typeof value === "string" && value.length > 0;
+  }
+  function matchConditionalOrderRequest(bodyText, expected) {
+    if (expected?.kind !== "conditional") throw new Error(`Not a conditional expectation: ${expected?.kind}`);
+    const body = parseBody(bodyText);
+    if (!body) return { ok: false, reason: "body" };
+    const allowedKeys = expected.mode === "CLOSE" ? CLOSE_BODY_KEYS : OPEN_BODY_KEYS;
+    if (Object.keys(body).some((key) => !allowedKeys.includes(key))) return { ok: false, reason: "unexpectedField" };
+    if (body.algoType !== "CONDITIONAL") return { ok: false, reason: "algoType" };
+    if (!MARKET_CONDITIONAL_ORDER_TYPES.has(body.orderType)) return { ok: false, reason: "type" };
+    if (body.symbol !== expected.symbol) return { ok: false, reason: "symbol" };
+    if (body.side !== expected.side) return { ok: false, reason: "side" };
+    if (body.positionSide !== expected.positionSide) return { ok: false, reason: "positionSide" };
+    if (compareDecimalStrings(requestQuantityText(body.quantity), expected.quantity) !== 0) return { ok: false, reason: "quantity" };
+    if (typeof body.triggerPrice !== "string" || compareDecimalStrings(normalizeDecimalString(body.triggerPrice), expected.triggerPrice) !== 0) {
+      return { ok: false, reason: "triggerPrice" };
+    }
+    if (body.workingType !== "CONTRACT_PRICE") return { ok: false, reason: "workingType" };
+    if (typeof body.priceProtect !== "boolean") return { ok: false, reason: "priceProtect" };
+    if (expected.mode === "CLOSE" && body.timeInForce !== "GTE_GTC") return { ok: false, reason: "timeInForce" };
+    if (!isNonEmptyString(body.newClientOrderId)) return { ok: false, reason: "clientOrderId" };
+    if (!isNonEmptyString(body.clientAlgoId)) return { ok: false, reason: "clientAlgoId" };
+    return { ok: true, clientOrderId: body.clientAlgoId };
+  }
+  function isConditionalOrderAccepted(payload, clientAlgoId) {
+    const data = payload?.data;
+    return isNonEmptyString(clientAlgoId) && data != null && typeof data === "object" && !Array.isArray(data) && data.algoStatus === "NEW" && data.clientAlgoId === clientAlgoId;
+  }
+  function resolveConditionalMarketQty({ mode, multiplier, rules, prices }) {
+    if (!["OPEN", "CLOSE"].includes(mode)) throw new Error(`Invalid trade mode: ${mode}`);
+    if (!/^[1-9]\d*$/.test(String(multiplier))) throw new Error(`Invalid quantity multiplier: ${multiplier}`);
+    const minQty = normalizeDecimalString(rules?.marketMinQty);
+    const stepSize = normalizeDecimalString(rules?.marketStepSize);
+    const maxQty = normalizeDecimalString(rules?.marketMaxQty);
+    if (!minQty || !stepSize || !maxQty) return { reason: "rules_missing" };
+    let unitQty = minQty;
+    if (mode === "OPEN") {
+      const normalizedPrices = prices.map(normalizeDecimalString);
+      if (normalizedPrices.some((price) => !price || compareDecimalStrings(price, "0") !== 1)) {
+        return { reason: "notional_unavailable" };
+      }
+      const lowest = normalizedPrices.reduce((low, price) => compareDecimalStrings(price, low) < 0 ? price : low);
+      unitQty = raiseQtyToMarketNotional({ qty: minQty, minNotional: rules.minNotional, price: lowest, stepSize });
+      if (!unitQty) return { reason: "notional_unavailable" };
+    }
+    const qty = multiplyDecimalByInt(unitQty, String(multiplier));
+    const check = validateMarketOrderQty(qty, { minQty, stepSize, maxQty });
+    return check.ok ? { qty, unitQty } : { reason: check.reason };
   }
 
   // src/binance-orderbook-trade/core/open-order-capacity.js
@@ -3082,6 +3196,9 @@
     'input[aria-label="委托价格"]',
     'input[placeholder="委托价格"]'
   ].join(",");
+  var TRADE_TRIGGER_PRICE_INPUT_SELECTOR = 'input[id^="triggerPrice-"]';
+  var TRADE_MARKET_PRICE_INPUT_SELECTOR = 'input[id^="marketPrice-"]';
+  var TRADE_LIMIT_PRICE_ID_SELECTOR = 'input[id^="limitPrice-"]';
   function parseTradeModeLabel(value) {
     if (matchesBinancePageText(value, BINANCE_PAGE_TEXT.tradeMode.OPEN)) return "OPEN";
     if (matchesBinancePageText(value, BINANCE_PAGE_TEXT.tradeMode.CLOSE)) return "CLOSE";
@@ -3125,9 +3242,12 @@
   function findActiveTradeInputs(ownerDocument, {
     panelId,
     isVisibleElement,
-    requirePrice = true
+    requirePrice = true,
+    priceField = "limit"
   }) {
     if (!ownerDocument?.querySelectorAll || typeof isVisibleElement !== "function") return null;
+    if (!["limit", "trigger", "none"].includes(priceField)) throw new Error(`Unknown trade price field: ${priceField}`);
+    const visibleInputs = (root, selector) => Array.from(root.querySelectorAll(selector)).filter((input) => !input.closest(`#${panelId}`) && isVisibleElement(input));
     const activeTabs = Array.from(ownerDocument.querySelectorAll(TRADE_MODE_TAB_SELECTOR)).filter((tab) => !tab.closest(`#${panelId}`) && isVisibleElement(tab));
     const qtyInputs = Array.from(ownerDocument.querySelectorAll(TRADE_QTY_INPUT_SELECTOR)).filter((input) => !input.closest(`#${panelId}`) && isVisibleElement(input));
     const matches = [];
@@ -3135,7 +3255,18 @@
       for (const qtyInput of qtyInputs) {
         const root = findTradeFormRoot(activeTab, qtyInput);
         if (!root) continue;
-        const priceInputs = Array.from(root.querySelectorAll(TRADE_PRICE_INPUT_SELECTOR)).filter((input) => !input.closest(`#${panelId}`) && isVisibleElement(input));
+        if (priceField === "none") {
+          matches.push({ root, activeTab, priceInput: null, qtyInput });
+          continue;
+        }
+        if (priceField === "trigger") {
+          const triggerInputs = visibleInputs(root, TRADE_TRIGGER_PRICE_INPUT_SELECTOR);
+          const marketPriceInputs = visibleInputs(root, TRADE_MARKET_PRICE_INPUT_SELECTOR);
+          if (triggerInputs.length !== 1 || visibleInputs(root, TRADE_LIMIT_PRICE_ID_SELECTOR).length !== 0 || marketPriceInputs.length !== 1 || !marketPriceInputs[0].disabled) continue;
+          matches.push({ root, activeTab, priceInput: triggerInputs[0], qtyInput });
+          continue;
+        }
+        const priceInputs = visibleInputs(root, TRADE_PRICE_INPUT_SELECTOR);
         if (priceInputs.length > 1 || requirePrice && priceInputs.length !== 1) continue;
         matches.push({ root, activeTab, priceInput: priceInputs[0] || null, qtyInput });
       }
@@ -3153,11 +3284,13 @@
     let cachedRoot = initialRoot;
     const resolveInputs = (options = null) => {
       const requirePrice = options?.requirePrice !== false;
+      const priceField = options?.priceField ?? "limit";
       if (cachedRoot?.isConnected) {
         const cachedInputs = findActiveTradeInputs(cachedRoot, {
           panelId,
           isVisibleElement,
-          requirePrice
+          requirePrice,
+          priceField
         });
         if (cachedInputs) {
           cachedRoot = cachedInputs.root;
@@ -3169,7 +3302,8 @@
       const discoveredInputs = findActiveTradeInputs(ownerDocument, {
         panelId,
         isVisibleElement,
-        requirePrice
+        requirePrice,
+        priceField
       });
       if (discoveredInputs) cachedRoot = discoveredInputs.root;
       return discoveredInputs;
@@ -3819,6 +3953,42 @@
   }
   function setAttributeIfChanged(element, name, value) {
     if (element.getAttribute(name) !== value) element.setAttribute(name, value);
+  }
+
+  // src/binance-orderbook-trade/dom/conditional-form.js
+  var FORM_TEXT = BINANCE_PAGE_TEXT.conditionalForm;
+  var PRICE_TYPE_LABELS = Object.values(FORM_TEXT.priceType).flat();
+  var TRIGGER_TYPE_LABELS = Object.values(FORM_TEXT.triggerType).flat();
+  function visibleElements(root, selector, { panelId, isVisibleElement }) {
+    return Array.from(root.querySelectorAll(selector)).filter((element) => !element.closest(`#${panelId}`) && isVisibleElement(element));
+  }
+  function readConditionalSelectValue(combobox) {
+    return String(combobox?.textContent || "").replace(/\s+/g, " ").trim();
+  }
+  function findConditionalFormSelects(root, options) {
+    const comboboxes = visibleElements(root, '[role="combobox"]', options).filter((combobox) => !combobox.closest('[role="tablist"]'));
+    const priceTypes = comboboxes.filter((combobox) => matchesBinancePageText(readConditionalSelectValue(combobox), PRICE_TYPE_LABELS));
+    const triggerTypes = comboboxes.filter((combobox) => matchesBinancePageText(readConditionalSelectValue(combobox), TRIGGER_TYPE_LABELS));
+    if (priceTypes.length !== 1 || triggerTypes.length !== 1) {
+      return {
+        ok: false,
+        detail: `${priceTypes.length} price-type and ${triggerTypes.length} trigger-type selects among ${comboboxes.length} form comboboxes; expected 1 and 1`
+      };
+    }
+    return { ok: true, priceType: priceTypes[0], triggerType: triggerTypes[0] };
+  }
+  function findConditionalSelectTrigger(combobox) {
+    return combobox.closest(".bn-select-trigger");
+  }
+  function findConditionalSelectOption(combobox, labels, { isVisibleElement }) {
+    const listId = combobox.getAttribute("aria-controls");
+    const list = listId ? combobox.ownerDocument.getElementById(listId) : null;
+    if (!list || !isVisibleElement(list)) return null;
+    const options = Array.from(list.querySelectorAll('[role="option"]')).filter((option) => isVisibleElement(option) && matchesBinancePageText(option.textContent, labels));
+    return { option: options.length === 1 ? options[0] : null, matches: options.length };
+  }
+  function isConditionalTakeProfitStopLossChecked(root, options) {
+    return visibleElements(root, '[role="checkbox"]', options).some((checkbox) => matchesBinancePageText(checkbox.textContent, FORM_TEXT.takeProfitStopLoss) && checkbox.getAttribute("aria-checked") === "true");
   }
 
   // src/binance-orderbook-trade/core/orderbook.js
@@ -8220,6 +8390,7 @@
     const LOCAL_ORDERBOOK_PRECISION_SAMPLES_PREFIX = "jh_binance_orderbook_precision_samples_v3";
     const BINANCE_PERSIST_KEY = "persist:futures-trade-ui";
     const BINANCE_POST_ONLY_ORDER_TYPE = "POST_ONLY";
+    const BINANCE_CONDITIONAL_ORDER_TYPE = "CONDITIONAL";
     const BINANCE_CLOSEABLE_QUANTITY_LABEL_PATTERN = buildBinanceTextAlternation(
       BINANCE_PAGE_TEXT.closeableQuantity
     );
@@ -9045,8 +9216,8 @@
       ["撤单确认弹窗状态无法观察，已停止", "The cancellation dialog cannot be observed; stopped"],
       ["最大挂单限制响应缺少 success=false", "Maximum open orders response is missing success=false"],
       ["未找到图表保存接口", "Chart save interface not found"],
-      ["未收到匹配的成功撤单回执，已停止本轮", "No matching successful cancellation receipt; this round stopped"],
       ["未知交易输入字段", "Unknown trade input field"],
+      ["下单类型已变化，已停止提交", "Order type changed; submission stopped"],
       ["未能释放挂单名额", "Could not free order slots"],
       ["未读取到可开数量", "Openable quantity unavailable"],
       ["未读取到可平数量", "Closable quantity unavailable"],
@@ -9340,7 +9511,8 @@
       return findActiveTradeInputs(document, {
         panelId: PANEL_ID,
         isVisibleElement,
-        requirePrice: options?.requirePrice !== false
+        requirePrice: options?.requirePrice !== false,
+        priceField: options?.priceField ?? "limit"
       });
     }
     function isOwnPanelButton2(button) {
@@ -9355,7 +9527,8 @@
         '[role="tab"][aria-selected="true"][data-tab-key]',
         (tab) => !isTradeModeTab2(tab)
       );
-      return String(activeTab?.getAttribute("data-tab-key") || "LIMIT").toUpperCase();
+      const key = activeTab?.getAttribute("data-tab-key");
+      return key ? key.toUpperCase() : null;
     }
     function isPostOnlyOrderTypeActive() {
       if (getCurrentOrderType() !== BINANCE_POST_ONLY_ORDER_TYPE) return false;
@@ -9538,9 +9711,18 @@
     function getFetchRequestUrl(args) {
       return typeof args[0] === "string" ? args[0] : args[0] instanceof Request ? args[0].url : args[0]?.url || "";
     }
-    function isBinancePlaceOrderRequestUrl(rawUrl) {
+    function readBinanceOrderEndpoint(rawUrl) {
       const requestUrl = new URL(rawUrl, window.location.href);
-      return requestUrl.origin === window.location.origin && requestUrl.pathname === BINANCE_PLACE_ORDER_BAPI_PATH;
+      if (requestUrl.origin !== window.location.origin) return null;
+      if (requestUrl.pathname === BINANCE_PLACE_ORDER_BAPI_PATH) return "placeOrder";
+      if (requestUrl.pathname === BINANCE_ALGO_ORDER_BAPI_PATH) return "algoOrder";
+      return null;
+    }
+    function matchCapturedOrderRequest(endpoint, requestBody, expectation) {
+      const expectedEndpoint = expectation?.kind === "conditional" ? "algoOrder" : "placeOrder";
+      if (endpoint !== expectedEndpoint) return { ok: false, reason: "endpoint" };
+      if (!expectation) return { ok: true, clientOrderId: null };
+      return expectation.kind === "conditional" ? matchConditionalOrderRequest(requestBody, expectation) : matchPlaceOrderRequest(requestBody, expectation);
     }
     function getFetchRequestMethod(args) {
       const method = args[1]?.method || (args[0] instanceof Request ? args[0].method : null) || "GET";
@@ -9639,7 +9821,7 @@
         });
         return;
       }
-      if (response.ok && isBinancePlaceOrderSuccessPayload(payload)) {
+      if (response.ok && isBinancePlaceOrderSuccessPayload(payload) && (capture.expectation?.kind !== "conditional" || isConditionalOrderAccepted(payload, capture.clientOrderId))) {
         capture.apiSuccesses.push({ requestUrl });
         capture.acceptedAt = Date.now();
       }
@@ -9762,8 +9944,8 @@
       if (!capture) throw new Error("下单结果跟踪状态异常，已停止");
       return capture.apiSuccesses.slice();
     }
-    const BLOCKED_PLACE_ORDER_RETENTION_MS = 6e4;
-    const blockedPlaceOrderBodies = /* @__PURE__ */ new Map();
+    const BLOCKED_ORDER_RETENTION_MS = 6e4;
+    const blockedOrderBodies = /* @__PURE__ */ new Map();
     const scriptAccountRequests = /* @__PURE__ */ new WeakSet();
     let transferBatchKey = null;
     function readTransferBatchKey() {
@@ -9813,21 +9995,22 @@
         }
         const capture = activeLadderSubmitCapture;
         const requestUrl = getFetchRequestUrl(args);
-        const shouldObserveResponse = capture && getFetchRequestMethod(args) === "POST" && isBinancePlaceOrderRequestUrl(requestUrl);
+        const orderEndpoint = getFetchRequestMethod(args) === "POST" ? readBinanceOrderEndpoint(requestUrl) : null;
+        const shouldObserveResponse = !!capture && orderEndpoint !== null;
         const requestBody = args[1]?.body;
-        if (typeof requestBody === "string" && getFetchRequestMethod(args) === "POST" && isBinancePlaceOrderRequestUrl(requestUrl) && (blockedPlaceOrderBodies.get(requestBody) ?? 0) > Date.now()) {
+        if (typeof requestBody === "string" && orderEndpoint !== null && (blockedOrderBodies.get(requestBody) ?? 0) > Date.now()) {
           return Promise.reject(new TypeError("Order request blocked"));
         }
-        if (shouldObserveResponse && capture.expectation) {
-          const check = matchPlaceOrderRequest(requestBody, capture.expectation);
+        if (shouldObserveResponse) {
+          const check = matchCapturedOrderRequest(orderEndpoint, requestBody, capture.expectation);
           if (!check.ok) {
             capture.blockedReason = check.reason;
             if (typeof requestBody === "string") {
-              blockedPlaceOrderBodies.set(requestBody, Date.now() + BLOCKED_PLACE_ORDER_RETENTION_MS);
+              blockedOrderBodies.set(requestBody, Date.now() + BLOCKED_ORDER_RETENTION_MS);
             }
             return Promise.reject(new TypeError("Order request blocked"));
           }
-          if (capture.expectation.kind === "taker") {
+          if (capture.expectation?.kind === "taker") {
             capture.clientOrderId = check.clientOrderId;
             registerTakerOrderEvidence(check.clientOrderId);
           } else if (capture.clientOrderId === null) {
@@ -9849,7 +10032,7 @@
         }
         if (shouldObserveResponse) {
           trackLadderSubmitResponse(request, capture, requestUrl);
-        } else if (getFetchRequestMethod(args) === "POST" && isBinancePlaceOrderRequestUrl(requestUrl)) {
+        } else if (orderEndpoint === "placeOrder") {
           const late = claimAbandonedLadderSubmission(requestBody);
           if (late) trackLadderSubmitResponse(request, late, requestUrl);
         }
@@ -11229,6 +11412,7 @@
     }
     async function syncTradeInputs(expectedPrice, expectedQty, options = null) {
       const includePrice = options?.includePrice !== false;
+      const priceField = options?.priceField ?? "limit";
       const priceLabel = options?.priceLabel || "点击价";
       const qtyLabel = options?.qtyLabel || "目标量";
       const settleControlledForm = options?.settleControlledForm === true;
@@ -11257,7 +11441,7 @@
         writeValue: setInputValueReact,
         maxWriteAttempts
       }) : setInputValueReact;
-      const inputs = findTradeInputs({ requirePrice: includePrice });
+      const inputs = findTradeInputs({ requirePrice: includePrice, priceField });
       if (!inputs || !includePrice && inputs.priceInput) {
         throw createContinuousRecoverableLadderError(
           "controls_not_ready",
@@ -11270,7 +11454,7 @@
         panelId: PANEL_ID,
         isVisibleElement
       });
-      const resolveSynchronizedTradeInputs = includePrice ? resolveTradeInputs : () => {
+      const resolveSynchronizedTradeInputs = includePrice ? () => resolveTradeInputs({ priceField }) : () => {
         const marketInputs = resolveTradeInputs({ requirePrice: false });
         return marketInputs && !marketInputs.priceInput ? marketInputs : null;
       };
@@ -11304,7 +11488,7 @@
         } : null
       );
       if (synchronized) return synchronized;
-      const currentInputs = findTradeInputs({ requirePrice: includePrice });
+      const currentInputs = findTradeInputs({ requirePrice: includePrice, priceField });
       if (includePrice) {
         assertSubmittedPriceMatchesExpectedPrice(
           expectedPrice,
@@ -11640,7 +11824,15 @@
       side: ["买卖方向", "side"],
       positionSide: ["持仓方向", "position side"],
       quantity: ["数量", "quantity"],
-      clientOrderId: ["客户端订单号", "client order ID"]
+      clientOrderId: ["客户端订单号", "client order ID"],
+      endpoint: ["下单接口", "order endpoint"],
+      unexpectedField: ["多余字段", "unexpected field"],
+      algoType: ["条件单类型", "algo type"],
+      triggerPrice: ["触发价格", "trigger price"],
+      workingType: ["触发价类型", "trigger price type"],
+      priceProtect: ["价格保护", "price protection"],
+      timeInForce: ["有效方式", "time in force"],
+      clientAlgoId: ["条件单客户端编号", "client algo ID"]
     });
     function throwIfOrderRequestBlocked(capture, cause) {
       if (!capture?.blockedReason) return;
@@ -11692,8 +11884,7 @@
       takerMarkPriceBreakReported = true;
       reportTakerMarkPriceBreak({ reason: "ticker-label", detail });
     }
-    function resolveTakerQuantity(plan, order) {
-      if (plan.spec.mode !== "OPEN") return { qty: order.qty };
+    function readMarketValuationPrices() {
       const mark = readPageMarkPrice();
       if (mark.missing) {
         if (mark.missing === "structure") {
@@ -11708,9 +11899,17 @@
         reportTakerMarkPriceOnce(`mark ${markPrice} is outside ${bid} −${MARK_PRICE_BOOK_BAND_PERCENT}% … ${ask} +${MARK_PRICE_BOOK_BAND_PERCENT}%`);
         return { skipReason: "mark_price_unavailable" };
       }
-      const price = bid && ask ? [bid, ask, markPrice].reduce((lowest, value) => compareDecimalStrings(value, lowest) < 0 ? value : lowest) : null;
+      if (!bid || !ask) return { skipReason: "notional_unavailable" };
+      return { prices: [bid, ask, markPrice], markPrice };
+    }
+    function resolveTakerQuantity(plan, order) {
+      if (plan.spec.mode !== "OPEN") return { qty: order.qty };
+      const valuation = readMarketValuationPrices();
+      if (valuation.skipReason) return { skipReason: valuation.skipReason };
+      const { markPrice } = valuation;
+      const price = valuation.prices.reduce((lowest, value) => compareDecimalStrings(value, lowest) < 0 ? value : lowest);
       const rules = getCachedRules(plan.symbol);
-      const qty = price && raiseQtyToMarketNotional({
+      const qty = raiseQtyToMarketNotional({
         qty: order.qty,
         minNotional: rules?.minNotional,
         price,
@@ -13478,6 +13677,7 @@
       let releasedCount = 0;
       let cancelledCount = 0;
       let unconfirmedCount = 0;
+      const unconfirmedReasons = [];
       const report = (detail) => setExecutionStatus(combineLocalizedText([plan.spec.statusLabel, detail], "："), detail);
       const reportReleased = () => {
         if (!isCurrentObservedSymbol(plan.symbol)) return;
@@ -13536,6 +13736,7 @@
             } else {
               unresolvedOrders.add(String(target.identity.orderId));
               unconfirmedCount += 1;
+              unconfirmedReasons.push(ticket.failure);
             }
           });
           pending.add(settled);
@@ -13546,7 +13747,10 @@
               "Single-order cancellation dialog opened"
             )), abortSignal);
           } finally {
-            if (!ticket.hasStarted) ticket.finish(false);
+            if (!ticket.hasStarted) {
+              ticket.noteFailure("no request observed");
+              ticket.finish(false);
+            }
           }
           if (!ticket.hasStarted) break;
         }
@@ -13558,7 +13762,17 @@
         }
       }
       checkScope();
-      if (!releasedCount && unconfirmedCount) throw new Error("未收到匹配的成功撤单回执，已停止本轮");
+      if (!releasedCount && unconfirmedCount) {
+        const counts = /* @__PURE__ */ new Map();
+        for (const reason of unconfirmedReasons) counts.set(reason, (counts.get(reason) ?? 0) + 1);
+        const zhReasons = [...counts].map(([reason, count]) => `${count} 笔 ${reason}`).join("；");
+        const enReasons = [...counts].map(([reason, count]) => `${count}× ${reason}`).join("; ");
+        err("容量撤单均未确认", { symbol: plan.symbol, reasons: unconfirmedReasons });
+        throw createTerminalLadderError(
+          `未收到匹配的成功撤单回执，已停止本轮（${zhReasons}）`,
+          `No matching successful cancellation receipt; this round stopped (${enReasons})`
+        );
+      }
       return { ok: true, releasedCount, cancelledCount, unconfirmedCount };
     }
     async function setHideOtherSymbolChecked(root, desiredChecked, symbol = getCurrentSymbol(), abortSignal = null) {
@@ -15953,7 +16167,7 @@
       const rules = getCachedRules(symbol);
       if (!rules) return { status: "pending" };
       const orderType = getCurrentOrderType();
-      const isMarketOrder = orderType.includes("MARKET");
+      const isMarketOrder = orderType === "MARKET";
       const baseMinQty = normalizeDecimalString(
         (isMarketOrder ? rules.marketMinQty : rules.limitMinQty) || rules.limitMinQty
       );
@@ -17193,6 +17407,106 @@
         rule: qtyRuleContext
       };
     }
+    function resolveConditionalClickQty(mode, triggerPrice) {
+      const symbol = getCurrentSymbol();
+      const precision = readCurrentOrderbookPrecisionValue();
+      if (!precision) throw new Error("未识别价格精度");
+      const rules = getCachedRules(symbol);
+      if (!rules) {
+        if (symbol && needsRulesRefresh()) refreshRules();
+        return null;
+      }
+      let prices = [];
+      if (mode === "OPEN") {
+        const valuation = readMarketValuationPrices();
+        if (valuation.skipReason) return { reason: valuation.skipReason };
+        prices = [triggerPrice, ...valuation.prices];
+      }
+      const multiplier = loadMultiplier(mode, symbol, precision);
+      const result = resolveConditionalMarketQty({ mode, multiplier, rules, prices });
+      if (result.reason) return { reason: result.reason };
+      return { qty: result.qty, source: `MULTIPLIER(${multiplier}x @ ${result.unitQty})`, symbol, precision, rule: null };
+    }
+    const reportConditionalFormBreak = reportDependencyBreak("conditional-form");
+    const CONDITIONAL_FORM_POLL_MS = 50;
+    async function pollConditionalForm(read, timeoutMs) {
+      const deadline = performance.now() + timeoutMs;
+      for (; ; ) {
+        const value = read();
+        if (value) return value;
+        if (performance.now() >= deadline) return null;
+        await delay(CONDITIONAL_FORM_POLL_MS);
+      }
+    }
+    function readConditionalFormRoot() {
+      const root = findTradeInputs({ priceField: "none" })?.root;
+      if (!root) throw new Error("未能确定唯一的当前交易表单输入框");
+      return root;
+    }
+    function readConditionalSelects() {
+      const selects = findConditionalFormSelects(readConditionalFormRoot(), { panelId: PANEL_ID, isVisibleElement });
+      return selects.ok ? selects : null;
+    }
+    function requireConditionalSelects() {
+      const selects = findConditionalFormSelects(readConditionalFormRoot(), { panelId: PANEL_ID, isVisibleElement });
+      if (selects.ok) return selects;
+      reportConditionalFormBreak({ reason: "form-selects", detail: selects.detail });
+      throw createTerminalLadderError("未识别条件委托表单，已停止", "Conditional form not recognized; stopped");
+    }
+    function assertConditionalTakeProfitStopLossUnchecked() {
+      if (isConditionalTakeProfitStopLossChecked(readConditionalFormRoot(), { panelId: PANEL_ID, isVisibleElement })) {
+        throw createTerminalLadderError("请先取消勾选止盈/止损", "Clear the TP/SL option first");
+      }
+    }
+    async function chooseConditionalSelectValue(selectKey, labels) {
+      const combobox = requireConditionalSelects()[selectKey];
+      if (matchesBinancePageText(readConditionalSelectValue(combobox), labels)) return;
+      const trigger = findConditionalSelectTrigger(combobox);
+      if (!trigger) {
+        reportConditionalFormBreak({ reason: "select-trigger", detail: `${selectKey} select has no .bn-select-trigger` });
+        throw createTerminalLadderError("未识别条件委托表单，已停止", "Conditional form not recognized; stopped");
+      }
+      trigger.click();
+      const listed = await pollConditionalForm(() => {
+        const current = readConditionalSelects()?.[selectKey];
+        return current ? findConditionalSelectOption(current, labels, { isVisibleElement }) : null;
+      }, TRADE_UI_STATE_TIMEOUT_MS);
+      if (!listed) {
+        throw createTerminalLadderError("条件委托下拉框未打开，已停止", "The conditional form select did not open; stopped");
+      }
+      if (!listed.option) {
+        reportConditionalFormBreak({
+          reason: "select-option",
+          detail: `${selectKey} list has ${listed.matches} options labelled ${labels.join("/")}; expected 1`
+        });
+        trigger.click();
+        throw createTerminalLadderError("未识别条件委托表单，已停止", "Conditional form not recognized; stopped");
+      }
+      listed.option.click();
+      const chosen = await pollConditionalForm(() => {
+        const current = readConditionalSelects()?.[selectKey];
+        return current && matchesBinancePageText(readConditionalSelectValue(current), labels);
+      }, TRADE_UI_STATE_TIMEOUT_MS);
+      invalidateTradeButtonCache();
+      if (!chosen) {
+        throw createTerminalLadderError("条件委托选项未生效，已停止", "The conditional form option did not apply; stopped");
+      }
+    }
+    async function prepareConditionalMarketForm() {
+      assertConditionalTakeProfitStopLossUnchecked();
+      await chooseConditionalSelectValue("priceType", BINANCE_PAGE_TEXT.conditionalForm.priceType.MARKET);
+      await chooseConditionalSelectValue("triggerType", BINANCE_PAGE_TEXT.conditionalForm.triggerType.LAST);
+    }
+    function assertConditionalMarketFormReady(triggerPrice, qty) {
+      assertConditionalTakeProfitStopLossUnchecked();
+      const selects = requireConditionalSelects();
+      if (!matchesBinancePageText(readConditionalSelectValue(selects.priceType), BINANCE_PAGE_TEXT.conditionalForm.priceType.MARKET) || !matchesBinancePageText(readConditionalSelectValue(selects.triggerType), BINANCE_PAGE_TEXT.conditionalForm.triggerType.LAST)) {
+        throw createTerminalLadderError("提交前条件委托已不是最新价触发的市价单，已停止", "The conditional form is no longer a last-price market order; stopped");
+      }
+      const inputs = findTradeInputs({ priceField: "trigger" });
+      assertSubmittedPriceMatchesExpectedPrice(triggerPrice, inputs?.priceInput.value || "", "触发价");
+      assertSubmittedQtyMatchesExpectedQty(qty, inputs?.qtyInput.value || "", "目标量");
+    }
     document.addEventListener("click", async (e) => {
       try {
         if (e.button !== 0 || e.metaKey || e.ctrlKey || e.altKey || e.shiftKey) return;
@@ -17232,21 +17546,21 @@
           return;
         }
         const orderType = getCurrentOrderType();
-        if (orderType !== "LIMIT" && orderType !== BINANCE_POST_ONLY_ORDER_TYPE) {
+        const isConditionalClick = orderType === BINANCE_CONDITIONAL_ORDER_TYPE;
+        if (orderType !== "LIMIT" && orderType !== BINANCE_POST_ONLY_ORDER_TYPE && !isConditionalClick) {
           setLadderStatus(localizedText(
-            "单击下单未执行：请先切到只做 Maker 或限价",
-            "Single order not placed: switch to Post Only or Limit first"
+            "单击下单未执行：请先切到只做 Maker、限价或条件委托",
+            "Single order not placed: switch to Post Only, Limit or Conditional first"
           ));
           return;
         }
-        const qtyInput = findQtyInput();
+        const qtyInput = isConditionalClick ? findTradeInputs({ priceField: "none" })?.qtyInput : findQtyInput();
         if (!qtyInput) {
           warn("未找到数量输入框");
           setLadderStatus(localizedText("单击下单未执行：未找到数量输入框", "Single order not placed: quantity input not found"));
           return;
         }
-        const priceInput = findPriceInput();
-        if (!priceInput) {
+        if (!isConditionalClick && !findPriceInput()) {
           warn("未找到价格输入框");
           setLadderStatus(localizedText("单击下单未执行：未找到价格输入框", "Single order not placed: price input not found"));
           return;
@@ -17261,7 +17575,12 @@
           ));
           return;
         }
-        const qtyPlan = resolveTargetQty(action.mode, clickedPrice);
+        const qtyPlan = isConditionalClick ? resolveConditionalClickQty(action.mode, clickedPrice) : resolveTargetQty(action.mode, clickedPrice);
+        if (qtyPlan?.reason) {
+          const [zhReason, enReason] = MARKET_QTY_REJECTION_COPY[qtyPlan.reason];
+          setLadderStatus(localizedText(`单击下单未执行：${zhReason}`, `Single order not placed: ${enReason}`));
+          return;
+        }
         if (!qtyPlan || !qtyPlan.qty) {
           warn("未找到可用数量来源（数量倍率/有效最小量）");
           const clickSymbol = getCurrentSymbol();
@@ -17280,9 +17599,13 @@
           平多: PANEL_COPY.side.closeLong,
           平空: PANEL_COPY.side.closeShort
         }[action.side];
+        const zhAction = isConditionalClick ? `条件${action.side}` : action.side;
+        const enAction = isConditionalClick ? `Conditional ${formatLocalizedText(actionLabel, "en")}` : formatLocalizedText(actionLabel, "en");
+        const zhOrder = isConditionalClick ? `触发 ${clickedPrice} × ${qtyPlan.qty}` : `${clickedPrice} × ${qtyPlan.qty}`;
+        const enOrder = isConditionalClick ? `trigger ${clickedPrice} × ${qtyPlan.qty}` : `${clickedPrice} × ${qtyPlan.qty}`;
         setLadderStatus(localizedText(
-          `单击${action.side}准备中`,
-          `${formatLocalizedText(actionLabel, "en")} single order preparing`
+          `单击${zhAction}准备中`,
+          `${enAction} single order preparing`
         ));
         singleOrderPresentation = Object.freeze({ symbol: qtyPlan.symbol, mode: action.mode, side: action.side });
         singleOrderTask = withAccountOperationLock("shared", async () => {
@@ -17301,13 +17624,18 @@
             if (readCurrentOrderbookPrecisionValue() !== qtyPlan.precision) {
               throw new Error("价格精度已变化，已停止提交");
             }
+            if (getCurrentOrderType() !== orderType) {
+              throw new Error("下单类型已变化，已停止提交");
+            }
           };
           assertClickedContext();
-          await syncTradeInputs(clickedPrice, qtyPlan.qty, {
-            priceLabel: "点击价",
-            qtyLabel: "目标量"
-          });
+          if (isConditionalClick) {
+            await prepareConditionalMarketForm();
+            assertClickedContext();
+          }
+          await syncTradeInputs(clickedPrice, qtyPlan.qty, isConditionalClick ? { priceField: "trigger", priceLabel: "触发价", qtyLabel: "目标量" } : { priceLabel: "点击价", qtyLabel: "目标量" });
           assertClickedContext();
+          if (isConditionalClick) assertConditionalMarketFormReady(clickedPrice, qtyPlan.qty);
           const currentAction = resolveTradeAction();
           if (!currentAction || currentAction.mode !== action.mode || currentAction.side !== action.side || !currentAction.button || currentAction.button.disabled || currentAction.button.getAttribute("aria-disabled") === "true") {
             throw new Error(`提交前${action.side}按钮状态已变化，已停止`);
@@ -17350,38 +17678,54 @@
             throw new Error("点击后等待过久，已停止提交");
           }
           const previousFeedback = takeOrderFeedbackSnapshot();
-          const submitCaptureId = beginLadderSubmitResponseCapture();
+          const submitCaptureId = beginLadderSubmitResponseCapture(isConditionalClick ? {
+            kind: "conditional",
+            mode: action.mode,
+            symbol: qtyPlan.symbol,
+            ...CONDITIONAL_ACTION_SIDES[action.side],
+            quantity: qtyPlan.qty,
+            triggerPrice: clickedPrice
+          } : null);
+          const submitCapture = activeLadderSubmitCapture;
+          let acknowledgementError = null;
           try {
             currentAction.button.click();
             setLadderStatus(localizedText(
-              `单击${action.side}确认中 · ${clickedPrice} × ${qtyPlan.qty}`,
-              `${formatLocalizedText(actionLabel, "en")} single order confirming · ${clickedPrice} × ${qtyPlan.qty}`
+              `单击${zhAction}确认中 · ${zhOrder}`,
+              `${enAction} single order confirming · ${enOrder}`
             ));
             waitForTradeUiMutation({ timeoutMs: 400 });
-            await waitForOrderSubmitAcknowledgement(
-              currentAction.button,
-              `单击${action.side}`,
-              previousFeedback,
-              submitCaptureId,
-              action.mode
-            );
+            try {
+              await waitForOrderSubmitAcknowledgement(
+                currentAction.button,
+                `单击${zhAction}`,
+                previousFeedback,
+                submitCaptureId,
+                action.mode
+              );
+            } catch (error) {
+              acknowledgementError = error;
+            }
           } finally {
             endLadderSubmitResponseCapture(submitCaptureId);
           }
+          throwIfOrderRequestBlocked(submitCapture, acknowledgementError);
+          if (acknowledgementError) throw acknowledgementError;
           setLadderStatus(localizedText(
-            `单击${action.side}已提交 · ${clickedPrice} × ${qtyPlan.qty}`,
-            `${formatLocalizedText(actionLabel, "en")} single order submitted · ${clickedPrice} × ${qtyPlan.qty}`
+            `单击${zhAction}已提交 · ${zhOrder}`,
+            `${enAction} single order submitted · ${enOrder}`
           ));
-          log(`单击${action.side}已确认提交`);
+          log(`单击${zhAction}已确认提交`);
         });
         scheduleRenderPanel();
         try {
           await singleOrderTask;
         } catch (singleOrderError) {
           const message = singleOrderError?.message || "订单簿点击提交失败";
+          const localizedMessage = singleOrderError?.localizedText ?? localizeKnownUiStatus(message);
           setLadderStatus(localizedText(
-            `单击${action.side}失败：${message}`,
-            `${formatLocalizedText(actionLabel, "en")} single order failed: ${formatLocalizedText(localizeKnownUiStatus(message), "en")}`
+            `单击${zhAction}失败：${formatLocalizedText(localizedMessage, "zh-CN")}`,
+            `${enAction} single order failed: ${formatLocalizedText(localizedMessage, "en")}`
           ), message);
           err("single order submit failed:", singleOrderError);
           warn(message);

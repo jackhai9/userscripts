@@ -219,6 +219,18 @@ const DEPENDENCY_AREAS = Object.freeze({
       'write-layout': localizedText('图表存储布局', 'chart storage layout'),
     }),
   }),
+  'conditional-form': Object.freeze({
+    label: localizedText('条件委托单击下单', 'Conditional single order'),
+    consequence: localizedText(
+      '下单框在条件委托时单击订单簿不会下单；请在币安表单中手动下条件单，或切到只做 Maker 或限价后单击',
+      'clicking the orderbook while the form is on Conditional places no order; place the conditional order in the Binance form by hand, or switch to Post Only or Limit and click',
+    ),
+    reasons: Object.freeze({
+      'form-selects': localizedText('委托价格和触发价类型选择框', 'price type and trigger type selects'),
+      'select-trigger': localizedText('选择框展开入口', 'select opener'),
+      'select-option': localizedText('选择框选项', 'select option'),
+    }),
+  }),
   'i18n-usage': Object.freeze({
     label: localizedText('翻译统计拦截', 'Translation usage block'),
     consequence: localizedText(
@@ -255,8 +267,8 @@ const DEPENDENCY_AREAS = Object.freeze({
   'taker-mark-price': Object.freeze({
     label: localizedText('吃单标记价格', 'Taker mark price'),
     consequence: localizedText(
-      '开仓吃单无法按标记价格核对最小下单金额，这些吃单会改为只做 Maker 挂单',
-      'opening taker orders cannot be checked against the minimum notional at the mark price, so they are placed Post Only',
+      '开仓吃单无法按标记价格核对最小下单金额，这些吃单会改为只做 Maker 挂单；条件委托的开仓单击也不会下单',
+      'opening taker orders cannot be checked against the minimum notional at the mark price, so they are placed Post Only; opening conditional clicks place no order',
     ),
     reasons: Object.freeze({
       'ticker-label': localizedText('行情栏标记价格', 'ticker mark price'),
