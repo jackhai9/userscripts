@@ -53,11 +53,27 @@ function restoreSaveChartMethod(api, wrapper, originalSaveChart, originalDescrip
   }
 }
 
+/** A drawing that exists but whose tool name cannot be read: TradingView changed the shape API. */
+export class DrawingToolNameContractError extends Error {
+  constructor(message) {
+    super(message);
+    this.name = 'DrawingToolNameContractError';
+  }
+}
+
 function readTradingViewDrawingToolName(api, drawingId) {
-  const shape = api.activeChart?.().getShapeById?.(String(drawingId));
+  const chart = typeof api.activeChart === 'function' ? api.activeChart() : null;
+  if (typeof chart?.getShapeById !== 'function') throw new DrawingToolNameContractError('chart has no getShapeById()');
+  // An event can name a drawing that is already gone; that lookup throws and the caller skips it.
+  const shape = chart.getShapeById(String(drawingId));
   // The current Binance runtime exposes the public line data source here;
   // avoid coupling the userscript to TradingView's private `_source` field.
-  return shape?.lineDataSource?.()?.toolname || null;
+  if (typeof shape?.lineDataSource !== 'function') {
+    throw new DrawingToolNameContractError('drawing has no lineDataSource()');
+  }
+  const toolName = shape.lineDataSource()?.toolname;
+  if (typeof toolName !== 'string') throw new DrawingToolNameContractError('lineDataSource() has no toolname');
+  return toolName;
 }
 
 /**
@@ -77,6 +93,7 @@ export function createTradingViewContinuousSaveController(
     setTimeoutFn = setTimeout,
     clearTimeoutFn = clearTimeout,
     onCallbackError = (error) => { throw error; },
+    onToolNameContractBreak = (error) => { throw error; },
   } = {},
 ) {
   validateTradingViewApi(api);
@@ -223,7 +240,9 @@ export function createTradingViewContinuousSaveController(
     let toolName = null;
     try {
       toolName = getDrawingToolName(api, drawingId);
-    } catch {
+    } catch (error) {
+      // Coalescing stops matching order lines, so every save is a full one again: report it.
+      if (error instanceof DrawingToolNameContractError) onToolNameContractBreak(error);
       return;
     }
     if (toolName !== 'LineToolOrder') return;

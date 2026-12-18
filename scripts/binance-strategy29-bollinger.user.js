@@ -3,7 +3,7 @@
 // @namespace    binance.strategy29.bollinger
 // @icon         data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2064%2064%22%3E%3Crect%20width%3D%2264%22%20height%3D%2264%22%20rx%3D%2214%22%20fill%3D%22%23f0b90b%22%2F%3E%3Ctext%20x%3D%2232%22%20y%3D%2249%22%20text-anchor%3D%22middle%22%20font-family%3D%22Arial%2C%20sans-serif%22%20font-size%3D%2242%22%20font-weight%3D%22800%22%20fill%3D%22%23111827%22%3EJ%3C%2Ftext%3E%3C%2Fsvg%3E
 // @icon64       data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2064%2064%22%3E%3Crect%20width%3D%2264%22%20height%3D%2264%22%20rx%3D%2214%22%20fill%3D%22%23f0b90b%22%2F%3E%3Ctext%20x%3D%2232%22%20y%3D%2249%22%20text-anchor%3D%22middle%22%20font-family%3D%22Arial%2C%20sans-serif%22%20font-size%3D%2242%22%20font-weight%3D%22800%22%20fill%3D%22%23111827%22%3EJ%3C%2Ftext%3E%3C%2Fsvg%3E
-// @version      0.5.23
+// @version      0.5.24
 // @author       jackhai9
 // @description  Bollinger/SMA60 overlay markers and the default read-only cross-timeframe summary
 // @match        https://www.binance.com/*/futures/*
@@ -404,6 +404,37 @@
     });
   }
 
+  // src/shared/tradingview-target.js
+  var CHART_ROOT_SELECTOR = ".chart-widget-root";
+  function hasVisibleBox(element2) {
+    if (!element2?.getClientRects().length) return false;
+    const rect = element2.getBoundingClientRect();
+    return rect.width > 0 && rect.height > 0;
+  }
+  function findBinanceTradingViewTarget(document) {
+    const chartRoots = Array.from(document.querySelectorAll(CHART_ROOT_SELECTOR)).filter(hasVisibleBox);
+    if (!chartRoots.length) return null;
+    if (chartRoots.length > 1) {
+      throw new Error(`可见图表区域数量异常：${chartRoots.length}`);
+    }
+    const chartRoot = chartRoots[0];
+    const tradingViewApis = Array.from(chartRoot.querySelectorAll("iframe")).map((frame) => frame.contentWindow?.tradingViewApi).filter(Boolean);
+    if (!tradingViewApis.length) return null;
+    if (tradingViewApis.length > 1) {
+      throw new Error(`图表接口数量异常：${tradingViewApis.length}`);
+    }
+    return { chartRoot, tradingViewApi: tradingViewApis[0] };
+  }
+  var IGNORE_DATA_LOADED = () => {
+  };
+  function isTradingViewChartDataLoaded(chart) {
+    const loaded = chart.dataReady(IGNORE_DATA_LOADED);
+    if (typeof loaded !== "boolean") {
+      throw new Error(`TradingView dataReady(callback) returned ${typeof loaded}, not a boolean`);
+    }
+    return loaded;
+  }
+
   // src/shared/chart-marker-overlay.js
   function createChartMarkerOverlay(target, {
     maxMarkers,
@@ -465,7 +496,7 @@
       return { model, series, time, price, pane, container };
     }
     function current() {
-      return !invalidated && validateCurrent() && !document.hidden && target.chartRoot.isConnected && chart.hasModel() && chart.dataReady() && target.tradingViewApi.activeChart() === chart && chart.resolution() === target.resolution && String(chart.symbol()).split("@", 1)[0] === target.routeSymbol;
+      return !invalidated && validateCurrent() && !document.hidden && target.chartRoot.isConnected && chart.hasModel() && isTradingViewChartDataLoaded(chart) && target.tradingViewApi.activeChart() === chart && chart.resolution() === target.resolution && String(chart.symbol()).split("@", 1)[0] === target.routeSymbol;
     }
     function draw() {
       if (!current() || !canMutate()) {
@@ -710,28 +741,6 @@
     });
   }
 
-  // src/shared/tradingview-target.js
-  var CHART_ROOT_SELECTOR = ".chart-widget-root";
-  function hasVisibleBox(element2) {
-    if (!element2?.getClientRects().length) return false;
-    const rect = element2.getBoundingClientRect();
-    return rect.width > 0 && rect.height > 0;
-  }
-  function findBinanceTradingViewTarget(document) {
-    const chartRoots = Array.from(document.querySelectorAll(CHART_ROOT_SELECTOR)).filter(hasVisibleBox);
-    if (!chartRoots.length) return null;
-    if (chartRoots.length > 1) {
-      throw new Error(`可见图表区域数量异常：${chartRoots.length}`);
-    }
-    const chartRoot = chartRoots[0];
-    const tradingViewApis = Array.from(chartRoot.querySelectorAll("iframe")).map((frame) => frame.contentWindow?.tradingViewApi).filter(Boolean);
-    if (!tradingViewApis.length) return null;
-    if (tradingViewApis.length > 1) {
-      throw new Error(`图表接口数量异常：${tradingViewApis.length}`);
-    }
-    return { chartRoot, tradingViewApi: tradingViewApis[0] };
-  }
-
   // src/binance-strategy29-bollinger/dom/tradingview-bearish-alerts.js
   var MAX_BOLLINGER_MARKERS_PER_DIRECTION = 1e3;
   var MAX_BOLLINGER_MARKERS = MAX_BOLLINGER_MARKERS_PER_DIRECTION * 2;
@@ -780,7 +789,7 @@
     }
     let revision = 0;
     let disposed = false;
-    let awaitingData = !chart.dataReady();
+    let awaitingData = !isTradingViewChartDataLoaded(chart);
     const owner = {};
     function invalidate() {
       revision += 1;
@@ -796,7 +805,7 @@
         return revision;
       },
       isCurrent(candidate) {
-        return !disposed && !awaitingData && candidate === revision && chart.dataReady();
+        return !disposed && !awaitingData && candidate === revision && isTradingViewChartDataLoaded(chart);
       },
       dispose() {
         if (disposed) return;
@@ -1277,7 +1286,7 @@
         sessionMatchesContext: context && session ? context.intervalSession === session : null,
         sessionCurrent: session && nativeModelReady ? session.isCurrent(session.revision) : null,
         nativeModelReady,
-        nativeDataReady: nativeModelReady ? chart.dataReady() : null,
+        nativeDataReady: nativeModelReady ? isTradingViewChartDataLoaded(chart) : null,
         mutationBlocked: isTradingViewDrawingMutationBusy()
       };
     }
@@ -1874,6 +1883,7 @@
   // src/binance-strategy29-bollinger/ui-copy.js
   var pair = localizedText;
   var SUMMARY_COPY = Object.freeze({
+    statusBadge: pair("策略29 ⚠", "S29 ⚠"),
     upgradeClient: pair("策略 29 本地信号已加载。跨周期汇总需要更新或安装策略 27 信号客户端，并刷新页面。", "Strategy 29 local signals are loaded. Update or install the Strategy 27 signal client and reload for the cross-timeframe summary."),
     moduleDisabled: pair("服务端尚未启用策略 29 监控汇总", "Strategy 29 monitoring summary is not enabled on the server"),
     gatewayUnavailable: pair("策略 29 后端暂不可用，等待恢复", "Strategy 29 backend is unavailable; waiting for recovery"),
@@ -2522,16 +2532,17 @@
     getGatewayState,
     createPanel = createStrategy29SummaryPanel,
     createClient = createStrategy29SummaryClient,
-    pollIntervalMs = STRATEGY29_REMOTE_POLL_INTERVAL_MS
+    pollIntervalMs = STRATEGY29_REMOTE_POLL_INTERVAL_MS,
+    onModuleFailure
   }) {
     assertAdapters({ view, request, getValue, setValue, getGatewayState, createPanel, createClient });
     if (!Number.isInteger(pollIntervalMs) || pollIntervalMs < 1e3) throw new TypeError("Strategy 29 remote poll interval is invalid");
+    if (typeof onModuleFailure !== "function") throw new TypeError("Strategy 29 remote summary onModuleFailure is invalid");
     let active = null;
     let disposed = false;
     let unsupportedRoute = null;
     let moduleFailure = null;
     let gatewayAvailable = false;
-    let failureNotice = null;
     let locale = resolveUiLocaleFromPathname(view.location.pathname);
     function isCurrent(context) {
       return !disposed && active === context && !context.abortController.signal.aborted;
@@ -2676,30 +2687,15 @@
         if (ownsRequest()) context.inFlight = false;
       });
     }
-    function showModuleFailure() {
-      if (!view.document.body) return;
-      if (failureNotice === null) {
-        const notice = view.document.createElement("div");
-        notice.id = "jh-strategy29-summary-error";
-        notice.setAttribute("role", "status");
-        notice.style.cssText = `position:fixed;left:16px;top:68px;z-index:${BINANCE_SCRIPT_LAYERS.status};max-width:420px;padding:10px;background:${BINANCE_THEME.warningSurface};color:${BINANCE_THEME.text};border:1px solid ${BINANCE_THEME.yellow};font:13px sans-serif;pointer-events:none`;
-        view.document.body.append(notice);
-        failureNotice = notice;
-      }
-      failureNotice.textContent = formatLocalizedText(SUMMARY_COPY.stopped(moduleFailure), resolveUiLocaleFromPathname(view.location.pathname));
-    }
     function failModule(error) {
       moduleFailure = error.message;
       stopActive("Strategy 29 remote provider failed");
-      showModuleFailure();
+      onModuleFailure(SUMMARY_COPY.stopped(moduleFailure));
       view.console.warn("[Strategy29 remote]", error.message);
     }
     function sample(nowMs = Date.now()) {
       if (disposed || view.document.hidden) return;
-      if (moduleFailure !== null) {
-        showModuleFailure();
-        return;
-      }
+      if (moduleFailure !== null) return;
       try {
         return sampleRemote(nowMs)?.catch(failModule);
       } catch (error) {
@@ -2730,8 +2726,6 @@
         if (disposed) return;
         disposed = true;
         stopActive("Strategy 29 remote summary disposed");
-        failureNotice?.remove();
-        failureNotice = null;
       },
       get diagnostics() {
         return Object.freeze({
@@ -2751,6 +2745,64 @@
     });
   }
 
+  // src/binance-strategy29-bollinger/dom/strategy29-status-badge.js
+  var STRATEGY29_STATUS_BADGE_ID = "jh-strategy29-status";
+  var STYLE_ID = "jh-strategy29-status-style";
+  var HOST_ATTR = "data-jh-strategy29-status-host";
+  var CHART_ROOT_SELECTOR2 = ".chart-widget-root";
+  function isVisible(element2) {
+    if (!element2.getClientRects().length) return false;
+    const rect = element2.getBoundingClientRect();
+    return rect.width > 0 && rect.height > 0;
+  }
+  function createStrategy29StatusBadge(document) {
+    function ensureStyle() {
+      if (document.getElementById(STYLE_ID)) return;
+      const style = document.createElement("style");
+      style.id = STYLE_ID;
+      style.textContent = `[${HOST_ATTR}]{position:relative!important}`;
+      document.head.append(style);
+    }
+    function releaseHost(badge) {
+      const host = badge.parentElement;
+      if (host?.hasAttribute(HOST_ATTR)) host.removeAttribute(HOST_ATTR);
+    }
+    function remove() {
+      const badge = document.getElementById(STRATEGY29_STATUS_BADGE_ID);
+      if (!badge) return;
+      releaseHost(badge);
+      badge.remove();
+    }
+    function render(label, details) {
+      if (details.length === 0) {
+        remove();
+        return;
+      }
+      if (!document.body || !document.head) return;
+      ensureStyle();
+      const chartRoots = Array.from(document.querySelectorAll(CHART_ROOT_SELECTOR2)).filter(isVisible);
+      const host = chartRoots.length === 1 ? chartRoots[0] : document.body;
+      let badge = document.getElementById(STRATEGY29_STATUS_BADGE_ID);
+      if (!badge) {
+        badge = document.createElement("div");
+        badge.id = STRATEGY29_STATUS_BADGE_ID;
+        badge.setAttribute("role", "status");
+      }
+      if (badge.parentElement !== host) {
+        if (badge.parentElement) releaseHost(badge);
+        if (host !== document.body) host.setAttribute(HOST_ATTR, "");
+        host.append(badge);
+      }
+      const placement = host === document.body ? "position:fixed;top:8px;right:8px" : "position:absolute;top:8px;right:72px";
+      badge.style.cssText = `${placement};z-index:${BINANCE_SCRIPT_LAYERS.status};padding:2px 6px;background:${BINANCE_THEME.warningSurface};color:${BINANCE_THEME.text};border:1px solid ${BINANCE_THEME.yellow};border-radius:4px;font:12px/16px sans-serif;white-space:nowrap;cursor:help`;
+      if (badge.textContent !== label) badge.textContent = label;
+      const title = details.join("\n");
+      if (badge.title !== title) badge.title = title;
+      badge.setAttribute("aria-label", `${label} ${title}`);
+    }
+    return Object.freeze({ render, remove });
+  }
+
   // src/shared/signal-gateway-bridge.js
   var SIGNAL_GATEWAY_BRIDGE = Symbol.for("jh-userscripts.signal-gateway");
   var MAX_RESPONSE_LENGTH = 2 * 1024 * 1024;
@@ -2764,42 +2816,32 @@
     let failed = null;
     let disposed = false;
     let removeRouteListener = null;
-    const remoteSummary = remoteAdapters === null ? null : createStrategy29RemoteSummary({ view, ...remoteAdapters });
-    const noticeId = "jh-strategy29-bollinger-status";
-    const upgradeNoticeId = "jh-strategy29-client-upgrade";
-    function showUpgradeNotice() {
-      if (disposed || view[SIGNAL_GATEWAY_BRIDGE]?.version === 1 || !isFuturesTradingPathname(view.location.pathname)) {
-        document.getElementById(upgradeNoticeId)?.remove();
+    let remoteFailure = null;
+    const statusBadge = createStrategy29StatusBadge(document);
+    const remoteSummary = remoteAdapters === null ? null : createStrategy29RemoteSummary({
+      view,
+      ...remoteAdapters,
+      onModuleFailure(copy) {
+        remoteFailure = copy;
+        renderStatus();
+      }
+    });
+    function renderStatus() {
+      if (disposed) {
+        statusBadge.remove();
         return;
       }
-      if (!document.body) return;
-      let notice = document.getElementById(upgradeNoticeId);
-      if (!notice) {
-        notice = document.createElement("div");
-        notice.id = upgradeNoticeId;
-        notice.setAttribute("role", "status");
-        notice.style.cssText = `position:fixed;left:16px;top:16px;z-index:${BINANCE_SCRIPT_LAYERS.status};max-width:420px;padding:10px;background:${BINANCE_THEME.warningSurface};color:${BINANCE_THEME.text};border:1px solid ${BINANCE_THEME.yellow};font:13px sans-serif;pointer-events:none`;
-        document.body.append(notice);
-      }
-      notice.textContent = formatLocalizedText(SUMMARY_COPY.upgradeClient, resolveUiLocaleFromPathname(view.location.pathname));
-    }
-    function showFailure() {
       const chartFailure = monitor.chartFailure;
-      const copy = failed ?? (chartFailure === null ? null : SUMMARY_COPY.chartStopped(chartFailure));
-      if (copy === null) {
-        document.getElementById(noticeId)?.remove();
-        return;
-      }
-      if (!document.body) return;
-      let notice = document.getElementById(noticeId);
-      if (!notice) {
-        notice = document.createElement("div");
-        notice.id = noticeId;
-        notice.setAttribute("role", "status");
-        notice.style.cssText = `position:fixed;left:16px;bottom:16px;z-index:${BINANCE_SCRIPT_LAYERS.status};max-width:420px;padding:10px;background:${BINANCE_THEME.warningSurface};color:${BINANCE_THEME.text};border:1px solid ${BINANCE_THEME.yellow};font:13px sans-serif;pointer-events:none`;
-        document.body.append(notice);
-      }
-      notice.textContent = formatLocalizedText(copy, resolveUiLocaleFromPathname(view.location.pathname));
+      const problems = [
+        failed ?? (chartFailure === null ? null : SUMMARY_COPY.chartStopped(chartFailure)),
+        remoteFailure,
+        document.readyState === "complete" && isFuturesTradingPathname(view.location.pathname) && view[SIGNAL_GATEWAY_BRIDGE]?.version !== 1 ? SUMMARY_COPY.upgradeClient : null
+      ].filter((copy) => copy !== null);
+      const locale = resolveUiLocaleFromPathname(view.location.pathname);
+      statusBadge.render(
+        formatLocalizedText(SUMMARY_COPY.statusBadge, locale),
+        problems.map((copy) => formatLocalizedText(copy, locale))
+      );
     }
     const monitor = createBollingerMonitor({
       document,
@@ -2819,24 +2861,23 @@
       failed = message;
       pause();
       remoteSummary?.dispose();
-      showFailure();
+      renderStatus();
     }
     function sample() {
       if (disposed || document.hidden) return;
-      showUpgradeNotice();
       if (failed) {
-        showFailure();
+        renderStatus();
         return;
       }
       ensureSpaRouteChangePatched(view);
       void remoteSummary?.sample(Date.now());
       if (!isFuturesTradingPathname(view.location.pathname)) {
         monitor.stop();
-        showFailure();
+        renderStatus();
         return;
       }
       void monitor.tick().catch((error) => fail(SUMMARY_COPY.localStopped(error.message)));
-      showFailure();
+      renderStatus();
     }
     function resume() {
       if (disposed || failed || document.hidden) return;
@@ -2871,20 +2912,19 @@
         remoteSummary?.dispose();
         removeRouteListener();
         document.removeEventListener("visibilitychange", onVisibility);
-        document.removeEventListener("DOMContentLoaded", showFailure);
-        document.removeEventListener("DOMContentLoaded", showUpgradeNotice);
+        document.removeEventListener("DOMContentLoaded", renderStatus);
+        view.removeEventListener("load", sample);
         view.removeEventListener("pagehide", onPageHide);
         view.removeEventListener("pageshow", onPageShow);
-        document.getElementById(noticeId)?.remove();
-        document.getElementById(upgradeNoticeId)?.remove();
+        statusBadge.remove();
       }
     });
     Object.defineProperty(view, INSTANCE, { value: runtime });
     Object.defineProperty(view, "__TM_STRATEGY29_DEBUG__", { value: runtime });
     removeRouteListener = installSpaRouteChangeListener(view, sample);
     document.addEventListener("visibilitychange", onVisibility);
-    document.addEventListener("DOMContentLoaded", showFailure, { once: true });
-    document.addEventListener("DOMContentLoaded", showUpgradeNotice, { once: true });
+    document.addEventListener("DOMContentLoaded", renderStatus, { once: true });
+    view.addEventListener("load", sample, { once: true });
     view.addEventListener("pagehide", onPageHide);
     view.addEventListener("pageshow", onPageShow);
     resume();

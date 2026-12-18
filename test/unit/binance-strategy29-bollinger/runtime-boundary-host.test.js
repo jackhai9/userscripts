@@ -19,7 +19,8 @@ test('user receives unchanged native candle exports and explicit interval notifi
   // When the host exports its data and completes a requested interval transition.
   const exported = await host.chart.exportData({ includedStudies: [] });
   host.changeInterval('5');
-  assert.equal(host.chart.dataReady(), false);
+  assert.equal(host.chart.dataReady(() => {}), false);
+  assert.equal(host.chart.dataReady() instanceof Promise, true);
   host.finishData();
 
   // Then timestamps and prices remain exact while notification ownership stays explicit.
@@ -30,7 +31,7 @@ test('user receives unchanged native candle exports and explicit interval notifi
   assert.deepEqual(host.exports, [{ includedStudies: [] }]);
   assert.deepEqual(events, ['changed', 'loaded']);
   assert.equal(host.chart.resolution(), '5');
-  assert.equal(host.chart.dataReady(), true);
+  assert.equal(host.chart.dataReady(() => {}), true);
   assert.equal(host.document.hidden, false);
   host.intervalChanged.unsubscribe(owner, changed);
   host.dataLoaded.unsubscribe(owner, loaded);
@@ -140,7 +141,7 @@ test('user can model native chart retirement and readback changes without hidden
   assert.equal(host.document.hidden, true);
   assert.equal(host.tradingViewApi.activeChart(), null);
   assert.equal(host.chart.hasModel(), false);
-  assert.equal(host.chart.dataReady(), false);
+  assert.equal(host.chart.dataReady(() => {}), false);
   assert.equal(host.chart.symbol(), 'BTCUSDT@PRICETYPE=LAST');
   assert.equal(invalidId, 42);
   assert.deepEqual([...host.shapes.keys()], [id]);

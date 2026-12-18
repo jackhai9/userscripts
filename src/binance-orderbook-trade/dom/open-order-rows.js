@@ -107,6 +107,14 @@ export function readOpenOrdersScopeText(root, options) {
   return parts.join('');
 }
 
+/** No component above a mounted row carries its order props: Binance changed the row component. */
+export class NativeOrderRowShapeError extends Error {
+  constructor(message) {
+    super(message);
+    this.name = 'NativeOrderRowShapeError';
+  }
+}
+
 /**
  * Binance's USD-M Basic row component owns both IDs on its props. Stay below
  * the next host element so an enclosing list cannot supply another order's ID.
@@ -127,7 +135,7 @@ function readNativeOrderProps(row, symbol) {
     if (!sameNativeOrder(props, props)) break;
     return props;
   }
-  throw new Error('无法确认原生订单编号，已停止撤单');
+  throw new NativeOrderRowShapeError('无法确认原生订单编号，已停止撤单');
 }
 
 export function readNativeOrderIdentity(row, symbol) {

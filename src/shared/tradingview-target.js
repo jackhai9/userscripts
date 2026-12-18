@@ -31,3 +31,20 @@ export function getBinanceTradingViewTarget(document) {
   if (!target) throw new Error('未找到可用图表接口');
   return target;
 }
+
+const IGNORE_DATA_LOADED = () => {};
+
+/**
+ * Whether the chart's main series has data. In Binance's Trading Platform 30, dataReady() without a
+ * callback returns a Promise, which is always truthy and whose null-owned onDataLoaded listener Binance
+ * clears when it rebinds its own callbacks (2026-12-18). The callback form returns the state as a
+ * boolean; its callback runs once when data loads and does nothing here. Until data loads, exportData()
+ * throws `time scale points range is null`.
+ */
+export function isTradingViewChartDataLoaded(chart) {
+  const loaded = chart.dataReady(IGNORE_DATA_LOADED);
+  if (typeof loaded !== 'boolean') {
+    throw new Error(`TradingView dataReady(callback) returned ${typeof loaded}, not a boolean`);
+  }
+  return loaded;
+}

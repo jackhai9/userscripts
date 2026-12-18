@@ -16,7 +16,7 @@ live-page proof that every provider error is translated.
 Binance-owned page text recognized only in Chinese has a language-neutral primary
 path, so English pages keep working: the reduce-only conflict uses error code
 `90802022` before its Chinese toast fallback, openable/closable quantities use
-`data-testid` before the `可开`/`可平` labels, and the trade inputs use their `id`
+only the `max-buy-amount`/`max-sell-amount` `data-testid`s, and the trade inputs use their `id`
 before Chinese `aria-label`/`placeholder` selectors.
 
 Japanese and Korean were evaluated on 2026-12-05. Binance's futures page lists

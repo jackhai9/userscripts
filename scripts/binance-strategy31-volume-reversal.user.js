@@ -3,7 +3,7 @@
 // @namespace    binance.strategy31.volume-reversal
 // @icon         data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2064%2064%22%3E%3Crect%20width%3D%2264%22%20height%3D%2264%22%20rx%3D%2214%22%20fill%3D%22%23f0b90b%22%2F%3E%3Ctext%20x%3D%2232%22%20y%3D%2249%22%20text-anchor%3D%22middle%22%20font-family%3D%22Arial%2C%20sans-serif%22%20font-size%3D%2242%22%20font-weight%3D%22800%22%20fill%3D%22%23111827%22%3EJ%3C%2Ftext%3E%3C%2Fsvg%3E
 // @icon64       data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2064%2064%22%3E%3Crect%20width%3D%2264%22%20height%3D%2264%22%20rx%3D%2214%22%20fill%3D%22%23f0b90b%22%2F%3E%3Ctext%20x%3D%2232%22%20y%3D%2249%22%20text-anchor%3D%22middle%22%20font-family%3D%22Arial%2C%20sans-serif%22%20font-size%3D%2242%22%20font-weight%3D%22800%22%20fill%3D%22%23111827%22%3EJ%3C%2Ftext%3E%3C%2Fsvg%3E
-// @version      0.1.16
+// @version      0.1.17
 // @author       jackhai9
 // @description  Confirmed red-to-green volume signals from CorsairQuant
 // @match        https://www.binance.com/*/futures/*
@@ -341,6 +341,15 @@
     }
     return { chartRoot, tradingViewApi: tradingViewApis[0] };
   }
+  var IGNORE_DATA_LOADED = () => {
+  };
+  function isTradingViewChartDataLoaded(chart) {
+    const loaded = chart.dataReady(IGNORE_DATA_LOADED);
+    if (typeof loaded !== "boolean") {
+      throw new Error(`TradingView dataReady(callback) returned ${typeof loaded}, not a boolean`);
+    }
+    return loaded;
+  }
 
   // src/binance-strategy29-bollinger/core/bearish-bollinger-pattern.js
   var BOLLINGER_PATTERN = Object.freeze({
@@ -427,7 +436,7 @@
       return { model, series, time, price, pane, container };
     }
     function current() {
-      return !invalidated && validateCurrent() && !document.hidden && target.chartRoot.isConnected && chart.hasModel() && chart.dataReady() && target.tradingViewApi.activeChart() === chart && chart.resolution() === target.resolution && String(chart.symbol()).split("@", 1)[0] === target.routeSymbol;
+      return !invalidated && validateCurrent() && !document.hidden && target.chartRoot.isConnected && chart.hasModel() && isTradingViewChartDataLoaded(chart) && target.tradingViewApi.activeChart() === chart && chart.resolution() === target.resolution && String(chart.symbol()).split("@", 1)[0] === target.routeSymbol;
     }
     function draw() {
       if (!current() || !canMutate()) {
@@ -720,7 +729,7 @@
     }
     let revision = 0;
     let disposed = false;
-    let awaitingData = !chart.dataReady();
+    let awaitingData = !isTradingViewChartDataLoaded(chart);
     const owner = {};
     function invalidate() {
       revision += 1;
@@ -736,7 +745,7 @@
         return revision;
       },
       isCurrent(candidate) {
-        return !disposed && !awaitingData && candidate === revision && chart.dataReady();
+        return !disposed && !awaitingData && candidate === revision && isTradingViewChartDataLoaded(chart);
       },
       dispose() {
         if (disposed) return;

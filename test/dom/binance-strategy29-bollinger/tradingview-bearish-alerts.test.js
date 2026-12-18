@@ -4,6 +4,7 @@ import test from 'node:test';
 import { readFile } from 'node:fs/promises';
 import * as alertApi from '../../../src/binance-strategy29-bollinger/dom/tradingview-bearish-alerts.js';
 import { createBollingerMonitor } from '../../../src/binance-strategy29-bollinger/monitor.js';
+import { isTradingViewChartDataLoaded } from '../../../src/shared/tradingview-target.js';
 
 import { loadFixtureDom } from '../../helpers/dom.js';
 import { captureStrategyError, observeStrategyCondition } from '../../helpers/strategy-migration-boundaries.js';
@@ -69,6 +70,7 @@ function createMonitorHarness(fixture, dependencyOverrides = {}) {
   let detectorCalls = 0;
   const dependencies = {
     ...alertApi,
+    isTradingViewChartDataLoaded,
     document: fixture.dom.window.document,
     getCurrentSymbol: () => symbol,
     isFuturesTradingPage: () => true,

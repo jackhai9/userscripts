@@ -1,6 +1,7 @@
 import { test, expect } from '../test.js';
 import { createCancelScenario } from '../scenarios/cancel-current-symbol.js';
 import { openUserscriptScenario, readFixtureState } from '../helpers/userscript-page.js';
+import { installScenarioClock, pauseScenarioClock } from '../helpers/scenario-clock.js';
 
 const PANEL = '#jh-binance-close-qty-multiplier-panel';
 const ALERT = '#jh-binance-dependency-alert';
@@ -17,6 +18,8 @@ test('user sees a persistent panel alert when the TradingView bootstrap no longe
   await page.evaluate(() => new Promise(resolve => {
     const frame = document.createElement('iframe');
     frame.id = 'tradingview_contract_probe';
+    // A second visible chart frame is itself a chart-host failure; keep the probe out of layout.
+    frame.style.display = 'none';
     frame.addEventListener('load', () => queueMicrotask(() => queueMicrotask(() => {
       frame.contentWindow.dispatchEvent(new frame.contentWindow.Event('innerWindowLoad'));
       resolve();
@@ -42,3 +45,58 @@ test('user sees a persistent panel alert when the TradingView bootstrap no longe
   expect((await readFixtureState(page)).events.filter(({ type }) => ['order-submitted', 'cancel-requested'].includes(type))).toEqual([]);
   expect(host.errors).toEqual([]);
 });
+
+/** The alert's lines for one dependency area, by its Chinese label prefix. */
+async function readAlertLines(page, label) {
+  const title = await page.locator(ALERT).getAttribute('title');
+  return (title ?? '').split('\n').filter(line => line.startsWith(label));
+}
+
+test('user is alerted once when the trade form keeps rendering without its quantity ids for a minute', async ({ page }) => {
+  // Given the open form on a paused virtual clock with its quantity ids in place.
+  await installScenarioClock(page);
+  const { errors } = await openUserscriptScenario(page, createCancelScenario());
+  await pauseScenarioClock(page);
+  await page.clock.runFor(5_000);
+  expect(await readAlertLines(page, '可开/可平数量')).toEqual([]);
+
+  // When Binance drops both quantity ids while the form and its buttons stay up.
+  await page.evaluate(() => document.querySelectorAll('.order-entry [data-testid^="max-"]').forEach(element => element.remove()));
+  await page.clock.runFor(55_000);
+  const beforeMinute = await readAlertLines(page, '可开/可平数量');
+  await page.clock.runFor(15_000);
+
+  // Then nothing is reported within the grace period and the break is reported once after it.
+  expect(beforeMinute).toEqual([]);
+  expect(await readAlertLines(page, '可开/可平数量')).toEqual([
+    '可开/可平数量失效（数量字段标识）：读不到可开和可平数量，阶梯下单和平仓方向判断都停在等待状态。细节：no max-buy-amount or max-sell-amount for 60 s on a rendered trade form',
+  ]);
+  expect(errors).toEqual([]);
+});
+
+for (const { name, sendBootstrapAfterMs, expected } of [
+  {
+    name: 'is alerted once when no Binance request carries its headers for a minute',
+    sendBootstrapAfterMs: null,
+    expected: ['币安请求头失效（币安自身接口请求）：自动杠杆重置、持仓检查和自动账户再平衡等直接调用币安接口的功能不可用。细节：no csrftoken in 0 /bapi/ requests for 60 s'],
+  },
+  { name: 'sees no header alert when Binance sends its first request within the minute', sendBootstrapAfterMs: 40_000, expected: [] },
+]) {
+  test(`user ${name}`, async ({ page }) => {
+    // Given a signed-in trading page whose own /bapi/ request is held back, on a paused virtual clock.
+    await installScenarioClock(page);
+    const { errors } = await openUserscriptScenario(page, createCancelScenario({ host: { holdBootstrap: true } }));
+    await pauseScenarioClock(page);
+
+    // When route syncs run past the grace period, with or without Binance's first request.
+    if (sendBootstrapAfterMs !== null) {
+      await page.clock.runFor(sendBootstrapAfterMs);
+      await page.evaluate(() => window.__BINANCE_FIXTURE__.sendBootstrap());
+    }
+    await page.clock.runFor(75_000 - (sendBootstrapAfterMs ?? 0));
+
+    // Then the header break is reported only when no headers arrived.
+    expect(await readAlertLines(page, '币安请求头')).toEqual(expected);
+    expect(errors).toEqual([]);
+  });
+}

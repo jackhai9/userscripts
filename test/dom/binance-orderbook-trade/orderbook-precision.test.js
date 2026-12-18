@@ -87,6 +87,9 @@ function installController(context, overrides = {}) {
     ladderPanelBodySignature: 'old',
     scheduleRenderPanel() {},
     stopMultiplierEdit() {},
+    precisionBreaks: [],
+    orderbookPrecisionBreakReported: false,
+    reportOrderbookPrecisionBreak(report) { context.precisionBreaks.push(report); },
     delay: () => Promise.resolve(),
     ORDERBOOK_PRECISION_OPTION_WAIT_MS: 50,
     ORDERBOOK_PRECISION_READY_TIMEOUT_MS: 500,
@@ -272,14 +275,33 @@ test("user sees that precision jobs expose DOM contract failures and discard cac
   const { context } = setup();
   // When the native precision selection is read or updated
   installController(context);
-  const error = new OrderbookPrecisionDomError('Native precision listbox identity changed between renders');
+  const error = new OrderbookPrecisionDomError('Native precision listbox identity changed between renders', { structural: false });
   // Then sees that precision jobs expose DOM contract failures and discard cached options
   assert.equal(await context.runOrderbookPrecisionSelectionTask(async () => { throw error; }), false);
+  assert.deepEqual(context.precisionBreaks, []);
   assert.deepEqual(Array.from(context.orderbookPrecisionState.nativeOptions), []);
   assert.equal(context.orderbookPrecisionState.nativeOptionsStatus, error.message);
   assert.equal(context.orderbookPrecisionSelectionTask, null);
   const unexpected = new TypeError('Unexpected programmer error');
   await assert.rejects(context.runOrderbookPrecisionSelectionTask(async () => { throw unexpected; }), unexpected);
+});
+
+test('user is alerted once when the native precision menu structure changes', async () => {
+  // Given the precision controller on the current symbol
+  const { context } = setup();
+  installController(context);
+
+  // When two precision jobs fail on a changed native menu structure
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    await context.runOrderbookPrecisionSelectionTask(async () => {
+      throw new OrderbookPrecisionDomError('Native precision listbox structure has changed');
+    });
+  }
+
+  // Then one dependency break names the precision menu with the failure
+  assert.deepEqual(context.precisionBreaks.map(report => ({ ...report })), [
+    { reason: 'precision-menu', detail: 'Native precision listbox structure has changed' },
+  ]);
 });
 
 test("user sees that a failed precision job cannot overwrite the next symbol state", async () => {

@@ -49,7 +49,11 @@ function createNativeChartHost() {
   const saved = [];
   const api = {
     activeChart() {
-      return { getShapeById: id => shapes.get(String(id)) };
+      // Live TradingView throws for an id that is gone (observed 2026-12-18).
+      return { getShapeById: (id) => {
+        if (!shapes.has(String(id))) throw new Error('There is no such shape');
+        return shapes.get(String(id));
+      } };
     },
     saveChart(callback, options) {
       saved.push({ receiver: this, args: [...arguments] });
@@ -144,7 +148,7 @@ test('user receives native chart event, save, metadata, and held-property behavi
   assert.equal(result, 17);
   assert.equal(host.listeners.get('drawing_event').size, 0);
   assert.equal(host.api.activeChart().getShapeById(42).lineDataSource().toolname, 'LineToolOrder');
-  assert.equal(host.api.activeChart().getShapeById('absent'), undefined);
+  assert.throws(() => host.api.activeChart().getShapeById('absent'), /There is no such shape/);
   assert.equal(host.api.saveChart, original);
   assert.deepEqual(attempted, [replacement]);
 });
@@ -429,13 +433,16 @@ test('user delivers both deferred callbacks when save ownership changes during a
   });
 });
 
-test('user leaves saves synchronous when a native shape has no order-tool metadata', async t => {
-  // Given a submit capture observes a native shape whose optional tool metadata is absent.
+test('user is alerted and saves stay synchronous when a native shape has no order-tool metadata', async t => {
+  // Given a submit capture observes a native shape without the tool metadata every live shape carries.
   t.mock.timers.enable({ apis: ['setTimeout'] });
   const host = createNativeChartHost();
   host.shapes.set('unknown-shape', {});
   const originalSave = host.api.saveChart;
-  const controller = createTradingViewContinuousSaveController(host.api);
+  const breaks = [];
+  const controller = createTradingViewContinuousSaveController(host.api, {
+    onToolNameContractBreak: error => breaks.push(error.message),
+  });
   const round = controller.beginRound();
   const capture = controller.beginSubmitCapture(round);
 
@@ -445,7 +452,8 @@ test('user leaves saves synchronous when a native shape has no order-tool metada
   const returned = host.api.saveChart(snapshot => { snapshots.push(snapshot); return 19; });
   t.mock.timers.tick(249);
 
-  // Then no order event or save wrapper is invented from missing metadata.
+  // Then the changed shape API is reported and no order event or save wrapper is invented.
+  assert.deepEqual(breaks, ['drawing has no lineDataSource()']);
   assert.equal(capture.status, null);
   assert.equal(host.api.saveChart, originalSave);
   assert.equal(host.saved.length, 1);
@@ -464,6 +472,29 @@ test('user leaves saves synchronous when a native shape has no order-tool metada
     deferredSubmitSaveCount: 0, fullSaveCount: 0, orderEventCount: 0, removeEventCount: 0, saveRequestCount: 0,
   });
   assert.equal(host.listeners.get('drawing_event').size, 0);
+});
+
+test('user gets no alert when a drawing event names a shape that is already gone', async t => {
+  // Given a submit capture on a chart that reports drawings by id
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const host = createNativeChartHost();
+  const breaks = [];
+  const controller = createTradingViewContinuousSaveController(host.api, {
+    onToolNameContractBreak: error => breaks.push(error.message),
+  });
+  const round = controller.beginRound();
+  const capture = controller.beginSubmitCapture(round);
+
+  // When an event names a drawing TradingView already removed and discovery expires
+  host.api.emit('drawing_event', 'removed-shape', 'properties_changed');
+  t.mock.timers.tick(250);
+  const result = await controller.completeSubmitCapture(capture);
+  controller.endRound(round);
+  controller.stop();
+
+  // Then the vanished drawing is skipped without reporting a changed shape API
+  assert.deepEqual(breaks, []);
+  assert.deepEqual(result, { matched: false, status: 'no-order-event' });
 });
 
 test('user completes a removal burst without creating a save request that the native chart never made', async t => {

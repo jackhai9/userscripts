@@ -3,8 +3,7 @@ import { isChartMutationBlocked } from '../shared/chart-mutation-owners.js';
 import { isFuturesTradingPathname, parseFuturesTradingSymbolFromPathname } from '../shared/binance-futures-route.js';
 import { ensureSpaRouteChangePatched, installSpaRouteChangeListener } from '../shared/spa-route-change.js';
 import { createStrategy29RemoteSummary } from './remote-summary.js';
-import { BINANCE_THEME } from '../shared/binance-theme.js';
-import { BINANCE_SCRIPT_LAYERS } from '../shared/binance-layers.js';
+import { createStrategy29StatusBadge } from './dom/strategy29-status-badge.js';
 import { SIGNAL_GATEWAY_BRIDGE } from '../shared/signal-gateway-bridge.js';
 
 import { SUMMARY_COPY as COPY, formatLocalizedText, resolveUiLocaleFromPathname } from './ui-copy.js';
@@ -19,42 +18,34 @@ export function installStrategy29(view, remoteAdapters = null) {
   let failed = null;
   let disposed = false;
   let removeRouteListener = null;
+  let remoteFailure = null;
+  const statusBadge = createStrategy29StatusBadge(document);
   const remoteSummary = remoteAdapters === null
     ? null
-    : createStrategy29RemoteSummary({ view, ...remoteAdapters });
-  const noticeId = 'jh-strategy29-bollinger-status';
-  const upgradeNoticeId = 'jh-strategy29-client-upgrade';
-  function showUpgradeNotice() {
-    if (disposed || view[SIGNAL_GATEWAY_BRIDGE]?.version === 1 || !isFuturesTradingPathname(view.location.pathname)) {
-      document.getElementById(upgradeNoticeId)?.remove();
-      return;
-    }
-    if (!document.body) return;
-    let notice = document.getElementById(upgradeNoticeId);
-    if (!notice) {
-      notice = document.createElement('div');
-      notice.id = upgradeNoticeId;
-      notice.setAttribute('role', 'status');
-      notice.style.cssText = `position:fixed;left:16px;top:16px;z-index:${BINANCE_SCRIPT_LAYERS.status};max-width:420px;padding:10px;background:${BINANCE_THEME.warningSurface};color:${BINANCE_THEME.text};border:1px solid ${BINANCE_THEME.yellow};font:13px sans-serif;pointer-events:none`;
-      document.body.append(notice);
-    }
-    notice.textContent = formatLocalizedText(COPY.upgradeClient, resolveUiLocaleFromPathname(view.location.pathname));
-  }
-  /** A runtime failure is permanent; a chart failure ends when the monitor starts a new chart context. */
-  function showFailure() {
+    : createStrategy29RemoteSummary({
+      view,
+      ...remoteAdapters,
+      onModuleFailure(copy) { remoteFailure = copy; renderStatus(); },
+    });
+  /**
+   * One badge for every problem. A runtime failure is permanent; a chart failure ends when the monitor
+   * starts a new chart context. The missing-client check waits for the loaded page, because Strategy 27
+   * installs the bridge at document-idle, after this document-start script has started sampling.
+   */
+  function renderStatus() {
+    if (disposed) { statusBadge.remove(); return; }
     const chartFailure = monitor.chartFailure;
-    const copy = failed ?? (chartFailure === null ? null : COPY.chartStopped(chartFailure));
-    if (copy === null) { document.getElementById(noticeId)?.remove(); return; }
-    if (!document.body) return;
-    let notice = document.getElementById(noticeId);
-    if (!notice) {
-      notice = document.createElement('div');
-      notice.id = noticeId;
-      notice.setAttribute('role', 'status');
-      notice.style.cssText = `position:fixed;left:16px;bottom:16px;z-index:${BINANCE_SCRIPT_LAYERS.status};max-width:420px;padding:10px;background:${BINANCE_THEME.warningSurface};color:${BINANCE_THEME.text};border:1px solid ${BINANCE_THEME.yellow};font:13px sans-serif;pointer-events:none`;
-      document.body.append(notice);
-    }
-    notice.textContent = formatLocalizedText(copy, resolveUiLocaleFromPathname(view.location.pathname));
+    const problems = [
+      failed ?? (chartFailure === null ? null : COPY.chartStopped(chartFailure)),
+      remoteFailure,
+      document.readyState === 'complete' && isFuturesTradingPathname(view.location.pathname)
+        && view[SIGNAL_GATEWAY_BRIDGE]?.version !== 1 ? COPY.upgradeClient : null,
+    ].filter(copy => copy !== null);
+    const locale = resolveUiLocaleFromPathname(view.location.pathname);
+    statusBadge.render(
+      formatLocalizedText(COPY.statusBadge, locale),
+      problems.map(copy => formatLocalizedText(copy, locale)),
+    );
   }
   const monitor = createBollingerMonitor({
     document,
@@ -74,18 +65,17 @@ export function installStrategy29(view, remoteAdapters = null) {
     failed = message;
     pause();
     remoteSummary?.dispose();
-    showFailure();
+    renderStatus();
   }
   function sample() {
     if (disposed || document.hidden) return;
-    showUpgradeNotice();
-    if (failed) { showFailure(); return; }
+    if (failed) { renderStatus(); return; }
     ensureSpaRouteChangePatched(view);
     void remoteSummary?.sample(Date.now());
-    if (!isFuturesTradingPathname(view.location.pathname)) { monitor.stop(); showFailure(); return; }
+    if (!isFuturesTradingPathname(view.location.pathname)) { monitor.stop(); renderStatus(); return; }
     // Job boundary: unexpected synchronization errors stop this observer only.
     void monitor.tick().catch(error => fail(COPY.localStopped(error.message)));
-    showFailure();
+    renderStatus();
   }
   function resume() {
     if (disposed || failed || document.hidden) return;
@@ -112,20 +102,19 @@ export function installStrategy29(view, remoteAdapters = null) {
       remoteSummary?.dispose();
       removeRouteListener();
       document.removeEventListener('visibilitychange', onVisibility);
-      document.removeEventListener('DOMContentLoaded', showFailure);
-      document.removeEventListener('DOMContentLoaded', showUpgradeNotice);
+      document.removeEventListener('DOMContentLoaded', renderStatus);
+      view.removeEventListener('load', sample);
       view.removeEventListener('pagehide', onPageHide);
       view.removeEventListener('pageshow', onPageShow);
-      document.getElementById(noticeId)?.remove();
-      document.getElementById(upgradeNoticeId)?.remove();
+      statusBadge.remove();
     },
   });
   Object.defineProperty(view, INSTANCE, { value: runtime });
   Object.defineProperty(view, '__TM_STRATEGY29_DEBUG__', { value: runtime });
   removeRouteListener = installSpaRouteChangeListener(view, sample);
   document.addEventListener('visibilitychange', onVisibility);
-  document.addEventListener('DOMContentLoaded', showFailure, { once: true });
-  document.addEventListener('DOMContentLoaded', showUpgradeNotice, { once: true });
+  document.addEventListener('DOMContentLoaded', renderStatus, { once: true });
+  view.addEventListener('load', sample, { once: true });
   view.addEventListener('pagehide', onPageHide);
   view.addEventListener('pageshow', onPageShow);
   resume();

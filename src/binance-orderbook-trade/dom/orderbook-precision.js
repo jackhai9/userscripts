@@ -1,7 +1,9 @@
+/** `structural` marks a changed Binance control; false marks a state that passes with a later render. */
 export class OrderbookPrecisionDomError extends Error {
-  constructor(message) {
+  constructor(message, { structural = true } = {}) {
     super(message);
     this.name = 'OrderbookPrecisionDomError';
+    this.structural = structural;
   }
 }
 
@@ -55,7 +57,7 @@ function getPrecisionListboxId(select, root) {
   const fiber = select[keys[0]];
   const id = readDropdownListboxId(fiber, root);
   if (fiber.alternate && readDropdownListboxId(fiber.alternate, root) !== id) {
-    throw new OrderbookPrecisionDomError('Native precision listbox identity changed between renders');
+    throw new OrderbookPrecisionDomError('Native precision listbox identity changed between renders', { structural: false });
   }
   return id;
 }

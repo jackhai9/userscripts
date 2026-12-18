@@ -9,10 +9,8 @@ import {
 } from './core/remote-summary-contract.js';
 import { createStrategy29SummaryPanel } from './dom/strategy29-summary-panel.js';
 import { parseFuturesTradingSymbolFromPathname } from '../shared/binance-futures-route.js';
-import { BINANCE_THEME } from '../shared/binance-theme.js';
-import { BINANCE_SCRIPT_LAYERS } from '../shared/binance-layers.js';
 
-import { SUMMARY_COPY as COPY, formatLocalizedText, resolveUiLocaleFromPathname } from './ui-copy.js';
+import { SUMMARY_COPY as COPY, resolveUiLocaleFromPathname } from './ui-copy.js';
 
 export const STRATEGY29_PANEL_POSITION_KEY = 'strategy29SummaryPanelPosition';
 export const STRATEGY29_PANEL_COLLAPSED_KEY = 'strategy29SummaryPanelCollapsed';
@@ -42,15 +40,16 @@ export function createStrategy29RemoteSummary({
   createPanel = createStrategy29SummaryPanel,
   createClient = createStrategy29SummaryClient,
   pollIntervalMs = STRATEGY29_REMOTE_POLL_INTERVAL_MS,
+  onModuleFailure,
 }) {
   assertAdapters({ view, request, getValue, setValue, getGatewayState, createPanel, createClient });
   if (!Number.isInteger(pollIntervalMs) || pollIntervalMs < 1_000) throw new TypeError('Strategy 29 remote poll interval is invalid');
+  if (typeof onModuleFailure !== 'function') throw new TypeError('Strategy 29 remote summary onModuleFailure is invalid');
   let active = null;
   let disposed = false;
   let unsupportedRoute = null;
   let moduleFailure = null;
   let gatewayAvailable = false;
-  let failureNotice = null;
   let locale = resolveUiLocaleFromPathname(view.location.pathname);
 
   function isCurrent(context) {
@@ -205,30 +204,17 @@ export function createStrategy29RemoteSummary({
       .finally(() => { if (ownsRequest()) context.inFlight = false; });
   }
 
-  function showModuleFailure() {
-    if (!view.document.body) return;
-    if (failureNotice === null) {
-      const notice = view.document.createElement('div');
-      notice.id = 'jh-strategy29-summary-error';
-      notice.setAttribute('role', 'status');
-      notice.style.cssText = `position:fixed;left:16px;top:68px;z-index:${BINANCE_SCRIPT_LAYERS.status};max-width:420px;padding:10px;background:${BINANCE_THEME.warningSurface};color:${BINANCE_THEME.text};border:1px solid ${BINANCE_THEME.yellow};font:13px sans-serif;pointer-events:none`;
-      view.document.body.append(notice);
-      failureNotice = notice;
-    }
-    failureNotice.textContent = formatLocalizedText(COPY.stopped(moduleFailure), resolveUiLocaleFromPathname(view.location.pathname));
-  }
-
   /** Remote job boundary: invalid provider state stops this module while local chart sampling continues. */
   function failModule(error) {
     moduleFailure = error.message;
     stopActive('Strategy 29 remote provider failed');
-    showModuleFailure();
+    onModuleFailure(COPY.stopped(moduleFailure));
     view.console.warn('[Strategy29 remote]', error.message);
   }
 
   function sample(nowMs = Date.now()) {
     if (disposed || view.document.hidden) return;
-    if (moduleFailure !== null) { showModuleFailure(); return; }
+    if (moduleFailure !== null) return;
     try {
       return sampleRemote(nowMs)?.catch(failModule);
     } catch (error) {
@@ -262,8 +248,6 @@ export function createStrategy29RemoteSummary({
       if (disposed) return;
       disposed = true;
       stopActive('Strategy 29 remote summary disposed');
-      failureNotice?.remove();
-      failureNotice = null;
     },
     get diagnostics() {
       return Object.freeze({

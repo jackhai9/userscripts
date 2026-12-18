@@ -81,7 +81,7 @@ for (const order of [['host', 'local'], ['local', 'host']]) {
     assert.equal(f.menus.length, 4);
     assert.equal(f.menus.some(menu => /切换.*29|Toggle.*29/.test(menu.label)), false);
     assert.equal(f.timers.size, 2);
-    assert.equal(f.page.document.getElementById('jh-strategy29-client-upgrade'), null);
+    assert.equal(f.page.document.getElementById('jh-strategy29-status'), null);
     f.page.__TM_STRATEGY29_DEBUG__.dispose();
     assert.equal(f.page.document.querySelector('#jh-strategy29-summary-panel'), null);
     assert.equal(f.page[Symbol.for('jh-userscripts.signal-gateway')].getState().configured, true);

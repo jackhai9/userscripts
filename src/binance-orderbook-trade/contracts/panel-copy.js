@@ -182,6 +182,8 @@ const DEPENDENCY_AREAS = Object.freeze({
     ),
     reasons: Object.freeze({
       'open-orders-tab': localizedText('底部当前委托标签结构', 'bottom Open Orders tab structure'),
+      'native-list': localizedText('当前委托列表组件结构', 'Open Orders list component structure'),
+      'native-order-row': localizedText('当前委托订单行组件结构', 'Open Orders row component structure'),
     }),
   }),
   'cancel-dialog': Object.freeze({
@@ -211,6 +213,7 @@ const DEPENDENCY_AREAS = Object.freeze({
       'chart-model': localizedText('图表模型接口', 'chart model API'),
       'lookup-error': localizedText('图表查询接口', 'chart lookup API'),
       'order-tool-name': localizedText('挂单线类型名', 'order-line tool name'),
+      'coalescer-tool-name': localizedText('连续挂单保存合并的画线类型读取', 'drawing type read of continuous-order save coalescing'),
       'event-type': localizedText('画线事件类型', 'drawing event type'),
     }),
   }),
@@ -265,6 +268,47 @@ const DEPENDENCY_AREAS = Object.freeze({
     ),
     reasons: Object.freeze({
       'page-header': localizedText('顶部导航栏结构', 'page header structure'),
+    }),
+  }),
+  'trade-quantity': Object.freeze({
+    label: localizedText('可开/可平数量', 'Openable/closeable quantity'),
+    consequence: localizedText(
+      '读不到可开和可平数量，阶梯下单和平仓方向判断都停在等待状态',
+      'openable and closeable quantities cannot be read; ladders and close-direction checks stay pending',
+    ),
+    reasons: Object.freeze({
+      testid: localizedText('数量字段标识', 'quantity field ids'),
+    }),
+  }),
+  'depth-profile': Object.freeze({
+    label: localizedText('深度剖面', 'Depth profile'),
+    consequence: localizedText(
+      '图表上不显示深度剖面',
+      'the depth profile is not drawn on the chart',
+    ),
+    reasons: Object.freeze({
+      'chart-geometry': localizedText('图表价格轴结构', 'chart price axis structure'),
+      'chart-host': localizedText('图表宿主结构', 'chart host structure'),
+    }),
+  }),
+  'orderbook-precision': Object.freeze({
+    label: localizedText('盘口精度档位', 'Order book precision options'),
+    consequence: localizedText(
+      '读不到盘口精度档位，精度推荐和切换精度不可用',
+      'the order book precision options cannot be read; precision recommendation and switching are unavailable',
+    ),
+    reasons: Object.freeze({
+      'precision-menu': localizedText('精度下拉菜单结构', 'precision menu structure'),
+    }),
+  }),
+  'request-headers': Object.freeze({
+    label: localizedText('币安请求头', 'Binance request headers'),
+    consequence: localizedText(
+      '自动杠杆重置、持仓检查和自动账户再平衡等直接调用币安接口的功能不可用',
+      'automatic leverage reset, position checks, automatic account rebalance and other direct Binance API calls are unavailable',
+    ),
+    reasons: Object.freeze({
+      'bapi-fetch': localizedText('币安自身接口请求', "Binance's own API requests"),
     }),
   }),
   'order-form-height': Object.freeze({

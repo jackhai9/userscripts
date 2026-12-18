@@ -1,3 +1,5 @@
+import { isTradingViewChartDataLoaded } from './tradingview-target.js';
+
 /**
  * Owns presentation only. SVG updates never enter TradingView's drawing model or
  * serialization queue; the host remains the sole owner of user drawings.
@@ -78,7 +80,7 @@ export function createChartMarkerOverlay(target, {
 
   function current() {
     return !invalidated && validateCurrent() && !document.hidden
-      && target.chartRoot.isConnected && chart.hasModel() && chart.dataReady()
+      && target.chartRoot.isConnected && chart.hasModel() && isTradingViewChartDataLoaded(chart)
       && target.tradingViewApi.activeChart() === chart
       && chart.resolution() === target.resolution
       && String(chart.symbol()).split('@', 1)[0] === target.routeSymbol;
