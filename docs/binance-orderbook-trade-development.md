@@ -826,7 +826,17 @@ Live evidence (NVDAUSDT, hedge mode, 2026-12-18; one 0.04 market long opened and
 the native form with the user's consent, no dialog): open
 `{"symbol":"NVDAUSDT","type":"MARKET","side":"BUY","positionSide":"LONG","quantity":0.04,"newClientOrderId":"web_coin_…","placeType":"order-form"}`
 answered `status NEW`, `reduceOnly false`; close the same keys with `side SELL`, answered
-`reduceOnly true`. Not observed: the body with `滑点容差` or `止盈/止损` checked, an English form.
+`reduceOnly true`.
+
+Installed 2.7.318 was checked on NVDAUSDT the same day with trusted clicks (no dialog, no
+dependency alert, the form stayed on 市价, both options unchecked). Open mode, multiplier 1: a
+click on the 135.9 bid sent exactly the native open body with `quantity 0.04` (`0.04 × 1`, ≥ 5 U at
+136.14), answered `status NEW`, `reduceOnly false`; status `单击市价开多已提交 · 数量 0.04`. Close
+mode, multiplier 4 (raised with `+`): a click on the 136.4 ask sent the same keys with `side SELL,
+positionSide LONG, quantity 0.04`, answered `reduceOnly true`, and the long's 可平量 went back to
+0.00. The reset button then set the multiplier from 4 to 1 and disabled itself, and the order-type
+row fit its 250px list with the short `只做 Maker` label. Not observed: the body with `滑点容差` or
+`止盈/止损` checked, an English form, an unknown outcome or a held click.
 
 ## Ladder Taker Orders
 
