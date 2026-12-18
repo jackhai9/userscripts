@@ -129,6 +129,25 @@ export async function openUserscriptScenario(page, scenario, {
       await route.fulfill({ status: receipt.status, contentType: 'application/json', body: JSON.stringify(receipt.body) });
       return;
     }
+    if (url.pathname === '/bapi/futures/v1/private/future/order/open-algo-order') {
+      // Binance's open conditional orders, in the fields observed on 2026-12-19; a fixture order's price is its trigger.
+      const { orders } = await page.evaluate(() => window.__BINANCE_FIXTURE__.snapshot());
+      await route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({
+          success: true,
+          data: orders.filter((order) => order.kind === 'conditional').map((order) => ({
+            symbol: order.symbol,
+            algoType: 'CONDITIONAL',
+            orderType: 'STOP_MARKET',
+            algoStatus: 'NEW',
+            triggerPrice: order.price,
+          })),
+        }),
+      });
+      return;
+    }
     if (url.pathname === '/bapi/futures/v6/private/future/user-data/user-position') {
       await route.fulfill({
         status: 200,

@@ -3,7 +3,7 @@
 // @namespace    binance.orderbook.trade
 // @icon         data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2064%2064%22%3E%3Crect%20width%3D%2264%22%20height%3D%2264%22%20rx%3D%2214%22%20fill%3D%22%23f0b90b%22%2F%3E%3Ctext%20x%3D%2232%22%20y%3D%2249%22%20text-anchor%3D%22middle%22%20font-family%3D%22Arial%2C%20sans-serif%22%20font-size%3D%2242%22%20font-weight%3D%22800%22%20fill%3D%22%23111827%22%3EJ%3C%2Ftext%3E%3C%2Fsvg%3E
 // @icon64       data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2064%2064%22%3E%3Crect%20width%3D%2264%22%20height%3D%2264%22%20rx%3D%2214%22%20fill%3D%22%23f0b90b%22%2F%3E%3Ctext%20x%3D%2232%22%20y%3D%2249%22%20text-anchor%3D%22middle%22%20font-family%3D%22Arial%2C%20sans-serif%22%20font-size%3D%2242%22%20font-weight%3D%22800%22%20fill%3D%22%23111827%22%3EJ%3C%2Ftext%3E%3C%2Fsvg%3E
-// @version      2.7.322
+// @version      2.7.323
 // @author       jackhai9
 // @description  单击订单簿价格，按当前开仓/平仓 tab 自动填数量并执行下单，内置数量倍率面板
 // @match        https://www.binance.com/*/futures/*
@@ -556,6 +556,17 @@
       reasons: Object.freeze({
         "sound-stream": localizedText("账户订单推送", "account order stream"),
         "sound-asset": localizedText("提示音文件", "trade sound file")
+      })
+    }),
+    "orderbook-dots": Object.freeze({
+      label: localizedText("订单簿条件委托标记", "Order book conditional-order dots"),
+      consequence: localizedText(
+        "订单簿上不显示条件委托触发价的圆点；基础委托的黄点不受影响",
+        "the order book shows no dots at conditional trigger prices; Basic-order yellow dots are unaffected"
+      ),
+      reasons: Object.freeze({
+        "conditional-orders": localizedText("条件委托列表接口", "conditional order list API"),
+        "price-cell": localizedText("订单簿价格单元格", "order book price cell")
       })
     }),
     "transfer-icon": Object.freeze({
@@ -8464,6 +8475,81 @@
     };
   }
 
+  // src/binance-orderbook-trade/dom/orderbook-order-dots.js
+  var CONDITIONAL_TRIGGER_ATTRIBUTE = "data-jh-conditional-trigger";
+  var STYLE_ID2 = "jh-orderbook-order-dots-style";
+  var PRICE_SELECTOR = "#futuresOrderbook .orderbook-progress :is(.ask-light, .bid-light).emit-price";
+  var MARKED_SELECTOR = `#futuresOrderbook [${CONDITIONAL_TRIGGER_ATTRIBUTE}]`;
+  var DOT_PX = 7;
+  var OrderbookPriceCellError = class extends Error {
+  };
+  function readConditionalTriggerPrices(payload, symbol) {
+    if (payload?.success !== true || !Array.isArray(payload.data)) {
+      throw new Error("open-algo-order response has no data list");
+    }
+    const prices = /* @__PURE__ */ new Set();
+    for (const order of payload.data) {
+      if (typeof order?.symbol !== "string" || typeof order.algoStatus !== "string" || typeof order.orderType !== "string") {
+        throw new Error("open-algo-order item lacks symbol, algoStatus or orderType");
+      }
+      if (order.symbol !== symbol || order.algoStatus !== "NEW") continue;
+      if (order.orderType === "TRAILING_STOP_MARKET" && order.triggerPrice === null) continue;
+      const price = typeof order.triggerPrice === "string" ? normalizeDecimalString(order.triggerPrice) : null;
+      if (!isPositiveDecimalString(price)) {
+        throw new Error(`open-algo-order ${order.orderType} has trigger price ${JSON.stringify(order.triggerPrice)}`);
+      }
+      prices.add(price);
+    }
+    return [...prices];
+  }
+  function triggerLevels(triggers, step) {
+    const ask = /* @__PURE__ */ new Set();
+    const bid = /* @__PURE__ */ new Set();
+    for (const trigger of triggers) {
+      const floor = normalizeDecimalString(floorDecimalToStep(trigger, step));
+      bid.add(floor);
+      ask.add(compareDecimalStrings(floor, trigger) === 0 ? floor : normalizeDecimalString(addDecimalStrings(floor, step)));
+    }
+    return { ask, bid };
+  }
+  function markConditionalTriggerRows(document2, triggers, step) {
+    if (!step || triggers.length === 0) {
+      for (const text of document2.querySelectorAll(MARKED_SELECTOR)) text.removeAttribute(CONDITIONAL_TRIGGER_ATTRIBUTE);
+      return 0;
+    }
+    const levels = triggerLevels(triggers, step);
+    let marked = 0;
+    let missing = null;
+    for (const priceNode of document2.querySelectorAll(PRICE_SELECTOR)) {
+      const price = normalizeDecimalString(priceNode.textContent.replace(/,/g, "").trim());
+      const holds = price !== null && (priceNode.classList.contains("ask-light") ? levels.ask : levels.bid).has(price);
+      const text = priceNode.querySelector(":scope > span");
+      if (holds && !text) missing = price;
+      if (holds && text) marked += 1;
+      if (text && holds !== text.hasAttribute(CONDITIONAL_TRIGGER_ATTRIBUTE)) text.toggleAttribute(CONDITIONAL_TRIGGER_ATTRIBUTE, holds);
+    }
+    if (missing !== null) throw new OrderbookPriceCellError(`order book price ${missing} has no text span`);
+    return marked;
+  }
+  function ensureOrderbookOrderDotStyle(document2) {
+    if (document2.getElementById(STYLE_ID2)) return;
+    const style = document2.createElement("style");
+    style.id = STYLE_ID2;
+    const grow = (DOT_PX - 3) / 2;
+    style.textContent = `
+    #futuresOrderbook .orderbook-progress .progress-dot {
+      width: ${DOT_PX}px; height: ${DOT_PX}px; transform: translate(-${grow}px, -${grow}px);
+      box-shadow: 0 0 0 1px ${BINANCE_THEME.surface};
+    }
+    ${MARKED_SELECTOR}::after {
+      content: ''; position: absolute; top: calc(50% - ${DOT_PX / 2}px); margin-inline-start: 5px;
+      width: ${DOT_PX}px; height: ${DOT_PX}px; border-radius: 50%; pointer-events: none;
+      background: ${BINANCE_THEME.text};
+    }
+  `;
+    document2.head.appendChild(style);
+  }
+
   // src/binance-orderbook-trade/index.user.js
   var activeCancelReceipts = null;
   var observeTakerOrderUpdate = null;
@@ -8696,6 +8782,7 @@
     ];
     const DEFAULT_OPEN_LEVERAGE = 2;
     const BNC_HEADERS_READY_TIMEOUT_MS = 5e3;
+    const CONDITIONAL_TRIGGER_DEBOUNCE_MS = 500;
     const AUTO_OPEN_LEVERAGE_DEDUPE_MS = 1200;
     const DOM_LOOKUP_CACHE_MS = 250;
     const INPUT_BORDER_COLOR = "var(--color-InputLine)";
@@ -10062,6 +10149,7 @@
         if (isFuturesTradingPage() && (readAccountPositionCount() > 0 || getOpenOrdersTabCount() > 0)) {
           queueAutomaticUsdtRebalanceActivityObservation();
         }
+        scheduleConditionalTriggerRefresh();
       });
     }
     async function waitForLadderSubmitResponseObservations(captureId, timeoutMs, abortSignal = null) {
@@ -16063,6 +16151,7 @@
       if (!positionChanged && !openOrdersChanged) return;
       lastObservedAccountPositionCount = positionCount;
       lastObservedAccountOpenOrdersCount = openOrdersCount;
+      if (openOrdersChanged) scheduleConditionalTriggerRefresh();
       if (positionChanged && positionCount != null) {
         queueAutoOpenLeveragePositionCheck(triggerSource);
       }
@@ -17193,6 +17282,7 @@
       panelPositionInvalidated = true;
     }
     function pauseForNonTradingPage() {
+      stopOrderbookDots();
       accountOrdersTabMissingSince = null;
       tradeQuantityTestIdsMissingSince = null;
       depthProfileGeometryMissingSince = null;
@@ -17874,6 +17964,9 @@
     installUiSyncObservers();
     function clearSymbolOwnedRuntimeState(symbol) {
       precisionPreferenceContext = null;
+      conditionalTriggers = { symbol: null, prices: [] };
+      markConditionalTriggerRows(document, [], null);
+      scheduleConditionalTriggerRefresh();
       stopDepthProfileSession();
       depthProfileData = null;
       depthProfileFailedSymbol = null;
@@ -18072,6 +18165,114 @@
         detail: `${icons.length} visible svgs labelled as transfer beside the order form's transfer button for ${TRANSFER_ICON_GRACE_MS / 1e3} s`
       });
     }
+    let conditionalTriggers = { symbol: null, prices: [] };
+    let conditionalTriggerTimer = null;
+    let conditionalTriggerFetch = null;
+    let conditionalTriggerRefetch = false;
+    let conditionalTriggerBreakReported = false;
+    let orderbookDotObserver = null;
+    let orderbookDotObserverRoot = null;
+    let orderbookDotFrame = null;
+    function scheduleConditionalTriggerRefresh() {
+      if (conditionalTriggerTimer !== null) return;
+      conditionalTriggerTimer = window.setTimeout(() => {
+        conditionalTriggerTimer = null;
+        void refreshConditionalTriggers();
+      }, CONDITIONAL_TRIGGER_DEBOUNCE_MS);
+    }
+    async function refreshConditionalTriggers() {
+      if (conditionalTriggerFetch) {
+        conditionalTriggerRefetch = true;
+        return;
+      }
+      if (document.hidden || !isFuturesTradingPage() || !cachedBncHeaders) return;
+      const symbol = getCurrentSymbol();
+      conditionalTriggerFetch = readConditionalTriggers(symbol);
+      try {
+        setConditionalTriggers(symbol, await conditionalTriggerFetch);
+      } finally {
+        conditionalTriggerFetch = null;
+      }
+      if (conditionalTriggerRefetch) {
+        conditionalTriggerRefetch = false;
+        scheduleConditionalTriggerRefresh();
+      }
+    }
+    async function readConditionalTriggers(symbol) {
+      let payload;
+      try {
+        payload = await fetchUsdtRebalanceBapi("/bapi/futures/v1/private/future/order/open-algo-order", {
+          method: "POST",
+          body: { algoType: "CONDITIONAL" },
+          label: "Conditional orders"
+        });
+      } catch (error) {
+        err("条件委托触发价读取失败:", error);
+        return [];
+      }
+      try {
+        return readConditionalTriggerPrices(payload, symbol);
+      } catch (error) {
+        if (!conditionalTriggerBreakReported) {
+          conditionalTriggerBreakReported = true;
+          reportDependencyBreak("orderbook-dots")({ reason: "conditional-orders", detail: error.message });
+        }
+        return [];
+      }
+    }
+    function setConditionalTriggers(symbol, prices) {
+      conditionalTriggers = { symbol, prices };
+      syncOrderbookDots();
+    }
+    function currentConditionalTriggerPrices() {
+      return conditionalTriggers.symbol === getCurrentSymbol() ? conditionalTriggers.prices : [];
+    }
+    function markOrderbookDots() {
+      try {
+        markConditionalTriggerRows(document, currentConditionalTriggerPrices(), readCurrentOrderbookPrecisionValue());
+      } catch (error) {
+        if (!(error instanceof OrderbookPriceCellError)) throw error;
+        if (conditionalTriggerBreakReported) return;
+        conditionalTriggerBreakReported = true;
+        reportDependencyBreak("orderbook-dots")({ reason: "price-cell", detail: error.message });
+      }
+    }
+    function syncOrderbookDots() {
+      if (document.hidden || !isFuturesTradingPage()) {
+        stopOrderbookDots();
+        return;
+      }
+      ensureOrderbookOrderDotStyle(document);
+      markOrderbookDots();
+      const root = document.getElementById("futuresOrderbook");
+      if (currentConditionalTriggerPrices().length === 0 || !root) {
+        stopOrderbookDotObserver();
+        return;
+      }
+      if (orderbookDotObserver && orderbookDotObserverRoot === root) return;
+      stopOrderbookDotObserver();
+      orderbookDotObserverRoot = root;
+      orderbookDotObserver = new MutationObserver(() => {
+        if (orderbookDotFrame !== null) return;
+        orderbookDotFrame = window.requestAnimationFrame(() => {
+          orderbookDotFrame = null;
+          markOrderbookDots();
+        });
+      });
+      orderbookDotObserver.observe(root, { subtree: true, childList: true, characterData: true });
+    }
+    function stopOrderbookDotObserver() {
+      orderbookDotObserver?.disconnect();
+      orderbookDotObserver = null;
+      orderbookDotObserverRoot = null;
+      if (orderbookDotFrame !== null) window.cancelAnimationFrame(orderbookDotFrame);
+      orderbookDotFrame = null;
+    }
+    function stopOrderbookDots() {
+      stopOrderbookDotObserver();
+      window.clearTimeout(conditionalTriggerTimer);
+      conditionalTriggerTimer = null;
+    }
     let accountOrdersListShapeReported = false;
     let accountOrderRowShapeReported = false;
     function reportOpenOrderListShape(root, where) {
@@ -18171,6 +18372,7 @@
       syncDepthProfileContract();
       syncRequestHeadersContract();
       syncTransferIconContract();
+      syncOrderbookDots();
       syncOrderFormFit();
     }
     function startRouteWatcher() {
@@ -18221,6 +18423,7 @@
         depthProfileGeometryMissingSince = null;
         requestHeadersMissingSince = null;
         transferIconMissingSince = null;
+        stopOrderbookDots();
         orderFormBoxMissingSince = null;
         return;
       }

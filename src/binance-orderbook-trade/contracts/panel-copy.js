@@ -354,6 +354,17 @@ const DEPENDENCY_AREAS = Object.freeze({
       'sound-asset': localizedText('提示音文件', 'trade sound file'),
     }),
   }),
+  'orderbook-dots': Object.freeze({
+    label: localizedText('订单簿条件委托标记', 'Order book conditional-order dots'),
+    consequence: localizedText(
+      '订单簿上不显示条件委托触发价的圆点；基础委托的黄点不受影响',
+      'the order book shows no dots at conditional trigger prices; Basic-order yellow dots are unaffected',
+    ),
+    reasons: Object.freeze({
+      'conditional-orders': localizedText('条件委托列表接口', 'conditional order list API'),
+      'price-cell': localizedText('订单簿价格单元格', 'order book price cell'),
+    }),
+  }),
   'transfer-icon': Object.freeze({
     label: localizedText('划转图标', 'Transfer icon'),
     consequence: localizedText(

@@ -39,6 +39,8 @@ export function renderBinanceFuturesFixture(scenario) {
     .bn-tooltips-ele { display: inline-block; min-width: 70px; min-height: 24px; }
     .bn-select-bubble { position: fixed; z-index: 20; width: 120px; padding: 4px; background: #fff; border: 1px solid #d8dce1; }
     .bn-select-option { display: block; min-height: 28px; padding: 4px; }
+    /* Binance nests each level's content in a positioned row that also holds its own-order dot (2026-12-19). */
+    .orderbook-progress { position: relative; }
     .row-content { display: flex; gap: 16px; }
     .emit-price { display: inline-block; min-width: 70px; min-height: 20px; }
     header.header { display: flex; align-items: center; height: 64px; padding: 0 24px; }
@@ -72,18 +74,18 @@ export function renderBinanceFuturesFixture(scenario) {
     <main id="fixture-main">
       <section id="futuresOrderbook">
         <div class="orderbook-tickSize"><div class="bn-tooltips-wrap bn-tooltips-web bn-select bn-select__auto"><div class="bn-tooltips-ele bn-select-trigger"><span class="tick-content">0.1</span></div></div></div>
-        <div class="row-content"><span class="ask-light emit-price">81.2</span></div>
-        <div class="row-content"><span class="ask-light emit-price">81.1</span></div>
-        <div class="row-content"><span class="ask-light emit-price">81.05</span></div>
-        <div class="row-content"><span class="ask-light emit-price">81.04</span></div>
-        <div class="row-content"><span class="ask-light emit-price">81.03</span></div>
-        <div class="row-content"><span class="ask-light emit-price">81.02</span></div>
-        <div class="row-content"><span class="bid-light emit-price">81.0</span></div>
-        <div class="row-content"><span class="bid-light emit-price">80.9</span></div>
-        <div class="row-content"><span class="bid-light emit-price">80.8</span></div>
-        <div class="row-content"><span class="bid-light emit-price">80.7</span></div>
-        <div class="row-content"><span class="bid-light emit-price">80.6</span></div>
-        <div class="row-content"><span class="bid-light emit-price">80.5</span></div>
+        <div class="orderbook-progress"><div class="progress-container"><div class="row-content"><div class="ask-light emit-price"><span>81.2</span></div></div></div></div>
+        <div class="orderbook-progress"><div class="progress-container"><div class="row-content"><div class="ask-light emit-price"><span>81.1</span></div></div></div></div>
+        <div class="orderbook-progress"><div class="progress-container"><div class="row-content"><div class="ask-light emit-price"><span>81.05</span></div></div></div></div>
+        <div class="orderbook-progress"><div class="progress-container"><div class="row-content"><div class="ask-light emit-price"><span>81.04</span></div></div></div></div>
+        <div class="orderbook-progress"><div class="progress-container"><div class="row-content"><div class="ask-light emit-price"><span>81.03</span></div></div></div></div>
+        <div class="orderbook-progress"><div class="progress-container"><div class="row-content"><div class="ask-light emit-price"><span>81.02</span></div></div></div></div>
+        <div class="orderbook-progress"><div class="progress-container"><div class="row-content"><div class="bid-light emit-price"><span>81.0</span></div></div></div></div>
+        <div class="orderbook-progress"><div class="progress-container"><div class="row-content"><div class="bid-light emit-price"><span>80.9</span></div></div></div></div>
+        <div class="orderbook-progress"><div class="progress-container"><div class="row-content"><div class="bid-light emit-price"><span>80.8</span></div></div></div></div>
+        <div class="orderbook-progress"><div class="progress-container"><div class="row-content"><div class="bid-light emit-price"><span>80.7</span></div></div></div></div>
+        <div class="orderbook-progress"><div class="progress-container"><div class="row-content"><div class="bid-light emit-price"><span>80.6</span></div></div></div></div>
+        <div class="orderbook-progress"><div class="progress-container"><div class="row-content"><div class="bid-light emit-price"><span>80.5</span></div></div></div></div>
       </section>
       <section class="tradew-tradelist">
         <span class="price emit-price">81.00</span><span class="price emit-price">81.01</span>
