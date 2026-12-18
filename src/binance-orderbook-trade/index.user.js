@@ -3,7 +3,7 @@
 // @namespace    binance.orderbook.trade
 // @icon         data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2064%2064%22%3E%3Crect%20width%3D%2264%22%20height%3D%2264%22%20rx%3D%2214%22%20fill%3D%22%23f0b90b%22%2F%3E%3Ctext%20x%3D%2232%22%20y%3D%2249%22%20text-anchor%3D%22middle%22%20font-family%3D%22Arial%2C%20sans-serif%22%20font-size%3D%2242%22%20font-weight%3D%22800%22%20fill%3D%22%23111827%22%3EJ%3C%2Ftext%3E%3C%2Fsvg%3E
 // @icon64       data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2064%2064%22%3E%3Crect%20width%3D%2264%22%20height%3D%2264%22%20rx%3D%2214%22%20fill%3D%22%23f0b90b%22%2F%3E%3Ctext%20x%3D%2232%22%20y%3D%2249%22%20text-anchor%3D%22middle%22%20font-family%3D%22Arial%2C%20sans-serif%22%20font-size%3D%2242%22%20font-weight%3D%22800%22%20fill%3D%22%23111827%22%3EJ%3C%2Ftext%3E%3C%2Fsvg%3E
-// @version      2.7.313
+// @version      2.7.314
 // @author       jackhai9
 // @description  单击订单簿价格，按当前开仓/平仓 tab 自动填数量并执行下单，内置数量倍率面板
 // @match        https://www.binance.com/*/futures/*
@@ -241,13 +241,13 @@ import {
   ORDER_TYPE_SLOT_ATTR,
   ORDER_TYPE_TABS_ATTR,
   buildOrderTypeTabsCss,
-  decorateOrderTypeMenu as decorateOrderTypeMenuDom,
   findOrderTypeMenu as findOrderTypeMenuDom,
   findOrderTypeMenuOption as findOrderTypeMenuOptionDom,
   findOrderTypeMenuSlot as findOrderTypeMenuSlotDom,
   findOrderTypeTab as findOrderTypeTabDom,
   findOrderTypeTabList as findOrderTypeTabListDom,
   hoverOrderTypeMenuSlot as hoverOrderTypeMenuSlotDom,
+  markOrderTypeMenu as markOrderTypeMenuDom,
   syncOrderTypeTabs as syncOrderTypeTabsDom,
 } from './dom/order-type-tabs.js';
 import {
@@ -627,7 +627,6 @@ const hasCancellationAccountStream = installOrderSoundScope(
   const ORDER_TYPE_COPY = Object.freeze({
     conditional: localizedText('条件委托', 'Conditional'),
     postOnly: localizedText('只做 Maker', 'Post Only'),
-    limit: localizedText('限价', 'Limit'),
     conditionalFailed: localizedText('未能切换到条件委托', 'Could not switch to Conditional'),
     postOnlyFailed: localizedText('未能切换到只做 Maker', 'Could not switch to Post Only'),
   });
@@ -3335,18 +3334,6 @@ const hasCancellationAccountStream = installOrderSoundScope(
     return active === true;
   }
 
-  function selectLimitOrderTypeFromMenu() {
-    const tabList = orderTypeTabList;
-    const slot = tabList?.isConnected ? findOrderTypeMenuSlotDom(tabList) : null;
-    if (slot) hoverOrderTypeMenuSlotDom(slot, false);
-    const limitTab = tabList?.isConnected ? findOrderTypeTabDom(tabList, 'LIMIT') : null;
-    if (!limitTab) {
-      reportOrderTypeMenuBreak('limit-tab-not-found');
-      return;
-    }
-    limitTab.click();
-  }
-
   function reportOrderTypeSwitch(selected, failureText) {
     if (!selected) setLadderStatus(failureText);
   }
@@ -3377,16 +3364,12 @@ const hasCancellationAccountStream = installOrderSoundScope(
     void ensurePostOnlyOrderType().then((selected) => reportOrderTypeSwitch(selected, ORDER_TYPE_COPY.postOnlyFailed));
   }
 
-  async function decorateOpenOrderTypeMenu(slot) {
+  async function markOpenOrderTypeMenu(slot) {
     const deadline = Date.now() + ORDER_TYPE_MENU_TIMEOUT_MS;
     while (slot.isConnected) {
       const menu = findOrderTypeMenuDom(slot);
       if (menu && isVisibleElement(menu)) {
-        decorateOrderTypeMenuDom(menu, {
-          limitLabel: ui(ORDER_TYPE_COPY.limit),
-          limitSelected: getCurrentOrderType() === 'LIMIT',
-          onLimitClick: selectLimitOrderTypeFromMenu,
-        });
+        markOrderTypeMenuDom(menu);
         return;
       }
       if (Date.now() >= deadline) return;
@@ -3397,7 +3380,7 @@ const hasCancellationAccountStream = installOrderSoundScope(
   function handleOrderTypeSlotHover(event) {
     const slot = event.target.closest?.(`[${ORDER_TYPE_SLOT_ATTR}]`);
     if (!slot || orderTypeMenuDecoration) return;
-    orderTypeMenuDecoration = decorateOpenOrderTypeMenu(slot).finally(() => {
+    orderTypeMenuDecoration = markOpenOrderTypeMenu(slot).finally(() => {
       orderTypeMenuDecoration = null;
     });
   }

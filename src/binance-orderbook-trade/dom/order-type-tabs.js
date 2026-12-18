@@ -5,7 +5,8 @@
  * option a stable `data-testid`. It opens on hover only, which React derives from mouseover and mouseout;
  * a click on the trigger does nothing. Verified on the live page on 2026-12-18.
  *
- * The user's layout puts Conditional first and Limit into that menu: "Conditional | Market | Post Only ▾".
+ * The user's layout fixes four entries: "Limit | Conditional | Market | Post Only ▾". Conditional becomes a fixed
+ * button and leaves the menu; the rest stays native.
  */
 
 export const ORDER_TYPE_MENU_OPTION = Object.freeze({
@@ -18,24 +19,18 @@ export const ORDER_TYPE_SLOT_ATTR = 'data-jh-order-type-slot';
 export const ORDER_TYPE_SLOT_LABEL_ATTR = 'data-jh-order-type-label';
 export const ORDER_TYPE_MENU_ATTR = 'data-jh-order-type-menu';
 export const ORDER_TYPE_CONDITIONAL_BUTTON_ATTR = 'data-jh-order-type-conditional';
-export const ORDER_TYPE_LIMIT_OPTION_ATTR = 'data-jh-order-type-limit';
 
 const LIMIT_TAB_KEY = 'LIMIT';
 const CONDITIONAL_TAB_KEY = 'CONDITIONAL';
 const NATIVE_TAB_CLASSES = ['bn-tab', 'bn-tab__default', 'data-font-3'];
-const NATIVE_OPTION_CLASSES = ['bn-select-option', 'icon', 'gap-2'];
 
 /**
- * Limit stays reachable from the menu, and shows in place while it is the selected type. While Conditional is
- * selected the fixed button carries it, so the slot reads as the Post Only it switches back to.
+ * While Conditional is selected the fixed button carries it, so the slot reads as the Post Only it switches
+ * back to, and the menu no longer offers Conditional.
  */
 export function buildOrderTypeTabsCss() {
-  const tabs = `[${ORDER_TYPE_TABS_ATTR}]`;
   const conditionalSlot = `[${ORDER_TYPE_TABS_ATTR}="${CONDITIONAL_TAB_KEY}"] > [${ORDER_TYPE_SLOT_ATTR}]`;
   return `
-    ${tabs} > [role="tab"][data-tab-key="${LIMIT_TAB_KEY}"][aria-selected="false"] {
-      display: none !important;
-    }
     ${conditionalSlot} .bn-select-field {
       color: var(--color-SecondaryText) !important;
     }
@@ -157,25 +152,9 @@ export function syncOrderTypeTabs(tabList, { conditionalLabel, postOnlyLabel, on
   return button;
 }
 
-/** Adds Limit to an open menu; Binance re-creates the menu on every open. */
-export function decorateOrderTypeMenu(menu, { limitLabel, limitSelected, onLimitClick }) {
+/** Marks an open menu so that it hides Conditional; Binance re-creates the menu on every open. */
+export function markOrderTypeMenu(menu) {
   setAttributeIfChanged(menu, ORDER_TYPE_MENU_ATTR, '');
-  let option = menu.querySelector(`:scope > [${ORDER_TYPE_LIMIT_OPTION_ATTR}]`);
-  if (!option) {
-    option = menu.ownerDocument.createElement('div');
-    option.setAttribute(ORDER_TYPE_LIMIT_OPTION_ATTR, '');
-    option.setAttribute('role', 'option');
-    option.classList.add(...NATIVE_OPTION_CLASSES);
-    option.textContent = limitLabel;
-    option.addEventListener('click', (event) => {
-      event.stopPropagation();
-      onLimitClick();
-    });
-    menu.prepend(option);
-  }
-  option.classList.toggle('active', limitSelected);
-  setAttributeIfChanged(option, 'aria-selected', String(limitSelected));
-  return option;
 }
 
 function setAttributeIfChanged(element, name, value) {

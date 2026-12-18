@@ -3,7 +3,7 @@
 // @namespace    binance.orderbook.trade
 // @icon         data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2064%2064%22%3E%3Crect%20width%3D%2264%22%20height%3D%2264%22%20rx%3D%2214%22%20fill%3D%22%23f0b90b%22%2F%3E%3Ctext%20x%3D%2232%22%20y%3D%2249%22%20text-anchor%3D%22middle%22%20font-family%3D%22Arial%2C%20sans-serif%22%20font-size%3D%2242%22%20font-weight%3D%22800%22%20fill%3D%22%23111827%22%3EJ%3C%2Ftext%3E%3C%2Fsvg%3E
 // @icon64       data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2064%2064%22%3E%3Crect%20width%3D%2264%22%20height%3D%2264%22%20rx%3D%2214%22%20fill%3D%22%23f0b90b%22%2F%3E%3Ctext%20x%3D%2232%22%20y%3D%2249%22%20text-anchor%3D%22middle%22%20font-family%3D%22Arial%2C%20sans-serif%22%20font-size%3D%2242%22%20font-weight%3D%22800%22%20fill%3D%22%23111827%22%3EJ%3C%2Ftext%3E%3C%2Fsvg%3E
-// @version      2.7.313
+// @version      2.7.314
 // @author       jackhai9
 // @description  单击订单簿价格，按当前开仓/平仓 tab 自动填数量并执行下单，内置数量倍率面板
 // @match        https://www.binance.com/*/futures/*
@@ -423,14 +423,13 @@
     "order-type-menu": Object.freeze({
       label: localizedText("下单类型切换", "Order type switching"),
       consequence: localizedText(
-        "下单框停在条件委托等类型时，阶梯无法切回只做 Maker 而不会启动，「条件委托」按钮和菜单里的「限价」也可能失效；请手动选择下单类型",
-        `while the form is on Conditional or another menu type, ladders cannot return to Post Only and do not start, and the "Conditional" button and the menu's "Limit" may not work; choose the order type by hand`
+        "下单框停在条件委托等类型时，阶梯无法切回只做 Maker 而不会启动，「条件委托」按钮也可能失效；请手动选择下单类型",
+        'while the form is on Conditional or another menu type, ladders cannot return to Post Only and do not start, and the "Conditional" button may not work; choose the order type by hand'
       ),
       reasons: Object.freeze({
         "tabs-not-recognized": localizedText("下单类型标签结构", "order type tab structure"),
         "slot-not-found": localizedText("下单类型菜单入口", "order type menu entry"),
-        "option-not-found": localizedText("下单类型菜单选项", "order type menu option"),
-        "limit-tab-not-found": localizedText("限价标签", "Limit tab")
+        "option-not-found": localizedText("下单类型菜单选项", "order type menu option")
       })
     }),
     "taker-mark-price": Object.freeze({
@@ -3710,18 +3709,12 @@
   var ORDER_TYPE_SLOT_LABEL_ATTR = "data-jh-order-type-label";
   var ORDER_TYPE_MENU_ATTR = "data-jh-order-type-menu";
   var ORDER_TYPE_CONDITIONAL_BUTTON_ATTR = "data-jh-order-type-conditional";
-  var ORDER_TYPE_LIMIT_OPTION_ATTR = "data-jh-order-type-limit";
   var LIMIT_TAB_KEY = "LIMIT";
   var CONDITIONAL_TAB_KEY = "CONDITIONAL";
   var NATIVE_TAB_CLASSES = ["bn-tab", "bn-tab__default", "data-font-3"];
-  var NATIVE_OPTION_CLASSES = ["bn-select-option", "icon", "gap-2"];
   function buildOrderTypeTabsCss() {
-    const tabs = `[${ORDER_TYPE_TABS_ATTR}]`;
     const conditionalSlot = `[${ORDER_TYPE_TABS_ATTR}="${CONDITIONAL_TAB_KEY}"] > [${ORDER_TYPE_SLOT_ATTR}]`;
     return `
-    ${tabs} > [role="tab"][data-tab-key="${LIMIT_TAB_KEY}"][aria-selected="false"] {
-      display: none !important;
-    }
     ${conditionalSlot} .bn-select-field {
       color: var(--color-SecondaryText) !important;
     }
@@ -3817,24 +3810,8 @@
     setAttributeIfChanged(button, "aria-pressed", String(active));
     return button;
   }
-  function decorateOrderTypeMenu(menu, { limitLabel, limitSelected, onLimitClick }) {
+  function markOrderTypeMenu(menu) {
     setAttributeIfChanged(menu, ORDER_TYPE_MENU_ATTR, "");
-    let option = menu.querySelector(`:scope > [${ORDER_TYPE_LIMIT_OPTION_ATTR}]`);
-    if (!option) {
-      option = menu.ownerDocument.createElement("div");
-      option.setAttribute(ORDER_TYPE_LIMIT_OPTION_ATTR, "");
-      option.setAttribute("role", "option");
-      option.classList.add(...NATIVE_OPTION_CLASSES);
-      option.textContent = limitLabel;
-      option.addEventListener("click", (event) => {
-        event.stopPropagation();
-        onLimitClick();
-      });
-      menu.prepend(option);
-    }
-    option.classList.toggle("active", limitSelected);
-    setAttributeIfChanged(option, "aria-selected", String(limitSelected));
-    return option;
   }
   function setAttributeIfChanged(element, name, value) {
     if (element.getAttribute(name) !== value) element.setAttribute(name, value);
@@ -8425,7 +8402,6 @@
     const ORDER_TYPE_COPY = Object.freeze({
       conditional: localizedText("条件委托", "Conditional"),
       postOnly: localizedText("只做 Maker", "Post Only"),
-      limit: localizedText("限价", "Limit"),
       conditionalFailed: localizedText("未能切换到条件委托", "Could not switch to Conditional"),
       postOnlyFailed: localizedText("未能切换到只做 Maker", "Could not switch to Post Only")
     });
@@ -10692,17 +10668,6 @@
       invalidateTradeButtonCache();
       return active === true;
     }
-    function selectLimitOrderTypeFromMenu() {
-      const tabList = orderTypeTabList;
-      const slot = tabList?.isConnected ? findOrderTypeMenuSlot(tabList) : null;
-      if (slot) hoverOrderTypeMenuSlot(slot, false);
-      const limitTab = tabList?.isConnected ? findOrderTypeTab(tabList, "LIMIT") : null;
-      if (!limitTab) {
-        reportOrderTypeMenuBreak("limit-tab-not-found");
-        return;
-      }
-      limitTab.click();
-    }
     function reportOrderTypeSwitch(selected, failureText) {
       if (!selected) setLadderStatus(failureText);
     }
@@ -10725,16 +10690,12 @@
       event.stopPropagation();
       void ensurePostOnlyOrderType().then((selected) => reportOrderTypeSwitch(selected, ORDER_TYPE_COPY.postOnlyFailed));
     }
-    async function decorateOpenOrderTypeMenu(slot) {
+    async function markOpenOrderTypeMenu(slot) {
       const deadline = Date.now() + ORDER_TYPE_MENU_TIMEOUT_MS;
       while (slot.isConnected) {
         const menu = findOrderTypeMenu(slot);
         if (menu && isVisibleElement(menu)) {
-          decorateOrderTypeMenu(menu, {
-            limitLabel: ui(ORDER_TYPE_COPY.limit),
-            limitSelected: getCurrentOrderType() === "LIMIT",
-            onLimitClick: selectLimitOrderTypeFromMenu
-          });
+          markOrderTypeMenu(menu);
           return;
         }
         if (Date.now() >= deadline) return;
@@ -10744,7 +10705,7 @@
     function handleOrderTypeSlotHover(event) {
       const slot = event.target.closest?.(`[${ORDER_TYPE_SLOT_ATTR}]`);
       if (!slot || orderTypeMenuDecoration) return;
-      orderTypeMenuDecoration = decorateOpenOrderTypeMenu(slot).finally(() => {
+      orderTypeMenuDecoration = markOpenOrderTypeMenu(slot).finally(() => {
         orderTypeMenuDecoration = null;
       });
     }

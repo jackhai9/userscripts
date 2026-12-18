@@ -243,14 +243,13 @@ const DEPENDENCY_AREAS = Object.freeze({
   'order-type-menu': Object.freeze({
     label: localizedText('下单类型切换', 'Order type switching'),
     consequence: localizedText(
-      '下单框停在条件委托等类型时，阶梯无法切回只做 Maker 而不会启动，「条件委托」按钮和菜单里的「限价」也可能失效；请手动选择下单类型',
-      'while the form is on Conditional or another menu type, ladders cannot return to Post Only and do not start, and the "Conditional" button and the menu\'s "Limit" may not work; choose the order type by hand',
+      '下单框停在条件委托等类型时，阶梯无法切回只做 Maker 而不会启动，「条件委托」按钮也可能失效；请手动选择下单类型',
+      'while the form is on Conditional or another menu type, ladders cannot return to Post Only and do not start, and the "Conditional" button may not work; choose the order type by hand',
     ),
     reasons: Object.freeze({
       'tabs-not-recognized': localizedText('下单类型标签结构', 'order type tab structure'),
       'slot-not-found': localizedText('下单类型菜单入口', 'order type menu entry'),
       'option-not-found': localizedText('下单类型菜单选项', 'order type menu option'),
-      'limit-tab-not-found': localizedText('限价标签', 'Limit tab'),
     }),
   }),
   'taker-mark-price': Object.freeze({

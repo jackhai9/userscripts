@@ -676,8 +676,9 @@ again. The stored quantity multipliers and the direction are unchanged.
 
 ## Order Type Tabs
 
-The user's layout is `条件委托 | 市价 | 只做 Maker ▾`, with `限价` moved into the menu
-(`dom/order-type-tabs.js`). Binance's order form has `LIMIT` and `MARKET` tabs and one
+The user's layout is four fixed entries, `限价 | 条件委托 | 市价 | 只做 Maker ▾`
+(2.7.314; 2.7.313 hid Limit in the menu, which made the row change between three and
+four entries) (`dom/order-type-tabs.js`). Binance's order form has `LIMIT` and `MARKET` tabs and one
 slot tab whose menu picks Conditional, Trailing Stop, Post Only, TWAP or Scaled; the slot
 shows the type last picked there and carries its `data-tab-key`. So once a conditional
 order was placed, Binance shows no Post Only tab. The menu opens on hover only (React
@@ -689,13 +690,11 @@ about 50 ms and Binance closes the menu. The menu opens on a Binance timer: two 
 seconds in a visible tab, 2.5 s and 14 s in a hidden one, where Chrome throttles timers;
 picking worked in both. The wait is ten seconds. Verified on 2026-12-18.
 
-- The script hides the `LIMIT` tab unless it is selected and inserts a `条件委托` button
-  (Binance's own tab classes, not `role="tab"`, so account-order tab searches ignore it)
-  before `MARKET`. It picks Conditional in the menu.
+- The script inserts a `条件委托` button (Binance's own tab classes, not `role="tab"`, so
+  account-order tab searches ignore it) between `LIMIT` and `MARKET`. It picks Conditional
+  in the menu, which no longer offers it; every other menu option stays native.
 - While Conditional is selected, the slot reads `只做 Maker` in the inactive color and a
   click on it picks Post Only in the menu instead of reselecting Conditional.
-- On every open the menu gets a `限价` option first, which clicks the hidden `LIMIT` tab,
-  and hides its own Conditional option. A selected `LIMIT` tab shows in place.
 - Ladders that need Post Only pick it in the menu when no Post Only tab is visible.
 - An orderbook click outside Limit and Post Only places nothing and reports
   `单击下单未执行：请先切到只做 Maker 或限价`; in another type it would fill that form, for
@@ -703,7 +702,7 @@ picking worked in both. The wait is ten seconds. Verified on 2026-12-18.
   discard a conditional draft.
 - A Market tab outside a tab list, or a list without Limit or the slot, still unrecognized
   three seconds later raises the `order-type-menu` dependency alert, so one partial React
-  render does not. A slot, menu option or Limit tab not found when switching raises it at
+  render does not. A slot or menu option not found when switching raises it at
   once; the ladder then stops with `只做 Maker 未生效`. Each reason is reported once. A menu
   that does not open in time only fails that switch: it is a slow page, not a changed
   dependency.
@@ -1289,7 +1288,7 @@ Run manual checks when behavior touches trading flow, DOM selectors, account ord
 
 - switch symbol, then immediately click an orderbook price
 - test both `LIMIT` and `MARKET`
-- check the order type row reads `条件委托 | 市价 | 只做 Maker`; click `条件委托`, then the slot, and verify each click switches once; pick `限价` from the menu and verify it shows selected; with the form left on Conditional, run a ladder and verify it switches to Post Only; click the orderbook on Conditional and verify nothing is placed
+- check the order type row always reads `限价 | 条件委托 | 市价 | 只做 Maker`, whichever is selected, and the menu offers no `条件委托`; click `条件委托`, then the slot, and verify each click switches once; with the form left on Conditional, run a ladder and verify it switches to Post Only; click the orderbook on Conditional and verify nothing is placed
 - test open and close modes
 - verify rules-not-ready refuses to order
 - verify orderbook precision recommendation comes from latest-trade price movement, not from the current orderbook display precision
