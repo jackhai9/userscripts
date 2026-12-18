@@ -5,17 +5,17 @@ import { loadFixtureDom, isVisibleElement } from '../../helpers/dom.js';
 import { captureThrownError } from '../../helpers/orderbook-migration-errors.js';
 import { createAnimationFrameBoundary } from '../../helpers/orderbook-migration-frames.js';
 import {
-  calculateFloatingPanelLayout,
   collectTradeButtonsFromScopes,
   createTradeInputResolver,
   findActiveTradeInputs,
   findCurrentLeverageButtonFromScopes,
+  findFlexLayoutOrderFormBox,
   findTradeFormRoot,
   findTradePanelInsertionPoint,
   isTradeActionButton,
   isTradeModeTab,
   parseLeverageButtonText,
-  placeTradePanelSpacer,
+  placeTradePanel,
   readTradeAvailableBalance,
   waitForTradeActionButtonFrameState,
   waitForTradeFormFrameState,
@@ -38,20 +38,33 @@ for (const { label, html } of [
     const { window } = loadFixtureDom(`<section>${html}</section>`);
 
     // When the balance adapter reads the actual native DOM
-    const balance = readTradeAvailableBalance(window.document.querySelector('section'), { isVisibleElement });
+    const balance = readTradeAvailableBalance(window.document.querySelector('section'), { panelId, isVisibleElement });
 
     // Then incomplete or hidden balance evidence remains unresolved
     assert.equal(balance, null);
   });
 }
 
+test('user reads the native available balance while the panel inside the form shows its own label', () => {
+  // Given the trade form holds the native balance and, in the panel, a row with the same label
+  const { window } = loadFixtureDom(`<section>
+    <div id="${panelId}"><div><span>Avbl</span><span>9 USDT</span></div></div>
+    <div><span>Avbl</span><span>1.5 USDT</span></div></section>`);
+
+  // When the balance adapter reads the form
+  const balance = readTradeAvailableBalance(window.document.querySelector('section'), { panelId, isVisibleElement });
+
+  // Then only the native row counts
+  assert.deepEqual(balance, { amount: '1.5', asset: 'USDT' });
+});
+
 test('user leaves trade discovery unavailable when its DOM dependencies are missing', () => {
   // Given the native form exists but one required discovery dependency is unavailable
   const { window } = loadFixtureDom(fixture);
 
   // When public adapters receive an absent root or visibility predicate
-  const missingBalanceRoot = readTradeAvailableBalance(null, { isVisibleElement });
-  const missingBalanceVisibility = readTradeAvailableBalance(window.document, { isVisibleElement: null });
+  const missingBalanceRoot = readTradeAvailableBalance(null, { panelId, isVisibleElement });
+  const missingBalanceVisibility = readTradeAvailableBalance(window.document, { panelId, isVisibleElement: null });
   const missingInputsRoot = findActiveTradeInputs(null, { panelId, isVisibleElement });
   const missingInputsVisibility = findActiveTradeInputs(window.document, { panelId, isVisibleElement: null });
   const resolverError = captureThrownError(() => createTradeInputResolver(null, { panelId, isVisibleElement }));
@@ -153,57 +166,81 @@ for (const { label, mutate } of [
   });
 }
 
-test('user keeps a correctly placed panel spacer without another DOM insertion', () => {
-  // Given the spacer already occupies the verified location before the native mode row
+test('user keeps a correctly placed panel without another DOM insertion', () => {
+  // Given the panel already occupies the verified location before the native mode row
   const { window } = loadFixtureDom(fixture);
   const insertionPoint = findTradePanelInsertionPoint(window.document);
-  const spacer = window.document.createElement('div');
-  insertionPoint.parent.insertBefore(spacer, insertionPoint.before);
+  const panel = window.document.createElement('div');
+  insertionPoint.parent.insertBefore(panel, insertionPoint.before);
   const observer = new window.MutationObserver(() => {});
   observer.observe(insertionPoint.parent, { childList: true });
 
-  // When stable rendering places the same spacer again
-  const placed = placeTradePanelSpacer(spacer, insertionPoint);
+  // When stable rendering places the same panel again
+  const placed = placeTradePanel(panel, insertionPoint);
   const mutations = observer.takeRecords();
   observer.disconnect();
 
-  // Then placement succeeds without detaching or reinserting the spacer
+  // Then placement succeeds without detaching or reinserting the panel
   assert.equal(placed, true);
-  assert.equal(spacer.nextElementSibling, insertionPoint.before);
+  assert.equal(panel.nextElementSibling, insertionPoint.before);
   assert.deepEqual(mutations, []);
 });
 
-test('user rejects a stale panel insertion point and missing spacer inputs', () => {
+test('user rejects a stale panel insertion point and missing panel inputs', () => {
   // Given React moved the target mode row away from its previously resolved header
   const { window } = loadFixtureDom(fixture);
   const insertionPoint = findTradePanelInsertionPoint(window.document);
-  const spacer = window.document.createElement('div');
+  const panel = window.document.createElement('div');
   window.document.querySelector('.order-entry').append(insertionPoint.before);
 
-  // When the spacer adapter receives stale or incomplete placement inputs
-  const stale = placeTradePanelSpacer(spacer, insertionPoint);
-  const missingPoint = placeTradePanelSpacer(spacer, null);
-  const missingSpacer = placeTradePanelSpacer(null, insertionPoint);
+  // When the placement adapter receives stale or incomplete placement inputs
+  const stale = placeTradePanel(panel, insertionPoint);
+  const missingPoint = placeTradePanel(panel, null);
+  const missingPanel = placeTradePanel(null, insertionPoint);
 
-  // Then no unverified placement moves the spacer into the page
+  // Then no unverified placement moves the panel into the page
   assert.equal(stale, false);
   assert.equal(missingPoint, false);
-  assert.equal(missingSpacer, false);
-  assert.equal(spacer.isConnected, false);
+  assert.equal(missingPanel, false);
+  assert.equal(panel.isConnected, false);
 });
 
-test('user keeps floating panel geometry inside a narrow viewport and rounds fractional anchors', () => {
-  // Given anchors sit beyond a narrow viewport and at fractional positions in a larger one
-  const narrow = { anchorRect: { left: -20, top: 800, width: 200, height: 24 }, panelHeight: 100, viewportWidth: 250, viewportHeight: 300 };
-  const fractional = { anchorRect: { left: 12.4, top: 5.5, width: 300.6, height: 24 }, panelHeight: 0, viewportWidth: 1000, viewportHeight: 700 };
+const flexLayoutSidebar = `<div class="flexlayout__layout"></div>
+  <div id="sidebar" style="display:flex;flex-direction:column">
+    <div id="form-box" style="height:730px;max-height:730px">
+      <div style="grid-area: orderform;"><div id="form">Form</div></div>
+    </div>
+    <div id="account">Account</div>
+  </div>`;
 
-  // When the floating layout uses the current viewport constraints
-  const narrowLayout = calculateFloatingPanelLayout(narrow);
-  const fractionalLayout = calculateFloatingPanelLayout(fractional);
+test('user gets the FlexLayout sidebar box around the order form, and nothing on the grid page', () => {
+  // Given a FlexLayout page, a grid page whose form is an item of the page grid, and a FlexLayout page
+  // where two order forms make the box ambiguous
+  const flex = loadFixtureDom(flexLayoutSidebar).window.document;
+  const grid = loadFixtureDom(`<div style="display:grid;grid-template:'orderform' 1fr / 1fr">
+    <div style="grid-area: orderform;"><div>Form</div></div></div>`).window.document;
+  const ambiguous = loadFixtureDom(`${flexLayoutSidebar}<div><div style="grid-area: orderform;"></div></div>`).window.document;
 
-  // Then margins, available width, minimum height, and pixel rounding remain concrete
-  assert.deepEqual(narrowLayout, { width: 234, left: 8, top: 192 });
-  assert.deepEqual(fractionalLayout, { width: 301, left: 12, top: 8 });
+  // When the order form box is resolved on each page
+  const results = [flex, grid, ambiguous].map(findFlexLayoutOrderFormBox);
+
+  // Then only the single FlexLayout sidebar box is returned
+  assert.equal(results[0].layout, 'flex');
+  assert.equal(results[0].box.id, 'form-box');
+  assert.deepEqual(results[1], { layout: 'grid' });
+  assert.deepEqual(results[2], { layout: 'flex', box: null });
+});
+
+test('user gets no FlexLayout order form box when the order form is an item of a grid container', () => {
+  // Given a FlexLayout page whose order form element sits directly in a grid container
+  const { document } = loadFixtureDom(`<div class="flexlayout__layout"></div>
+    <div style="display:grid"><div style="grid-area: orderform;"></div></div>`).window;
+
+  // When the order form box is resolved
+  const result = findFlexLayoutOrderFormBox(document);
+
+  // Then the grid container is not treated as the capped sidebar box
+  assert.deepEqual(result, { layout: 'flex', box: null });
 });
 
 test('user receives current trade form state before requiring mutation observation', async () => {

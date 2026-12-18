@@ -68,7 +68,7 @@ run establishes the aggregate coverage target.
   acknowledged quantities are 0.66, 0.66, and 0.68.
 - **Row 22 — scan and geometry boundaries:** three actual watchdog cycles
   perform zero book scans, zero book geometry reads, and zero panel mutations.
-  The panel and spacer each retain one necessary layout read per cycle.
+  The panel sits in the form's flow and needs no layout read per cycle.
 - **Row 53 — immediate close-quantity observation:** native mode and button
   state settle first. A later native class mutation starts the generic
   debounce; quantity publication follows after 16 ms. The next frame updates
@@ -108,7 +108,7 @@ behavior. No partial replacement remains in this map.
 | 21 | bapi headers wake leverage checks without startup or 500ms polling sleeps | `user wakes a pending leverage check when native headers arrive after 1000 milliseconds` ([Account lifecycle]) and the 5,500 ms variant. |
 | 22 | stable panel renders avoid repeated orderbook scans and layout writes | `user keeps stable watchdog refreshes independent of orderbook size and limits panel layout checks` ([Entry wiring]); `user keeps an unchanged panel free of DOM writes during repeated stable renders` ([Panel]). |
 | 23 | dynamic panel text keeps fixed single-line slots | `user receives fixed single-line layout slots for dynamic text and actions` ([Source]); `user sees the fixed panel layout in open mode` ([Visual]). |
-| 24 | floating panel stays below Binance native portal overlays | `user receives a floating panel below the native Binance portal layer` ([Source]). |
+| 24 | panel stays below Binance native portal overlays | `user sees the panel covered by a native Binance …` ([Visual]); since 2.7.319 the panel is in the form's flow with no stacking level of its own. |
 | 25 | panel keeps controls in cohesive ordered semantic groups | `user receives semantic panel groups and multiplier controls in the declared visual order` ([Source]). |
 | 26 | multiplier row reads as a labeled value followed by decrement and increment controls | `user receives semantic panel groups and multiplier controls in the declared visual order` ([Source]); `user decrements a multiplier only to one and repeated presses retain a single field identity` ([Panel]). |
 | 27 | multiplier clicks use non-blocking local feedback without writing business status | `user increases the quantity multiplier with local feedback and unchanged operation status` ([Controls]). |

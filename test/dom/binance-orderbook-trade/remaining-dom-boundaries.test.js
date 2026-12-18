@@ -14,6 +14,7 @@ import {
   createTradeInputResolver,
   createTradeInputStateReader,
   findActiveTradeInputs,
+  isPanelMutation,
   isScriptOwnedTradeInputRecoveryState,
   mutationTouchesCloseQuantity,
 } from '../../../src/binance-orderbook-trade/dom/trade-form.js';
@@ -355,6 +356,28 @@ test('user recognizes a native quantity text mutation and discards its detached 
   // Then stale or absent evidence cannot confirm a new close snapshot.
   assert.equal(mutationTouchesCloseQuantity(records[0]), false);
   assert.equal(mutationTouchesCloseQuantity(null), false);
+});
+
+test('user page treats the panel entering the form and rebuilding itself as its own mutations only', t => {
+  // Given a real observer watches the native form that holds the panel's insertion point.
+  const { document } = openForm(t);
+  const form = document.querySelector('#native-form');
+  const observer = new document.defaultView.MutationObserver(() => {});
+  observer.observe(form, { subtree: true, childList: true, characterData: true, attributes: true });
+  const panel = document.createElement('div');
+  panel.id = 'owned-panel';
+
+  // When the panel is inserted, rebuilds a group with buttons, updates its text, and a native row arrives.
+  form.prepend(panel);
+  panel.innerHTML = '<div><button>开多</button><span>空闲</span></div>';
+  panel.querySelector('span').firstChild.data = '已提交';
+  panel.querySelector('button').setAttribute('aria-checked', 'true');
+  form.append(document.createElement('section'));
+  const records = observer.takeRecords();
+  observer.disconnect();
+
+  // Then only the native row counts as a form change.
+  assert.deepEqual(records.map(record => isPanelMutation(record, 'owned-panel')), [true, true, true, true, false]);
 });
 
 test('user waits for a coherent replacement form after the previous owner disconnects', t => {

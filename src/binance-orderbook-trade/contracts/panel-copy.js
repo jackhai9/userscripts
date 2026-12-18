@@ -263,6 +263,16 @@ const DEPENDENCY_AREAS = Object.freeze({
       'page-header': localizedText('顶部导航栏结构', 'page header structure'),
     }),
   }),
+  'order-form-height': Object.freeze({
+    label: localizedText('下单区高度', 'Order form height'),
+    consequence: localizedText(
+      '下单区仍限高 730px，下半部分需要在下单区内滚动才能看到',
+      'the order form stays capped at 730px; scroll inside it to reach its lower part',
+    ),
+    reasons: Object.freeze({
+      'form-box': localizedText('下单区外框结构', 'order form box structure'),
+    }),
+  }),
   'order-type-menu': Object.freeze({
     label: localizedText('下单类型切换', 'Order type switching'),
     consequence: localizedText(

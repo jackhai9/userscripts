@@ -5,7 +5,6 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 
 import {
-  calculateFloatingPanelLayout,
   createBoundedInputWriter,
   createTradeInputResolver,
   createTradeInputStateReader,
@@ -16,7 +15,7 @@ import {
   isTradeModeTab,
   mutationTouchesCloseQuantity,
   parseTradeModeLabel,
-  placeTradePanelSpacer,
+  placeTradePanel,
   readTradeAvailableBalance,
   waitForTradeActionButtonFrameState,
   waitForTradeFormFrameState,
@@ -126,6 +125,7 @@ for (const [scenarioIndex, label] of (['可用', 'Avbl']).entries()) {
 
     // When the real adapter handles this fixture
     const observed = readTradeAvailableBalance(document.querySelector('#trade-form'), {
+        panelId: 'jh-binance-close-qty-multiplier-panel',
         isVisibleElement: () => true,
       });
 
@@ -149,6 +149,7 @@ test("user rejects missing, malformed, or ambiguous available-balance contracts"
 
   // When the trade form state is read or synchronized
   const observed = readTradeAvailableBalance(dom.window.document.querySelector('#trade-form'), {
+      panelId: 'jh-binance-close-qty-multiplier-panel',
       isVisibleElement: () => true,
     });
 
@@ -165,6 +166,7 @@ for (const [scenarioIndex, asset] of (['龙虾', '币安人生', '4', '1INCH', '
     const dom = loadFixtureDom(`<section><div><span>可用</span><span>1,234.50 ${asset}</span></div></section>`);
     // When the real adapter handles this fixture
     const observed = readTradeAvailableBalance(dom.window.document.querySelector('section'), {
+      panelId: 'jh-binance-close-qty-multiplier-panel',
       isVisibleElement: () => true,
     });
 
@@ -173,72 +175,25 @@ for (const [scenarioIndex, asset] of (['龙虾', '币安人生', '4', '1INCH', '
   });
 }
 
-test("user sees that panel spacer is restored before native trade mode after a rerender moves it", () => {
+test("user sees that the panel is restored before native trade mode after a rerender moves it", () => {
   // Given the current trade fields and requested values are available
   const dom = loadFixtureDom(fixture);
   const { document } = dom.window;
-  const spacer = document.createElement('div');
-  spacer.id = 'jh-binance-close-qty-multiplier-spacer';
+  const panel = document.createElement('div');
+  panel.id = 'jh-binance-close-qty-multiplier-panel';
   // When the trade form state is read or synchronized
   const insertionPoint = findTradePanelInsertionPoint(document);
 
-  // Then sees that panel spacer is restored before native trade mode after a rerender moves it
-  assert.equal(placeTradePanelSpacer(spacer, insertionPoint), true);
-  assert.equal(spacer.nextElementSibling, insertionPoint.before);
+  // Then sees that the panel is restored before native trade mode after a rerender moves it
+  assert.equal(placeTradePanel(panel, insertionPoint), true);
+  assert.equal(panel.nextElementSibling, insertionPoint.before);
 
-  document.querySelector('.order-entry').appendChild(spacer);
-  assert.notEqual(spacer.nextElementSibling, insertionPoint.before);
+  document.querySelector('.order-entry').appendChild(panel);
+  assert.notEqual(panel.nextElementSibling, insertionPoint.before);
 
-  assert.equal(placeTradePanelSpacer(spacer, findTradePanelInsertionPoint(document)), true);
-  assert.equal(spacer.parentElement, insertionPoint.parent);
-  assert.equal(spacer.nextElementSibling, insertionPoint.before);
-});
-
-test("user sees that floating panel layout follows anchor movement without changing its size contract", () => {
-  // Given the current trade fields and requested values are available
-  const base = {
-    panelHeight: 466,
-    viewportWidth: 1684,
-    viewportHeight: 900,
-  };
-
-  // When the trade form state is read or synchronized
-  const observed = calculateFloatingPanelLayout({
-      ...base,
-      anchorRect: { left: 1430, top: 112, width: 241, height: 478 },
-    });
-
-  // Then sees that floating panel layout follows anchor movement without changing its size contract
-  assert.deepEqual(
-    observed,
-    { width: 280, left: 1396, top: 112 },
-  );
-  assert.deepEqual(
-    calculateFloatingPanelLayout({
-      ...base,
-      anchorRect: { left: 1430, top: 45, width: 241, height: 478 },
-    }),
-    { width: 280, left: 1396, top: 45 },
-  );
-});
-
-test("user sees that floating panel layout rejects a hidden anchor", () => {
-  // Given the current trade fields and requested values are available
-  const scenarioInputs = [{
-      anchorRect: { left: 0, top: 0, width: 0, height: 0 },
-      panelHeight: 466,
-      viewportWidth: 1684,
-      viewportHeight: 900,
-    }];
-
-  // When the trade form state is read or synchronized
-  const observed = calculateFloatingPanelLayout(...scenarioInputs);
-
-  // Then sees that floating panel layout rejects a hidden anchor
-  assert.equal(
-    observed,
-    null,
-  );
+  assert.equal(placeTradePanel(panel, findTradePanelInsertionPoint(document)), true);
+  assert.equal(panel.parentElement, insertionPoint.parent);
+  assert.equal(panel.nextElementSibling, insertionPoint.before);
 });
 
 test("user sees that trade form mutation wait resolves as soon as the requested state is selected", async () => {

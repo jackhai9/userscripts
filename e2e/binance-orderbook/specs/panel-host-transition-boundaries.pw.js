@@ -13,7 +13,6 @@ import {
 } from '../helpers/depth-profile-fixture.js';
 
 const PANEL = '#jh-binance-close-qty-multiplier-panel';
-const SPACER = '#jh-binance-close-qty-multiplier-spacer';
 const INPUT = '#jh-binance-close-qty-multiplier-input';
 const DEPTH_KEY = 'jh_binance_depth_profile_enabled_v1';
 
@@ -31,13 +30,11 @@ async function expectNoFinancialActions(page) {
   ].includes(event.type))).toEqual([]);
 }
 
-/** Track native observer ownership without replacing mutation or layout delivery. */
+/** Track document-wide placement observers without replacing mutation delivery. */
 async function observePlacementResources(page) {
   await page.evaluate(() => {
     const structural = new Set();
-    const sizes = new Set();
     const NativeMutationObserver = window.MutationObserver;
-    const NativeResizeObserver = window.ResizeObserver;
     window.MutationObserver = class extends NativeMutationObserver {
       observe(target, options) {
         super.observe(target, options);
@@ -45,15 +42,27 @@ async function observePlacementResources(page) {
       }
       disconnect() { super.disconnect(); structural.delete(this); }
     };
-    window.ResizeObserver = class extends NativeResizeObserver {
-      observe(target, options) {
-        super.observe(target, options);
-        if (target.id === 'jh-binance-close-qty-multiplier-spacer') sizes.add(this);
-      }
-      disconnect() { super.disconnect(); sizes.delete(this); }
-    };
-    window.__PLACEMENT_RESOURCES__ = () => ({ structural: structural.size, sizes: sizes.size });
+    window.__PLACEMENT_RESOURCES__ = () => ({ structural: structural.size });
   });
+}
+
+/** Whether the panel sits in the native trade header directly before the mode row. */
+function panelIsInForm(page) {
+  return page.evaluate(() => {
+    const panel = document.querySelector('#jh-binance-close-qty-multiplier-panel');
+    return panel?.parentElement?.matches('#trade-form .trade-header')
+      && panel.nextElementSibling?.matches('.trade-mode-row');
+  });
+}
+
+/** Takes the native trade tabs out of the page, then lets the five-second watchdog render. */
+async function detachTradeTabs(page) {
+  await page.evaluate(() => {
+    const node = document.querySelector('#position-direction');
+    window.__DETACHED_TRADE_ANCHOR__ = { node, parent: node.parentElement, next: node.nextSibling };
+    node.remove();
+  });
+  await page.clock.runFor(5000);
 }
 
 async function publishDepthPreference(page, value) {
@@ -64,7 +73,7 @@ async function publishDepthPreference(page, value) {
   }, { key: DEPTH_KEY, value });
 }
 
-test('user sees the panel when the native form first mounts without waiting for the route watchdog', async ({ page }) => {
+test('user sees the panel in the native form when it first mounts without waiting for the route watchdog', async ({ page }) => {
   // Given the native form finishes initialization but has not committed its page placement.
   await installScenarioClock(page);
   const scenario = createCancelScenario({ positions: POSITION_SETS.current, ui: { tradeMode: 'CLOSE' } });
@@ -79,8 +88,7 @@ test('user sees the panel when the native form first mounts without waiting for 
     async afterNavigation() {
       await pauseScenarioClock(page);
       await page.clock.runFor(1000);
-      await expect(page.locator(PANEL)).toHaveCSS('visibility', 'hidden');
-      await expect(page.locator(SPACER)).toHaveCount(0);
+      await expect(page.locator(PANEL)).toBeHidden();
 
       // When native rendering commits the form without a synthetic resize or route event.
       await page.evaluate(() => {
@@ -90,9 +98,9 @@ test('user sees the panel when the native form first mounts without waiting for 
       });
       await page.clock.runFor(100);
 
-      // Then the real installer displays one usable panel before the five-second watchdog.
-      await expect(page.locator(PANEL)).toHaveCSS('visibility', 'visible');
-      await expect(page.locator(SPACER)).toHaveCount(1);
+      // Then the real installer shows one usable panel inside the form before the five-second watchdog.
+      await expect(page.locator(PANEL)).toBeVisible();
+      expect(await panelIsInForm(page)).toBe(true);
       await expect(page.locator(INPUT)).toHaveValue('1');
       await expectNoFinancialActions(page);
       await page.clock.resume();
@@ -122,7 +130,7 @@ test('user immediately regains an existing hidden panel when returning to the fo
     async afterNavigation() {
       await pauseScenarioClock(page);
       await page.clock.runFor(1000);
-      await expect(page.locator(PANEL)).toHaveCSS('visibility', 'hidden');
+      await expect(page.locator(PANEL)).toBeHidden();
 
       // When the native form commits in the background and the user returns to the foreground.
       await page.evaluate(() => {
@@ -134,9 +142,9 @@ test('user immediately regains an existing hidden panel when returning to the fo
       });
       await page.clock.runFor(100);
 
-      // Then the existing panel is usable without another five-second watchdog cycle.
-      await expect(page.locator(PANEL)).toHaveCSS('visibility', 'visible');
-      await expect(page.locator(SPACER)).toHaveCount(1);
+      // Then the existing panel is usable in the form without another five-second watchdog cycle.
+      await expect(page.locator(PANEL)).toBeVisible();
+      expect(await panelIsInForm(page)).toBe(true);
       await expectNoFinancialActions(page);
       await page.clock.resume();
     },
@@ -147,30 +155,21 @@ test('user immediately regains an existing hidden panel when returning to the fo
 });
 
 test('user keeps the panel hidden until the native form restores its missing placement anchor', async ({ page }) => {
-  // Given the rendered panel retains a user multiplier beside the native trade tabs.
+  // Given the rendered panel retains a user multiplier in the native form.
   const host = await openReadyPanel(page);
   await page.locator(INPUT).fill('4');
   await page.locator(INPUT).blur();
   const panel = await page.locator(PANEL).elementHandle();
 
-  // When native reconciliation detaches the trade tabs before a window resize.
-  await page.evaluate(() => {
-    const node = document.querySelector('#position-direction');
-    window.__DETACHED_TRADE_ANCHOR__ = { node, parent: node.parentElement, next: node.nextSibling };
-    node.remove();
-    window.dispatchEvent(new Event('resize'));
-  });
-  await page.clock.runFor(100);
-  await page.evaluate(() => window.dispatchEvent(new Event('resize')));
-  await page.clock.runFor(100);
+  // When native reconciliation detaches the trade tabs and the watchdog renders.
+  await detachTradeTabs(page);
 
-  // Then the spacer is removed and the existing panel cannot intercept pointer events without an anchor.
-  await expect(page.locator(SPACER)).toHaveCount(0);
-  await expect(page.locator(PANEL)).toHaveCSS('visibility', 'hidden');
-  await expect(page.locator(PANEL)).toHaveCSS('pointer-events', 'none');
-  expect(await panel.evaluate(node => node === document.querySelector('#jh-binance-close-qty-multiplier-panel'))).toBe(true);
+  // Then the same panel is parked hidden outside the form.
+  await expect(page.locator(PANEL)).toBeHidden();
+  expect(await panel.evaluate(node => node.parentElement === document.body
+    && node === document.querySelector('#jh-binance-close-qty-multiplier-panel'))).toBe(true);
 
-  // When the same native tabs mount again without a window resize.
+  // When the same native tabs mount again.
   await page.evaluate(() => {
     const { node, parent, next } = window.__DETACHED_TRADE_ANCHOR__;
     parent.insertBefore(node, next);
@@ -178,10 +177,9 @@ test('user keeps the panel hidden until the native form restores its missing pla
   });
   await page.clock.runFor(100);
 
-  // Then one anchored panel restores the user's setting and its pointer interaction.
+  // Then the one panel is back in the form with the user's setting.
   await expect(page.locator(PANEL)).toBeVisible();
-  await expect(page.locator(PANEL)).toHaveCSS('pointer-events', 'auto');
-  await expect(page.locator(SPACER)).toHaveCount(1);
+  expect(await panelIsInForm(page)).toBe(true);
   await expect(page.locator(INPUT)).toHaveValue('4');
   expect(await panel.evaluate(node => node === document.querySelector('#jh-binance-close-qty-multiplier-panel'))).toBe(true);
   await panel.dispose();
@@ -189,123 +187,185 @@ test('user keeps the panel hidden until the native form restores its missing pla
   expect(host.errors).toEqual([]);
 });
 
-test('user cannot interact with the floating panel while its native form has no visible layout area', async ({ page }) => {
-  // Given the native order form provides the panel's measured placement rectangle.
+test('user sees the panel hide and return with its native form without placement work', async ({ page }) => {
+  // Given the panel is placed in the native order form.
   const host = await openReadyPanel(page);
   await observePlacementResources(page);
 
   // When the native page hides its form column during a layout transition.
   await page.locator('#trade-form').evaluate(node => { node.style.display = 'none'; });
-  await page.evaluate(() => window.dispatchEvent(new Event('resize')));
-  await page.clock.runFor(100);
-
-  // Then the zero-area anchor keeps the overlay hidden and unable to receive pointer events.
-  await expect(page.locator(PANEL)).toHaveCSS('visibility', 'hidden');
-  await expect(page.locator(PANEL)).toHaveCSS('pointer-events', 'none');
-  expect(await page.locator(SPACER).evaluate(node => {
-    const { width, height } = node.getBoundingClientRect();
-    return { width, height };
-  })).toEqual({ width: 0, height: 0 });
-  expect(await page.evaluate(() => window.__PLACEMENT_RESOURCES__())).toEqual({ structural: 1, sizes: 1 });
-
-  // When several frames pass with the same zero-area native layout.
   await page.evaluate(() => {
     const records = [];
     const observer = new MutationObserver(batch => records.push(...batch));
-    for (const selector of ['#jh-binance-close-qty-multiplier-panel', '#jh-binance-close-qty-multiplier-spacer']) {
-      observer.observe(document.querySelector(selector), { subtree: true, childList: true, characterData: true, attributes: true });
-    }
-    window.__ZERO_AREA_MUTATIONS__ = { observer, records };
+    observer.observe(document.querySelector('#jh-binance-close-qty-multiplier-panel'),
+      { subtree: true, childList: true, characterData: true, attributes: true });
+    window.__HIDDEN_FORM_MUTATIONS__ = { observer, records };
   });
   await page.clock.runFor(200);
 
-  // Then script-owned rendering has settled instead of feeding its own observer indefinitely.
+  // Then the panel is hidden with its form, and neither waits on the document nor rewrites itself.
+  await expect(page.locator(PANEL)).toBeHidden();
+  expect(await page.evaluate(() => window.__PLACEMENT_RESOURCES__())).toEqual({ structural: 0 });
   expect(await page.evaluate(() => {
-    const { observer, records } = window.__ZERO_AREA_MUTATIONS__;
+    const { observer, records } = window.__HIDDEN_FORM_MUTATIONS__;
     records.push(...observer.takeRecords());
     observer.disconnect();
-    delete window.__ZERO_AREA_MUTATIONS__;
+    delete window.__HIDDEN_FORM_MUTATIONS__;
     return records.map(record => ({ type: record.type, attribute: record.attributeName }));
   })).toEqual([]);
 
-  // When the native form becomes visible again without a window resize.
+  // When the native form becomes visible again.
   await page.locator('#trade-form').evaluate(node => node.style.removeProperty('display'));
-  // Size notifications follow real rendering, not the paused clock; the userscript's earlier
-  // observer is notified no later than this one, so its frame request exists before time advances.
-  await page.locator(SPACER).evaluate(spacer => new Promise(resolve => {
-    const observer = new ResizeObserver(entries => {
-      if (!entries.some(({ contentRect }) => contentRect.width > 0 && contentRect.height > 0)) return;
-      observer.disconnect();
-      resolve();
-    });
-    observer.observe(spacer);
-  }));
-  await page.clock.runFor(100);
 
-  // Then the panel becomes available at the restored native anchor without a new action.
+  // Then the panel is available in the form without a new render.
   await expect(page.locator(PANEL)).toBeVisible();
-  await expect(page.locator(PANEL)).toHaveCSS('pointer-events', 'auto');
+  expect(await panelIsInForm(page)).toBe(true);
   await expect(page.locator(INPUT)).toHaveValue('1');
-  expect(await page.evaluate(() => window.__PLACEMENT_RESOURCES__())).toEqual({ structural: 0, sizes: 0 });
   await expectNoFinancialActions(page);
   expect(host.errors).toEqual([]);
 });
 
 for (const transition of ['hidden', 'route exit', 'pagehide']) {
   test(`user releases pending placement observers on ${transition}`, async ({ page }) => {
-    // Given the panel is waiting for a native form with no layout area.
+    // Given the panel is waiting for native trade tabs that left the form.
     const host = await openReadyPanel(page, createCancelScenario({
       positions: POSITION_SETS.current, ui: { tradeMode: 'CLOSE' },
     }));
     await installSimulatedVisibility(page);
     await observePlacementResources(page);
-    await page.locator('#trade-form').evaluate(node => { node.style.display = 'none'; });
-    await page.evaluate(() => window.dispatchEvent(new Event('resize')));
-    await page.clock.runFor(100);
-    await expect(page.locator(PANEL)).toHaveCSS('visibility', 'hidden');
-    expect(await page.evaluate(() => window.__PLACEMENT_RESOURCES__())).toEqual({ structural: 1, sizes: 1 });
+    await detachTradeTabs(page);
+    await expect(page.locator(PANEL)).toBeHidden();
+    expect(await page.evaluate(() => window.__PLACEMENT_RESOURCES__())).toEqual({ structural: 1 });
 
     // When the page lifecycle no longer permits placement observation.
     if (transition === 'hidden') await setSimulatedVisibility(page, true);
     else if (transition === 'route exit') await page.evaluate(() => history.pushState({}, '', '/zh-CN/markets'));
     else await page.evaluate(() => window.dispatchEvent(new Event('pagehide')));
 
-    // Then both temporary observers disconnect before any later host publication.
-    expect(await page.evaluate(() => window.__PLACEMENT_RESOURCES__())).toEqual({ structural: 0, sizes: 0 });
+    // Then the document observer disconnects before any later host publication.
+    expect(await page.evaluate(() => window.__PLACEMENT_RESOURCES__())).toEqual({ structural: 0 });
 
-    // When the inactive native form later regains layout area.
-    await page.locator('#trade-form').evaluate(node => node.style.removeProperty('display'));
+    // When the inactive native form later regains its tabs.
+    await page.evaluate(() => {
+      const { node, parent, next } = window.__DETACHED_TRADE_ANCHOR__;
+      parent.insertBefore(node, next);
+    });
     await page.clock.runFor(100);
 
     // Then inactive observation stays released and never performs a financial action.
-    expect(await page.evaluate(() => window.__PLACEMENT_RESOURCES__())).toEqual({ structural: 0, sizes: 0 });
+    expect(await page.evaluate(() => window.__PLACEMENT_RESOURCES__())).toEqual({ structural: 0 });
     await expectNoFinancialActions(page);
     expect(host.errors).toEqual([]);
   });
 }
 
-test('user keeps one correctly owned floating panel after the host reparents its DOM during layout', async ({ page }) => {
-  // Given a ready floating panel has an established native form anchor.
+test('user keeps one panel in the form after the host moves it into another container', async ({ page }) => {
+  // Given a ready panel in the native form.
   const host = await openReadyPanel(page);
   const panel = await page.locator(PANEL).elementHandle();
 
-  // When the page reparents that panel into a temporary layout container and resizes.
+  // When the page reparents that panel into a temporary layout container.
   await page.evaluate(() => {
     const temporary = document.createElement('div');
     temporary.id = 'native-temporary-layout';
     document.body.append(temporary);
     temporary.append(document.querySelector('#jh-binance-close-qty-multiplier-panel'));
-    window.dispatchEvent(new Event('resize'));
   });
   await page.clock.runFor(100);
 
-  // Then the original panel returns to body ownership and the temporary container is empty.
-  expect(await panel.evaluate(node => node.parentElement === document.body)).toBe(true);
+  // Then the original panel returns to the form and the temporary container is empty.
+  expect(await panel.evaluate(node => node === document.querySelector('#jh-binance-close-qty-multiplier-panel'))).toBe(true);
+  expect(await panelIsInForm(page)).toBe(true);
   await expect(page.locator(PANEL)).toHaveCount(1);
-  await expect(page.locator(PANEL)).toBeVisible();
   await expect(page.locator('#native-temporary-layout > *')).toHaveCount(0);
   await panel.dispose();
   await expectNoFinancialActions(page);
+  expect(host.errors).toEqual([]);
+});
+
+test('user keeps the same panel and multiplier when React replaces the whole order form', async ({ page }) => {
+  // Given the panel in the form holds a multiplier the user is still editing.
+  const host = await openReadyPanel(page);
+  await page.locator(INPUT).fill('6');
+  const panel = await page.locator(PANEL).elementHandle();
+
+  // When React unmounts the form, taking the panel with it, and mounts a fresh copy.
+  await page.evaluate(() => {
+    const form = document.querySelector('#trade-form');
+    const next = form.cloneNode(true);
+    next.querySelector('#jh-binance-close-qty-multiplier-panel').remove();
+    form.replaceWith(next);
+  });
+  await page.clock.runFor(100);
+
+  // Then the same panel element is back in the new form with the typed multiplier.
+  expect(await panel.evaluate(node => node === document.querySelector('#jh-binance-close-qty-multiplier-panel'))).toBe(true);
+  expect(await panelIsInForm(page)).toBe(true);
+  await expect(page.locator(PANEL)).toHaveCount(1);
+  await expect(page.locator(INPUT)).toHaveValue('6');
+  await panel.dispose();
+  await expectNoFinancialActions(page);
+  expect(host.errors).toEqual([]);
+});
+
+test('user sees the whole order form in the FlexLayout sidebar and the panel scroll with the page', async ({ page }) => {
+  // Given Binance's FlexLayout page, whose sidebar box caps the order form below its content and scrolls it.
+  await installScenarioClock(page);
+  const host = await openUserscriptScenario(page, createCancelScenario(), {
+    beforeOrderbook: `document.addEventListener('DOMContentLoaded', () => {
+      const form = document.querySelector('#trade-form');
+      const layout = document.createElement('div');
+      layout.className = 'flexlayout__layout';
+      const box = document.createElement('div');
+      box.id = 'fixture-form-box';
+      box.style.cssText = 'height:420px;max-height:420px';
+      box.innerHTML = '<div style="grid-area: orderform; height:100%"><div id="fixture-form-scroller" style="height:100%;overflow-y:auto"></div></div>';
+      form.before(layout, box);
+      box.querySelector('#fixture-form-scroller').append(form);
+      document.body.style.minHeight = '3000px';
+    }, { once: true });`,
+  });
+  await expect(page.locator('[data-orderbook-precision-value="0.01"]')).toBeEnabled();
+  await pauseScenarioClock(page);
+
+  // When the panel is placed in the form.
+  await expect(page.locator(PANEL)).toBeVisible();
+
+  // Then the box fits the form with the panel, so nothing scrolls inside it.
+  await expect(page.locator('#fixture-form-box')).toHaveAttribute('data-jh-order-form-fit', '');
+  const box = await page.locator('#fixture-form-scroller').evaluate(node => ({
+    scrollHeight: node.scrollHeight, clientHeight: node.clientHeight,
+    boxHeight: node.closest('#fixture-form-box').getBoundingClientRect().height,
+  }));
+  expect(box.scrollHeight).toBe(box.clientHeight);
+  expect(box.boxHeight).toBeGreaterThan(420);
+
+  // When the user scrolls the page.
+  const offsets = await page.evaluate(() => {
+    const top = selector => document.querySelector(selector).getBoundingClientRect().top;
+    const before = { panel: top('#jh-binance-close-qty-multiplier-panel'), form: top('#trade-form') };
+    window.scrollBy(0, 300);
+    return { before, after: { panel: top('#jh-binance-close-qty-multiplier-panel'), form: top('#trade-form') }, scrolled: window.scrollY };
+  });
+
+  // Then the panel moves up with the form by the scrolled distance.
+  expect(offsets.scrolled).toBe(300);
+  expect(offsets.after.panel).toBe(offsets.before.panel - 300);
+  expect(offsets.after.form).toBe(offsets.before.form - 300);
+  await expectNoFinancialActions(page);
+  expect(host.errors).toEqual([]);
+});
+
+test('user page leaves the grid layout order form untouched', async ({ page }) => {
+  // Given the grid page, which has no FlexLayout.
+  const host = await openReadyPanel(page);
+
+  // When the panel is placed in the form.
+  await expect(page.locator(PANEL)).toBeVisible();
+
+  // Then no element is fitted and the alert stays hidden.
+  await expect(page.locator('[data-jh-order-form-fit]')).toHaveCount(0);
+  await expect(page.locator('#jh-binance-dependency-alert')).toBeHidden();
   expect(host.errors).toEqual([]);
 });
 

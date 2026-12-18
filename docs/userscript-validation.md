@@ -131,9 +131,10 @@ read the Node version from `.nvmrc`.
   light tokens. The live theme toggle itself was exercised only in browser
   fixtures, not on a live page.
 - Every floating script surface takes its page level from
-  `src/shared/binance-layers.js`: the orderbook panel at 900 and the other
-  panels, statuses, notices and the header toolbar menu at 901–906 in their
-  previous relative order. On live futures pages the visible trading layout
+  `src/shared/binance-layers.js`: the panels, statuses, notices and the header
+  toolbar menu at 901–906 in their previous relative order. The orderbook panel's
+  900 is unused since 2.7.319, when that panel moved into the order form's flow;
+  the entry stays so the other scripts keep their levels without a rebuild. On live futures pages the visible trading layout
   tops out at 100 (fixed bottom status bar, layout tab stamps; 2026-12-13), the
   header settings drawer ("交易偏好" / "界面设置", a fixed `.bn-mask.bn-drawer`
   rendered inside the header's `#preference-drawer`) uses 1000 (2026-12-13),

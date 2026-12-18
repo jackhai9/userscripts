@@ -101,7 +101,7 @@ test('user sees the fixed panel follow the Binance dark theme', async ({ page })
 });
 
 for (const overlay of NATIVE_OVERLAYS) {
-  test(`user sees the fixed panel covered by a native Binance ${overlay.name}`, async ({ page }) => {
+  test(`user sees the panel covered by a native Binance ${overlay.name}`, async ({ page }) => {
     // Given the open-mode panel is visible and directly reachable on the page.
     await openUserscriptScenario(page, createCancelScenario({ ui: { tradeMode: 'OPEN' } }));
     await expectPrecisionReady(page);

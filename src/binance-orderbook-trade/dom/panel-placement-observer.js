@@ -1,30 +1,30 @@
 import { findTradePanelInsertionPoint } from './trade-form.js';
 
 /**
- * Fast path for the first placement after mount or foreground return. Structural
- * mutations never measure layout; once a spacer exists, ResizeObserver owns
- * zero-area recovery. Script-owned writes cannot schedule another render.
+ * Keeps the panel in Binance's trade header without reading layout.
  *
- * Some pages never satisfy the placement contract (one-way mode, signed out,
- * collapsed form). A document-wide observer must not stay attached for those,
- * so each pending episode expires after `waitLimitMs` and leaves recovery to
- * the route watchdog. Only `stop()` (placement, hiding, route exit) starts a
- * new episode; repeated failed renders cannot re-arm an expired one.
+ * `wait()` covers a page whose header has not mounted yet: structural mutations wake a render once the
+ * insertion contract holds. Some pages never satisfy it (one-way mode, signed out), so a document-wide
+ * observer must not stay attached for those: each episode expires after `waitLimitMs` and leaves recovery
+ * to the route watchdog. Only `stop()` or `watch()` (hiding, route exit, placement) starts a new episode;
+ * repeated failed renders cannot re-arm an expired one.
+ *
+ * `watch(panel)` covers a placed panel. React may replace the header or the row the panel sits before, which
+ * takes the panel out of the page or out of place; the childList of each ancestor (no subtree) shows that
+ * without watching the form's own updates, and the callback compares node identities only.
  */
 export function createPanelPlacementObserver(document, {
-  panelId, spacerId, onReady, waitLimitMs, setTimeout, clearTimeout,
+  panelId, onReady, waitLimitMs, setTimeout, clearTimeout,
 }) {
   if (!(waitLimitMs > 0) || typeof setTimeout !== 'function' || typeof clearTimeout !== 'function') {
     throw new Error('Panel placement observer requires a positive wait limit and timer functions');
   }
   const view = document.defaultView;
-  const ownedSelector = `#${panelId}, #${spacerId}`;
+  const ownedSelector = `#${panelId}`;
   let mutationObserver = null;
-  let resizeObserver = null;
-  let insertionPoint = null;
-  let spacer = null;
   let expiryTimer = null;
   let expired = false;
+  let placementObserver = null;
 
   function isOwned(node) {
     const element = node.nodeType === view.Node.ELEMENT_NODE ? node : node.parentElement;
@@ -67,17 +67,11 @@ export function createPanelPlacementObserver(document, {
     return false;
   }
 
-  function stopSizeObservation() {
-    resizeObserver?.disconnect();
-    resizeObserver = null;
-    spacer = null;
-  }
-
   function release() {
     mutationObserver?.disconnect();
     mutationObserver = null;
-    stopSizeObservation();
-    insertionPoint = null;
+    placementObserver?.disconnect();
+    placementObserver = null;
     if (expiryTimer !== null) clearTimeout(expiryTimer);
     expiryTimer = null;
   }
@@ -87,41 +81,38 @@ export function createPanelPlacementObserver(document, {
     expired = false;
   }
 
-  function wait(nextInsertionPoint, nextSpacer) {
-    if (expired) return;
-    insertionPoint = nextInsertionPoint;
-    if (!mutationObserver) {
-      expiryTimer = setTimeout(() => {
-        expiryTimer = null;
-        release();
-        expired = true;
-      }, waitLimitMs);
-      mutationObserver = new view.MutationObserver(mutations => {
-        if (!mutations.some(touchesNativePlacement)) return;
-        const current = findTradePanelInsertionPoint(document);
-        if (!current) {
-          insertionPoint = null;
-          stopSizeObservation();
-          return;
-        }
-        if (current.parent === insertionPoint?.parent
-          && current.before === insertionPoint?.before && spacer?.isConnected) return;
-        onReady();
-      });
-      mutationObserver.observe(document.documentElement, {
-        childList: true, subtree: true, characterData: true,
-      });
-    }
-    if (spacer === nextSpacer) return;
-    stopSizeObservation();
-    if (!nextSpacer) return;
-    spacer = nextSpacer;
-    resizeObserver = new view.ResizeObserver(entries => {
-      const entry = entries.find(candidate => candidate.target === spacer);
-      if (entry && entry.contentRect.width > 0 && entry.contentRect.height > 0) onReady();
+  function wait() {
+    if (expired || mutationObserver) return;
+    placementObserver?.disconnect();
+    placementObserver = null;
+    expiryTimer = setTimeout(() => {
+      expiryTimer = null;
+      release();
+      expired = true;
+    }, waitLimitMs);
+    mutationObserver = new view.MutationObserver(mutations => {
+      if (!mutations.some(touchesNativePlacement)) return;
+      if (findTradePanelInsertionPoint(document)) onReady();
     });
-    resizeObserver.observe(spacer);
+    mutationObserver.observe(document.documentElement, {
+      childList: true, subtree: true, characterData: true,
+    });
   }
 
-  return { wait, stop };
+  function watch(panel) {
+    stop();
+    const parent = panel.parentElement;
+    const before = panel.nextElementSibling;
+    placementObserver = new view.MutationObserver(() => {
+      if (panel.isConnected && panel.parentElement === parent && panel.nextElementSibling === before) return;
+      placementObserver.disconnect();
+      placementObserver = null;
+      onReady();
+    });
+    for (let ancestor = parent; ancestor && ancestor !== document.documentElement; ancestor = ancestor.parentElement) {
+      placementObserver.observe(ancestor, { childList: true });
+    }
+  }
+
+  return { wait, watch, stop };
 }

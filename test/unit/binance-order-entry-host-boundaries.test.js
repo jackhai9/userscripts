@@ -15,7 +15,6 @@ const html = `<!doctype html><body>
     <div class="order-entry"><input id="limitPrice-open" value="81.0"><input id="unitAmount-open"><button>开多</button><button>开空</button><div data-testid="max-buy-amount">可开 10 HYPE</div><div data-testid="max-sell-amount">可开 10 HYPE</div></div>
   </section>
   <div id="jh-binance-close-qty-multiplier-panel"><span>Original panel</span></div>
-  <div id="jh-binance-close-qty-multiplier-spacer"></div>
 </body>`;
 
 function openHost(t) {
@@ -92,7 +91,6 @@ test('user measures native DOM reads without changing query results, geometry, o
   const row = document.querySelector('.row-content');
   const book = document.querySelector('#futuresOrderbook');
   const panel = document.querySelector('#jh-binance-close-qty-multiplier-panel');
-  const spacer = document.querySelector('#jh-binance-close-qty-multiplier-spacer');
   const originalQuery = view.Document.prototype.querySelectorAll;
   const originalRect = view.Element.prototype.getBoundingClientRect;
   const originalHeight = Object.getOwnPropertyDescriptor(view.HTMLElement.prototype, 'offsetHeight');
@@ -103,7 +101,7 @@ test('user measures native DOM reads without changing query results, geometry, o
   const empty = book.querySelectorAll('.absent');
   const rectangle = row.getBoundingClientRect();
   const panelHeight = panel.offsetHeight;
-  const anchor = spacer.getBoundingClientRect();
+  const anchor = panel.getBoundingClientRect();
 
   // Then native results remain exact while each observed operation is counted once.
   assert.deepEqual([...found], [row]);
@@ -115,7 +113,7 @@ test('user measures native DOM reads without changing query results, geometry, o
   assert.throws(() => document.querySelectorAll('['), { name: 'SyntaxError' });
   assert.deepEqual(probe.snapshot(), {
     queryCalls: 2, orderbookScans: 2, layoutReads: 3, orderbookLayoutReads: 1,
-    spacerRectReads: 1, panelHeightReads: 1, panelMutations: 0,
+    panelRectReads: 1, panelHeightReads: 1, panelMutations: 0,
   });
 
   // When instrumentation is disposed before another native query.
