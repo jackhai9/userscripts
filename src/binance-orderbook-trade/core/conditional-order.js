@@ -1,18 +1,8 @@
-import {
-  compareDecimalStrings, multiplyDecimalByInt, normalizeDecimalString,
-} from './decimal.js';
-import { raiseQtyToMarketNotional, requestQuantityText, validateMarketOrderQty } from './ladder-taker.js';
+import { compareDecimalStrings, normalizeDecimalString } from './decimal.js';
+import { requestQuantityText } from './ladder-taker.js';
 
 /** Endpoint of the native conditional (algo) order form, observed on 2026-12-18. */
 export const BINANCE_ALGO_ORDER_BAPI_PATH = '/bapi/futures/v1/private/future/order/algo-order';
-
-/** The panel's action label decides the hedge-mode side and position side of the order. */
-export const CONDITIONAL_ACTION_SIDES = Object.freeze({
-  开多: Object.freeze({ side: 'BUY', positionSide: 'LONG' }),
-  开空: Object.freeze({ side: 'SELL', positionSide: 'SHORT' }),
-  平多: Object.freeze({ side: 'SELL', positionSide: 'LONG' }),
-  平空: Object.freeze({ side: 'BUY', positionSide: 'SHORT' }),
-});
 
 const MARKET_CONDITIONAL_ORDER_TYPES = new Set(['STOP_MARKET', 'TAKE_PROFIT_MARKET']);
 
@@ -77,32 +67,4 @@ export function isConditionalOrderAccepted(payload, clientAlgoId) {
   return isNonEmptyString(clientAlgoId)
     && data != null && typeof data === 'object' && !Array.isArray(data)
     && data.algoStatus === 'NEW' && data.clientAlgoId === clientAlgoId;
-}
-
-/**
- * The click quantity of a market conditional order: the multiplier times the market minimum. When it
- * triggers it is a market order, so it follows the market lot rules and, for an opening order, covers
- * 102% of the minimum notional at the lowest price it can be valued at (the trigger, the best bid and
- * ask, and the mark price). A reduce-only closing order has no minimum notional.
- */
-export function resolveConditionalMarketQty({ mode, multiplier, rules, prices }) {
-  if (!['OPEN', 'CLOSE'].includes(mode)) throw new Error(`Invalid trade mode: ${mode}`);
-  if (!/^[1-9]\d*$/.test(String(multiplier))) throw new Error(`Invalid quantity multiplier: ${multiplier}`);
-  const minQty = normalizeDecimalString(rules?.marketMinQty);
-  const stepSize = normalizeDecimalString(rules?.marketStepSize);
-  const maxQty = normalizeDecimalString(rules?.marketMaxQty);
-  if (!minQty || !stepSize || !maxQty) return { reason: 'rules_missing' };
-  let unitQty = minQty;
-  if (mode === 'OPEN') {
-    const normalizedPrices = prices.map(normalizeDecimalString);
-    if (normalizedPrices.some(price => !price || compareDecimalStrings(price, '0') !== 1)) {
-      return { reason: 'notional_unavailable' };
-    }
-    const lowest = normalizedPrices.reduce((low, price) => (compareDecimalStrings(price, low) < 0 ? price : low));
-    unitQty = raiseQtyToMarketNotional({ qty: minQty, minNotional: rules.minNotional, price: lowest, stepSize });
-    if (!unitQty) return { reason: 'notional_unavailable' };
-  }
-  const qty = multiplyDecimalByInt(unitQty, String(multiplier));
-  const check = validateMarketOrderQty(qty, { minQty, stepSize, maxQty });
-  return check.ok ? { qty, unitQty } : { reason: check.reason };
 }

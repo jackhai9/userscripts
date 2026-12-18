@@ -104,6 +104,51 @@ test('user decrements a multiplier only to one and repeated presses retain a sin
   expect(errors).toEqual([]);
 });
 
+test('user resets a large multiplier to one with a single click', async ({ page }) => {
+  // Given the default multiplier, where reset has nothing to do, then a large edited multiplier.
+  const { errors } = await openUserscriptScenario(page, createCancelScenario());
+  const input = page.locator(INPUT);
+  const reset = page.locator('#jh-binance-close-qty-multiplier-reset');
+  await expect(reset).toBeDisabled();
+  await expect(reset).toHaveAccessibleName('重置为 1 倍');
+  await input.fill('453');
+  await input.blur();
+  await expect(reset).toBeEnabled();
+
+  // When the user clicks reset.
+  await reset.click();
+
+  // Then the field, the saved setting and the quantity return to one minimum, and nothing is ordered.
+  await expect(input).toHaveValue('1');
+  expect(await multiplierValue(page, 'OPEN')).toBe('1');
+  await expect(page.locator('[data-multiplier-formula-prefix]')).toHaveText('0.07 × 1 =');
+  await expect(reset).toBeDisabled();
+  await expectNoOrderActions(page);
+  expect(errors).toEqual([]);
+});
+
+test('user sees every multiplier control inside the narrowest panel', async ({ page }) => {
+  // Given a four-digit multiplier.
+  const { errors } = await openUserscriptScenario(page, createCancelScenario());
+  await page.locator(INPUT).fill('1000');
+  await page.locator(INPUT).blur();
+
+  // When the panel is narrowed to its minimum and the multiplier row is measured in the same task.
+  const overflow = await page.locator('[data-multiplier-controls]').evaluate((row) => {
+    const panel = row.closest('#jh-binance-close-qty-multiplier-panel');
+    panel.style.width = '280px';
+    return {
+      panelWidth: Math.round(panel.getBoundingClientRect().width),
+      clipped: row.scrollWidth - row.clientWidth,
+      inputClipped: row.querySelector('input').scrollWidth - row.querySelector('input').clientWidth,
+    };
+  });
+
+  // Then neither the row nor the four digits are cut off.
+  expect(overflow).toEqual({ panelWidth: 280, clipped: 0, inputClipped: 0 });
+  expect(errors).toEqual([]);
+});
+
 test('user keeps independent open and close multipliers while switching the native form', async ({ page }) => {
   // Given both position directions are available and the open multiplier is five.
   const { errors } = await openUserscriptScenario(page, createCancelScenario({

@@ -108,6 +108,8 @@ export function createCancelScenario(overrides = {}) {
       conditionalTakeProfitStopLoss: false,
       // Fields merged into the native algo-order body, like placeOrderBodyOverrides for Basic orders.
       algoOrderBodyOverrides: null,
+      // The Market form's option checkboxes as observed live; null leaves that checkbox out.
+      marketFormOptions: { slippageTolerance: false, takeProfitStopLoss: false },
       marketLotSize: { minQty: '0.01', stepSize: '0.01', maxQty: '1000000' },
       minNotional: '5',
       // The ticker's mark price as the page shows it; null removes the label.
@@ -215,6 +217,11 @@ export function createCancelScenario(overrides = {}) {
     || !scenario.host.conditionalPriceTypeOptions.includes(scenario.host.conditionalPriceType)
     || typeof scenario.host.conditionalTakeProfitStopLoss !== 'boolean') {
     throw new Error('Unsupported conditional form declaration');
+  }
+  const marketFormOptions = scenario.host.marketFormOptions;
+  if (!marketFormOptions || Object.keys(marketFormOptions).sort().join() !== 'slippageTolerance,takeProfitStopLoss'
+    || Object.values(marketFormOptions).some(value => value !== null && typeof value !== 'boolean')) {
+    throw new Error('Unsupported market form options declaration');
   }
   if (typeof scenario.host.orderTypeTabsInteractive !== 'boolean') {
     throw new Error('Order type tab interactivity must be a boolean');

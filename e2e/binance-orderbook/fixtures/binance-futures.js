@@ -186,6 +186,8 @@ export function renderBinanceFuturesFixture(scenario) {
 
       const ORDER_TYPE_LABELS = { LIMIT: '限价', MARKET: '市价', POST_ONLY: '只做Maker', CONDITIONAL: '条件委托', TRAILING: '跟踪委托' };
       const MENU_LABEL_TEST_IDS = { POST_ONLY: 'postOnly', CONDITIONAL: 'conditional', TRAILING: 'trailingStop' };
+      // The live slot shows the menu option's full text, with a fullwidth Ｍ (NVDAUSDT, 2026-12-18).
+      const SLOT_LABELS = { ...ORDER_TYPE_LABELS, POST_ONLY: '只做Ｍaker (Post Only)' };
       // The live menu's options, with their stable test IDs (2026-12-18).
       const ORDER_TYPE_MENU_OPTIONS = [
         ['conditional', 'CONDITIONAL', '条件委托'],
@@ -244,7 +246,7 @@ export function renderBinanceFuturesFixture(scenario) {
           slot.dataset.tabKey = state.menuOrderType;
           const label = slot.querySelector('.bn-select-field-input > [data-testid]');
           label.dataset.testid = MENU_LABEL_TEST_IDS[state.menuOrderType];
-          label.textContent = ORDER_TYPE_LABELS[state.menuOrderType];
+          label.textContent = SLOT_LABELS[state.menuOrderType];
           for (const element of [limit, market, slot]) {
             element.setAttribute('aria-selected', selected(state.orderType, element.dataset.tabKey));
             element.classList.toggle('active', state.orderType === element.dataset.tabKey);
@@ -259,7 +261,7 @@ export function renderBinanceFuturesFixture(scenario) {
           + tab(state.menuOrderType, '<div class="bn-select"><div class="bn-select-trigger">'
             + '<div class="bn-select-field" role="combobox" aria-haspopup="listbox" aria-expanded="false" aria-controls="fixture-order-type-menu">'
             + '<div class="bn-select-field-input"><div data-testid="' + MENU_LABEL_TEST_IDS[state.menuOrderType] + '">'
-            + ORDER_TYPE_LABELS[state.menuOrderType] + '</div></div></div></div></div>')
+            + SLOT_LABELS[state.menuOrderType] + '</div></div></div></div></div>')
           + '</div>';
         if (!scenario.host.orderTypeTabsInteractive) return;
         tabs.querySelectorAll('[role="tab"]').forEach((element) => {
@@ -382,17 +384,24 @@ export function renderBinanceFuturesFixture(scenario) {
         const priceInput = (mode) => (state.orderType === 'MARKET' ? ''
           : state.orderType === 'CONDITIONAL' ? conditionalFields(mode)
             : '<input id="limitPrice-' + mode + '" value="81.0">');
-        const takeProfitStopLoss = state.orderType === 'CONDITIONAL'
-          ? '<div role="checkbox" data-conditional-tpsl aria-checked="' + state.conditionalTakeProfitStopLoss + '">止盈/止损</div>' : '';
+        const marketOption = (key, label) => (scenario.host.marketFormOptions[key] === null ? ''
+          : '<div role="checkbox" data-market-option="' + key + '" aria-checked="' + scenario.host.marketFormOptions[key] + '">' + label + '</div>');
+        // Live option checkboxes: Market shows 滑点容差 in both modes and 止盈/止损 only when opening;
+        // Conditional shows 止盈/止损 only when opening.
+        const formOptions = (mode) => (state.orderType === 'CONDITIONAL'
+          ? (mode === 'open' ? '<div role="checkbox" data-conditional-tpsl aria-checked="' + state.conditionalTakeProfitStopLoss + '">止盈/止损</div>' : '')
+          : state.orderType === 'MARKET'
+            ? marketOption('slippageTolerance', '滑点容差') + (mode === 'open' ? marketOption('takeProfitStopLoss', '止盈/止损') : '')
+            : '');
         if (state.tradeMode === 'OPEN') {
           orderEntry.innerHTML =
-            priceInput('open') + '<input id="unitAmount-open" value="">' + takeProfitStopLoss +
+            priceInput('open') + '<input id="unitAmount-open" value="">' + formOptions('open') +
             '<button type="button">开多</button><button type="button">开空</button>' +
             '<div data-testid="max-buy-amount">可开 ' + state.openableQuantity + ' HYPE</div>' +
             '<div data-testid="max-sell-amount">可开 ' + state.openableQuantity + ' HYPE</div>';
         } else {
           orderEntry.innerHTML =
-            priceInput('close') + '<input id="unitAmount-close" value="">' +
+            priceInput('close') + '<input id="unitAmount-close" value="">' + formOptions('close') +
             '<button type="button">平多</button><button type="button">平空</button>' +
             '<div data-testid="max-sell-amount">可平 ' + currentPositionQuantity('LONG') + ' HYPE</div>' +
             '<div data-testid="max-buy-amount">可平 ' + currentPositionQuantity('SHORT') + ' HYPE</div>';
@@ -450,7 +459,6 @@ export function renderBinanceFuturesFixture(scenario) {
               ...(state.orderType === 'MARKET' ? {} : { price, timeInForce: 'GTX' }),
               newClientOrderId: clientOrderId,
               placeType: 'order-form',
-              submitSequence,
               ...scenario.host.placeOrderBodyOverrides,
             };
             const endpoint = conditional ? 'algo-order' : 'place-order';

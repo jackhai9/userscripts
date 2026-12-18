@@ -3,7 +3,7 @@
 // @namespace    binance.orderbook.trade
 // @icon         data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2064%2064%22%3E%3Crect%20width%3D%2264%22%20height%3D%2264%22%20rx%3D%2214%22%20fill%3D%22%23f0b90b%22%2F%3E%3Ctext%20x%3D%2232%22%20y%3D%2249%22%20text-anchor%3D%22middle%22%20font-family%3D%22Arial%2C%20sans-serif%22%20font-size%3D%2242%22%20font-weight%3D%22800%22%20fill%3D%22%23111827%22%3EJ%3C%2Ftext%3E%3C%2Fsvg%3E
 // @icon64       data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2064%2064%22%3E%3Crect%20width%3D%2264%22%20height%3D%2264%22%20rx%3D%2214%22%20fill%3D%22%23f0b90b%22%2F%3E%3Ctext%20x%3D%2232%22%20y%3D%2249%22%20text-anchor%3D%22middle%22%20font-family%3D%22Arial%2C%20sans-serif%22%20font-size%3D%2242%22%20font-weight%3D%22800%22%20fill%3D%22%23111827%22%3EJ%3C%2Ftext%3E%3C%2Fsvg%3E
-// @version      2.7.317
+// @version      2.7.318
 // @author       jackhai9
 // @description  单击订单簿价格，按当前开仓/平仓 tab 自动填数量并执行下单，内置数量倍率面板
 // @match        https://www.binance.com/*/futures/*
@@ -167,11 +167,14 @@ import {
 } from './core/ladder-taker.js';
 import {
   BINANCE_ALGO_ORDER_BAPI_PATH,
-  CONDITIONAL_ACTION_SIDES,
   isConditionalOrderAccepted,
   matchConditionalOrderRequest,
-  resolveConditionalMarketQty,
 } from './core/conditional-order.js';
+import {
+  ORDER_ACTION_SIDES,
+  matchMarketClickRequest,
+  resolveMarketClickQty,
+} from './core/market-click.js';
 import { selectFarthestOpenOrders } from './core/open-order-capacity.js';
 import {
   evaluateOrderSubmitAcknowledgement,
@@ -246,6 +249,7 @@ import {
 import {
   ORDER_TYPE_MENU_OPTION,
   ORDER_TYPE_SLOT_ATTR,
+  ORDER_TYPE_CONDITIONAL_BUTTON_ATTR,
   buildOrderTypeTabsCss,
   findOrderTypeMenu as findOrderTypeMenuDom,
   findOrderTypeMenuOption as findOrderTypeMenuOptionDom,
@@ -263,6 +267,7 @@ import {
   findConditionalSelectTrigger,
   isConditionalTakeProfitStopLossChecked,
   readConditionalSelectValue,
+  readTradeFormOptionStates,
 } from './dom/conditional-form.js';
 import {
   planBufferedMakerPrices,
@@ -446,6 +451,7 @@ const hasCancellationAccountStream = installOrderSoundScope(
   const INPUT_ID = 'jh-binance-close-qty-multiplier-input';
   const DEC_ID = 'jh-binance-close-qty-multiplier-dec';
   const INC_ID = 'jh-binance-close-qty-multiplier-inc';
+  const RESET_ID = 'jh-binance-close-qty-multiplier-reset';
   const SIDE_LONG_ID = 'jh-binance-close-side-long';
   const SIDE_SHORT_ID = 'jh-binance-close-side-short';
   const LADDER_BODY_ID = 'jh-binance-ladder-body';
@@ -685,6 +691,10 @@ const hasCancellationAccountStream = installOrderSoundScope(
   let continuousLadderTask = null;
   let singleOrderTask = null;
   let singleOrderPresentation = null;
+  /** A market click whose outcome stayed unknown: { symbol, clientOrderId, until }; see readMarketClickRefusal. */
+  let unresolvedMarketClick = null;
+  /** Set when a ladder could not return the form to Post Only; cleared by the user's own order-type choice. */
+  let marketFormLeftByLadder = false;
   let ladderAbortController = null;
   let continuousLadderAbortController = null;
   let continuousChartSaveController = null;
@@ -1987,9 +1997,9 @@ const hasCancellationAccountStream = installOrderSoundScope(
     const expectedEndpoint = expectation?.kind === 'conditional' ? 'algoOrder' : 'placeOrder';
     if (endpoint !== expectedEndpoint) return { ok: false, reason: 'endpoint' };
     if (!expectation) return { ok: true, clientOrderId: null };
-    return expectation.kind === 'conditional'
-      ? matchConditionalOrderRequest(requestBody, expectation)
-      : matchPlaceOrderRequest(requestBody, expectation);
+    if (expectation.kind === 'conditional') return matchConditionalOrderRequest(requestBody, expectation);
+    if (expectation.kind === 'marketClick') return matchMarketClickRequest(requestBody, expectation);
+    return matchPlaceOrderRequest(requestBody, expectation);
   }
 
   function getFetchRequestMethod(args) {
@@ -2350,7 +2360,7 @@ const hasCancellationAccountStream = installOrderSoundScope(
           }
           return Promise.reject(new TypeError('Order request blocked'));
         }
-        if (capture.expectation?.kind === 'taker') {
+        if (capture.expectation?.kind === 'taker' || capture.expectation?.kind === 'marketClick') {
           capture.clientOrderId = check.clientOrderId;
           registerTakerOrderEvidence(check.clientOrderId);
         } else if (capture.clientOrderId === null) {
@@ -4823,6 +4833,7 @@ const hasCancellationAccountStream = installOrderSoundScope(
         }
         if (!restored) {
           // A market form must never carry into the next order, so this replaces any pending error.
+          marketFormLeftByLadder = true;
           throw createTerminalLadderError(
             '吃单后未能切回只做 Maker，已停止',
             'Could not return to Post Only after the taker order; stopped',
@@ -10043,6 +10054,7 @@ const hasCancellationAccountStream = installOrderSoundScope(
     const multiplierHintEl = panel.querySelector(`#${MULTIPLIER_HINT_ID}`);
     const decBtn = panel.querySelector(`#${DEC_ID}`);
     const incBtn = panel.querySelector(`#${INC_ID}`);
+    const resetBtn = panel.querySelector(`#${RESET_ID}`);
     const sideLongBtn = panel.querySelector(`#${SIDE_LONG_ID}`);
     const sideShortBtn = panel.querySelector(`#${SIDE_SHORT_ID}`);
     const tradeMode = getActiveTradeMode();
@@ -10162,6 +10174,10 @@ const hasCancellationAccountStream = installOrderSoundScope(
     if (incBtn) {
       const incrementDisabled = !numericContextReady;
       if (incBtn.disabled !== incrementDisabled) incBtn.disabled = incrementDisabled;
+    }
+    if (resetBtn) {
+      const resetDisabled = !numericContextReady || Number(multiplier) === 1;
+      if (resetBtn.disabled !== resetDisabled) resetBtn.disabled = resetDisabled;
     }
     if (input) {
       const inputDisabled = !numericContextReady;
@@ -10398,12 +10414,14 @@ const hasCancellationAccountStream = installOrderSoundScope(
       '</div>',
       '</div>',
       '<div data-panel-group="multiplier" style="margin-top:8px;">',
-      '<div data-multiplier-controls style="display:flex;align-items:center;justify-content:flex-start;gap:6px;height:32px;overflow:hidden;">',
+      // Sized so the reset button fits the 280px minimum panel width with the zh-CN label.
+      '<div data-multiplier-controls style="display:flex;align-items:center;justify-content:flex-start;gap:4px;height:32px;overflow:hidden;">',
       `<label id="${MULTIPLIER_HINT_ID}" for="${INPUT_ID}" style="color:${MUTED_TEXT_COLOR};font-size:13px;line-height:18px;white-space:nowrap;">${ui(PANEL_COPY.field.minimumOrderQuantity)}</label>`,
-      `<input id="${INPUT_ID}" type="text" inputmode="numeric" autocomplete="off" spellcheck="false" style="width:60px;height:32px;padding:0 8px;border-radius:8px;border:1px solid ${INPUT_BORDER_COLOR};background:${INPUT_DEFAULT_BG};color:${PRIMARY_EMPHASIS_COLOR};caret-color:${INPUT_FOCUS_COLOR};outline:none;font-size:15px;font-weight:${PRIMARY_EMPHASIS_FONT_WEIGHT};line-height:32px;transition:border-color .16s ease,background-color .16s ease,box-shadow .16s ease;">`,
+      `<input id="${INPUT_ID}" type="text" inputmode="numeric" autocomplete="off" spellcheck="false" style="width:52px;height:32px;padding:0 6px;border-radius:8px;border:1px solid ${INPUT_BORDER_COLOR};background:${INPUT_DEFAULT_BG};color:${PRIMARY_EMPHASIS_COLOR};caret-color:${INPUT_FOCUS_COLOR};outline:none;font-size:15px;font-weight:${PRIMARY_EMPHASIS_FONT_WEIGHT};line-height:32px;transition:border-color .16s ease,background-color .16s ease,box-shadow .16s ease;">`,
       `<span style="font-size:13px;font-weight:${CONTROL_FONT_WEIGHT};color:${CONTROL_TEXT_COLOR};">${ui(PANEL_COPY.field.multiplierUnit)}</span>`,
-      `<button id="${DEC_ID}" type="button" aria-label="${ui(PANEL_COPY.aria.decrementMultiplier)}" style="width:32px;height:32px;padding:0;border-radius:6px;border:1px solid ${CONTROL_BORDER_COLOR};font-size:18px;line-height:30px;${NEUTRAL_CONTROL_STYLE}">-</button>`,
-      `<button id="${INC_ID}" type="button" aria-label="${ui(PANEL_COPY.aria.incrementMultiplier)}" style="width:32px;height:32px;padding:0;border-radius:6px;border:1px solid ${CONTROL_BORDER_COLOR};font-size:18px;line-height:30px;${NEUTRAL_CONTROL_STYLE}">+</button>`,
+      `<button id="${DEC_ID}" type="button" aria-label="${ui(PANEL_COPY.aria.decrementMultiplier)}" style="width:30px;height:32px;padding:0;border-radius:6px;border:1px solid ${CONTROL_BORDER_COLOR};font-size:18px;line-height:30px;${NEUTRAL_CONTROL_STYLE}">-</button>`,
+      `<button id="${INC_ID}" type="button" aria-label="${ui(PANEL_COPY.aria.incrementMultiplier)}" style="width:30px;height:32px;padding:0;border-radius:6px;border:1px solid ${CONTROL_BORDER_COLOR};font-size:18px;line-height:30px;${NEUTRAL_CONTROL_STYLE}">+</button>`,
+      `<button id="${RESET_ID}" type="button" aria-label="${ui(PANEL_COPY.aria.resetMultiplier)}" title="${ui(PANEL_COPY.aria.resetMultiplier)}" style="display:flex;align-items:center;justify-content:center;width:30px;height:32px;padding:0;border-radius:6px;border:1px solid ${CONTROL_BORDER_COLOR};${NEUTRAL_CONTROL_STYLE}"><svg aria-hidden="true" width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M2.5 8a5.5 5.5 0 1 0 1.7-4"/><path d="M2.5 2.5v3h3"/></svg></button>`,
       '</div>',
       '<div data-multiplier-calculation style="display:flex;align-items:center;gap:7px;height:18px;margin-top:4px;overflow:hidden;white-space:nowrap;">',
       `<span data-multiplier-formula-prefix style="flex:0 1 auto;min-width:0;color:${MUTED_TEXT_COLOR};overflow:hidden;text-overflow:ellipsis;"></span>`,
@@ -10436,6 +10454,7 @@ const hasCancellationAccountStream = installOrderSoundScope(
     const input = panel.querySelector(`#${INPUT_ID}`);
     const decBtn = panel.querySelector(`#${DEC_ID}`);
     const incBtn = panel.querySelector(`#${INC_ID}`);
+    const resetBtn = panel.querySelector(`#${RESET_ID}`);
     const sideLongBtn = panel.querySelector(`#${SIDE_LONG_ID}`);
     const sideShortBtn = panel.querySelector(`#${SIDE_SHORT_ID}`);
     if (input) {
@@ -10504,6 +10523,14 @@ const hasCancellationAccountStream = installOrderSoundScope(
         if (updateMultiplier(String(current + 1), context)) {
           showMultiplierPressFeedback(incBtn);
         }
+      });
+    }
+    if (resetBtn) {
+      // One is the usual multiplier, so a large one can be dropped without retyping the field.
+      resetBtn.addEventListener('click', () => {
+        const context = getPanelOptionContext();
+        if (!context || !isCurrentObservedSymbol(context.symbol)) return;
+        if (updateMultiplier('1', context)) showMultiplierPressFeedback(resetBtn);
       });
     }
     if (sideLongBtn) {
@@ -11084,10 +11111,11 @@ const hasCancellationAccountStream = installOrderSoundScope(
   }
 
   /**
-   * The click quantity of a market conditional order (see resolveConditionalMarketQty). Returns null
+   * The click quantity of an order that executes at market (see resolveMarketClickQty): a market click,
+   * or a market conditional order, whose trigger is one more price it can be valued at. Returns null
    * while the rules load, { reason } when it cannot be placed, or the quantity plan.
    */
-  function resolveConditionalClickQty(mode, triggerPrice) {
+  function resolveMarketClickPlan(mode, extraPrices) {
     const symbol = getCurrentSymbol();
     const precision = readCurrentOrderbookPrecisionValue();
     if (!precision) throw new Error('未识别价格精度');
@@ -11100,12 +11128,93 @@ const hasCancellationAccountStream = installOrderSoundScope(
     if (mode === 'OPEN') {
       const valuation = readMarketValuationPrices();
       if (valuation.skipReason) return { reason: valuation.skipReason };
-      prices = [triggerPrice, ...valuation.prices];
+      prices = [...extraPrices, ...valuation.prices];
     }
     const multiplier = loadMultiplier(mode, symbol, precision);
-    const result = resolveConditionalMarketQty({ mode, multiplier, rules, prices });
+    const result = resolveMarketClickQty({ mode, multiplier, rules, prices });
     if (result.reason) return { reason: result.reason };
     return { qty: result.qty, source: `MULTIPLIER(${multiplier}x @ ${result.unitQty})`, symbol, precision, rule: null };
+  }
+
+  /** A market order fills at once, so an unknown outcome holds further market clicks while it can still be proven. */
+  const MARKET_CLICK_UNRESOLVED_HOLD_MS = 15000;
+  const reportMarketFormBreak = reportDependencyBreak('market-form');
+  const MARKET_FORM_OPTION_COPY = Object.freeze({
+    slippageTolerance: ['滑点容差', 'slippage tolerance'],
+    takeProfitStopLoss: ['止盈/止损', 'TP/SL'],
+  });
+
+  /** Why a market click is refused before it starts, or null. */
+  function readMarketClickRefusal(symbol) {
+    if (marketFormLeftByLadder) {
+      return localizedText(
+        '单击下单未执行：阶梯吃单后表单停在市价，请先手动选择下单类型',
+        'Single order not placed: a ladder left the form on Market; choose the order type yourself first',
+      );
+    }
+    const unresolved = unresolvedMarketClick;
+    if (!unresolved) return null;
+    const proven = unresolved.clientOrderId !== null && takerOrderEvidence.get(unresolved.clientOrderId)?.seen === true;
+    if (proven || performance.now() >= unresolved.until || unresolved.symbol !== symbol) {
+      unresolvedMarketClick = null;
+      return null;
+    }
+    return localizedText(
+      '单击下单未执行：上一笔市价单结果未确认，请先核对当前委托和历史成交',
+      'Single order not placed: the previous market order is unconfirmed; check Open Orders and Trade History first',
+    );
+  }
+
+  /** The Market form's option checkboxes by mode (NVDAUSDT, 2026-12-18): closing has no 止盈/止损. */
+  const MARKET_FORM_REQUIRED_OPTIONS = Object.freeze({
+    OPEN: Object.freeze(['slippageTolerance', 'takeProfitStopLoss']),
+    CLOSE: Object.freeze(['slippageTolerance']),
+  });
+
+  /**
+   * The market form's 滑点容差 and 止盈/止损 checkboxes add fields the click did not plan (and TP/SL may
+   * use another endpoint), so the mode's checkboxes must be found, and none may be checked.
+   */
+  function assertMarketFormOptionsUnchecked(mode) {
+    const root = findTradeInputs({ requirePrice: false })?.root;
+    const states = root ? readTradeFormOptionStates(root, { panelId: PANEL_ID, isVisibleElement }) : null;
+    const missing = states ? MARKET_FORM_REQUIRED_OPTIONS[mode].filter(key => states[key] === null) : ['form'];
+    if (missing.length) {
+      reportMarketFormBreak({ reason: 'form-options', detail: `not found exactly once: ${missing.join(', ')}` });
+      throw createTerminalLadderError('未识别市价单表单选项，已停止', 'Market form options not recognized; stopped');
+    }
+    const checked = Object.keys(MARKET_FORM_OPTION_COPY).filter(key => states[key] === true);
+    if (checked.length) {
+      throw createTerminalLadderError(
+        `请先取消勾选${checked.map(key => MARKET_FORM_OPTION_COPY[key][0]).join('、')}`,
+        `Clear ${checked.map(key => MARKET_FORM_OPTION_COPY[key][1]).join(' and ')} first`,
+      );
+    }
+  }
+
+  /**
+   * Settles a market click whose acknowledgement failed. A dialog that appeared while no request left the
+   * page is holding the order and is never confirmed. Otherwise, unless Binance clearly rejected it, the
+   * order may exist: the account stream can prove it within five seconds; without that proof the original
+   * unconfirmed error stands and further market clicks are held. Returns true when the order is proven.
+   */
+  async function settleFailedMarketClick(capture, acknowledgementError, dialogsBeforeClick, symbol) {
+    if (isConfirmedTakerRejection(capture)) throw acknowledgementError;
+    unresolvedMarketClick = { symbol, clientOrderId: capture.clientOrderId, until: performance.now() + MARKET_CLICK_UNRESOLVED_HOLD_MS };
+    if (capture.clientOrderId === null && getVisibleDialogs().some(dialog => !dialogsBeforeClick.has(dialog))) {
+      throw createTerminalLadderError(
+        '下单后出现确认弹窗，未自动确认，已停止',
+        'A confirmation dialog appeared after the order; it was not confirmed and the click stopped',
+        acknowledgementError,
+      );
+    }
+    if (capture.clientOrderId !== null
+      && await waitForTakerOrderEvidence(capture.clientOrderId, TAKER_OUTCOME_EVIDENCE_TIMEOUT_MS, null)) {
+      unresolvedMarketClick = null;
+      logTaker('market click acknowledgement resolved by account stream', { symbol, clientOrderId: capture.clientOrderId });
+      return true;
+    }
+    throw acknowledgementError;
   }
 
   const reportConditionalFormBreak = reportDependencyBreak('conditional-form');
@@ -11204,6 +11313,17 @@ const hasCancellationAccountStream = installOrderSoundScope(
     assertSubmittedQtyMatchesExpectedQty(qty, inputs?.qtyInput.value || '', '目标量');
   }
 
+  // The user's own order-type choice ends the hold a ladder set by leaving the form on Market.
+  document.addEventListener('click', (event) => {
+    if (!marketFormLeftByLadder || !event.isTrusted) return;
+    const target = event.target;
+    const orderTypeTab = target.closest?.('[role="tab"][data-tab-key]');
+    if ((orderTypeTab && !isTradeModeTab(orderTypeTab))
+      || target.closest?.(`[${ORDER_TYPE_SLOT_ATTR}],[${ORDER_TYPE_CONDITIONAL_BUTTON_ATTR}],[role="option"]`)) {
+      marketFormLeftByLadder = false;
+    }
+  }, true);
+
   // 使用捕获阶段监听，避免页面内部在冒泡阶段 stopPropagation 导致价格点击事件丢失
   document.addEventListener('click', async (e) => {
     try {
@@ -11247,14 +11367,21 @@ const hasCancellationAccountStream = installOrderSoundScope(
         return;
       }
 
-      // Conditional places a market order triggered at the clicked price; other types have no click order.
+      // Conditional places a market order triggered at the clicked price, and Market a market order that
+      // ignores it; other types have no click order.
       const orderType = getCurrentOrderType();
       const isConditionalClick = orderType === BINANCE_CONDITIONAL_ORDER_TYPE;
-      if (orderType !== 'LIMIT' && orderType !== BINANCE_POST_ONLY_ORDER_TYPE && !isConditionalClick) {
+      const isMarketClick = orderType === MARKET_ORDER_TYPE;
+      if (orderType !== 'LIMIT' && orderType !== BINANCE_POST_ONLY_ORDER_TYPE && !isConditionalClick && !isMarketClick) {
         setLadderStatus(localizedText(
-          '单击下单未执行：请先切到只做 Maker、限价或条件委托',
-          'Single order not placed: switch to Post Only, Limit or Conditional first',
+          '单击下单未执行：请先切到只做 Maker、限价、市价或条件委托',
+          'Single order not placed: switch to Post Only, Limit, Market or Conditional first',
         ));
+        return;
+      }
+      const marketClickRefusal = isMarketClick ? readMarketClickRefusal(clickedSymbol) : null;
+      if (marketClickRefusal) {
+        setLadderStatus(marketClickRefusal);
         return;
       }
 
@@ -11265,8 +11392,8 @@ const hasCancellationAccountStream = installOrderSoundScope(
         setLadderStatus(localizedText("单击下单未执行：未找到数量输入框", "Single order not placed: quantity input not found"));
         return;
       }
-      // The conditional form shows its trigger input only after the click has chosen 市价.
-      if (!isConditionalClick && !findPriceInput()) {
+      // The conditional form shows its trigger input only after the click has chosen 市价; Market has none.
+      if (!isConditionalClick && !isMarketClick && !findPriceInput()) {
         warn('未找到价格输入框');
         setLadderStatus(localizedText("单击下单未执行：未找到价格输入框", "Single order not placed: price input not found"));
         return;
@@ -11283,8 +11410,8 @@ const hasCancellationAccountStream = installOrderSoundScope(
         return;
       }
 
-      const qtyPlan = isConditionalClick
-        ? resolveConditionalClickQty(action.mode, clickedPrice)
+      const qtyPlan = isConditionalClick || isMarketClick
+        ? resolveMarketClickPlan(action.mode, isConditionalClick ? [clickedPrice] : [])
         : resolveTargetQty(action.mode, clickedPrice);
       if (qtyPlan?.reason) {
         const [zhReason, enReason] = MARKET_QTY_REJECTION_COPY[qtyPlan.reason];
@@ -11313,12 +11440,14 @@ const hasCancellationAccountStream = installOrderSoundScope(
         平多: PANEL_COPY.side.closeLong,
         平空: PANEL_COPY.side.closeShort,
       }[action.side];
-      const zhAction = isConditionalClick ? `条件${action.side}` : action.side;
+      const zhAction = isConditionalClick ? `条件${action.side}` : isMarketClick ? `市价${action.side}` : action.side;
       const enAction = isConditionalClick
         ? `Conditional ${formatLocalizedText(actionLabel, 'en')}`
-        : formatLocalizedText(actionLabel, 'en');
-      const zhOrder = isConditionalClick ? `触发 ${clickedPrice} × ${qtyPlan.qty}` : `${clickedPrice} × ${qtyPlan.qty}`;
-      const enOrder = isConditionalClick ? `trigger ${clickedPrice} × ${qtyPlan.qty}` : `${clickedPrice} × ${qtyPlan.qty}`;
+        : isMarketClick ? `Market ${formatLocalizedText(actionLabel, 'en')}` : formatLocalizedText(actionLabel, 'en');
+      const zhOrder = isConditionalClick ? `触发 ${clickedPrice} × ${qtyPlan.qty}`
+        : isMarketClick ? `数量 ${qtyPlan.qty}` : `${clickedPrice} × ${qtyPlan.qty}`;
+      const enOrder = isConditionalClick ? `trigger ${clickedPrice} × ${qtyPlan.qty}`
+        : isMarketClick ? `qty ${qtyPlan.qty}` : `${clickedPrice} × ${qtyPlan.qty}`;
       setLadderStatus(localizedText(
         `单击${zhAction}准备中`,
         `${enAction} single order preparing`,
@@ -11350,11 +11479,21 @@ const hasCancellationAccountStream = installOrderSoundScope(
           await prepareConditionalMarketForm();
           assertClickedContext();
         }
-        await syncTradeInputs(clickedPrice, qtyPlan.qty, isConditionalClick
-          ? { priceField: 'trigger', priceLabel: '触发价', qtyLabel: '目标量' }
-          : { priceLabel: '点击价', qtyLabel: '目标量' });
+        if (isMarketClick) assertMarketFormOptionsUnchecked(action.mode);
+        if (isMarketClick) {
+          // A market form has no price input; syncTradeInputs refuses one that shows a price input.
+          await syncTradeInputs(null, qtyPlan.qty, { includePrice: false, qtyLabel: '目标量' });
+        } else {
+          await syncTradeInputs(clickedPrice, qtyPlan.qty, isConditionalClick
+            ? { priceField: 'trigger', priceLabel: '触发价', qtyLabel: '目标量' }
+            : { priceLabel: '点击价', qtyLabel: '目标量' });
+        }
         assertClickedContext();
         if (isConditionalClick) assertConditionalMarketFormReady(clickedPrice, qtyPlan.qty);
+        if (isMarketClick) {
+          assertMarketFormOptionsUnchecked(action.mode);
+          assertSubmittedQtyMatchesExpectedQty(qtyPlan.qty, findTradeInputs({ requirePrice: false })?.qtyInput.value || '', '目标量');
+        }
         const currentAction = resolveTradeAction();
         if (
           !currentAction ||
@@ -11406,13 +11545,20 @@ const hasCancellationAccountStream = installOrderSoundScope(
           throw new Error('点击后等待过久，已停止提交');
         }
         const previousFeedback = takeOrderFeedbackSnapshot();
+        // Only a dialog that appears after the click can be the market order's confirmation.
+        const dialogsBeforeClick = new Set(getVisibleDialogs());
         const submitCaptureId = beginLadderSubmitResponseCapture(isConditionalClick ? {
           kind: 'conditional',
           mode: action.mode,
           symbol: qtyPlan.symbol,
-          ...CONDITIONAL_ACTION_SIDES[action.side],
+          ...ORDER_ACTION_SIDES[action.side],
           quantity: qtyPlan.qty,
           triggerPrice: clickedPrice,
+        } : isMarketClick ? {
+          kind: 'marketClick',
+          symbol: qtyPlan.symbol,
+          ...ORDER_ACTION_SIDES[action.side],
+          quantity: qtyPlan.qty,
         } : null);
         const submitCapture = activeLadderSubmitCapture;
         let acknowledgementError = null;
@@ -11438,7 +11584,11 @@ const hasCancellationAccountStream = installOrderSoundScope(
           endLadderSubmitResponseCapture(submitCaptureId);
         }
         throwIfOrderRequestBlocked(submitCapture, acknowledgementError);
-        if (acknowledgementError) throw acknowledgementError;
+        if (acknowledgementError && isMarketClick) {
+          await settleFailedMarketClick(submitCapture, acknowledgementError, dialogsBeforeClick, qtyPlan.symbol);
+        } else if (acknowledgementError) {
+          throw acknowledgementError;
+        }
         setLadderStatus(localizedText(
           `单击${zhAction}已提交 · ${zhOrder}`,
           `${enAction} single order submitted · ${enOrder}`,

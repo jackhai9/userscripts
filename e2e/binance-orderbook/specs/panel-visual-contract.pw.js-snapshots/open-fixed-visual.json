@@ -94,7 +94,7 @@
       "pressed": null,
       "rect": {
         "top": 69,
-        "width": 60,
+        "width": 52,
         "height": 32
       },
       "style": {
@@ -115,7 +115,7 @@
       "pressed": null,
       "rect": {
         "top": 69,
-        "width": 32,
+        "width": 30,
         "height": 32
       },
       "style": {
@@ -136,7 +136,7 @@
       "pressed": null,
       "rect": {
         "top": 69,
-        "width": 32,
+        "width": 30,
         "height": 32
       },
       "style": {
@@ -147,6 +147,27 @@
         "fontSize": "18px",
         "fontWeight": "500",
         "opacity": "1"
+      }
+    },
+    {
+      "key": "jh-binance-close-qty-multiplier-reset",
+      "text": "",
+      "disabled": true,
+      "checked": null,
+      "pressed": null,
+      "rect": {
+        "top": 69,
+        "width": 30,
+        "height": 32
+      },
+      "style": {
+        "color": "rgb(191, 191, 191)",
+        "backgroundColor": "rgb(245, 245, 245)",
+        "borderColor": "rgb(221, 221, 221)",
+        "borderRadius": "6px",
+        "fontSize": "13.3333px",
+        "fontWeight": "500",
+        "opacity": "0.65"
       }
     },
     {

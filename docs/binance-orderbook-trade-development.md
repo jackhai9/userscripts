@@ -699,11 +699,17 @@ picking worked in both. The wait is ten seconds. Verified on 2026-12-18.
   Conditional after the user selects Limit or Market, so this follows the slot's own
   `data-tab-key`, not the selected type (2.7.315; before, the row showed Conditional twice
   after switching from Conditional to Market).
+- A slot holding Post Only shows the short `只做 Maker` label (CSS only; the native
+  `只做Ｍaker (Post Only)` text stays in the DOM for the Post Only checks). With the native label
+  the selected slot was 125px wide and the row 285px in a 250px list, so Binance's list scrolled
+  and hid Limit; with the short label it is 90px and the row fits (NVDAUSDT, 2026-12-18, measured
+  with Limit, Market and Post Only selected).
 - Ladders that need Post Only pick it in the menu when no Post Only tab is visible.
 - An orderbook click on Conditional places a market conditional order (see Conditional
-  Orderbook Click). A click on any other type than Limit, Post Only or Conditional places
-  nothing and reports `单击下单未执行：请先切到只做 Maker、限价或条件委托`; it does not switch the
-  type. No selected order-type tab counts as such a type, not as Limit.
+  Orderbook Click), and on Market a market order (see Market Orderbook Click). A click on any
+  other type than Limit, Post Only, Market or Conditional places nothing and reports
+  `单击下单未执行：请先切到只做 Maker、限价、市价或条件委托`; it does not switch the type. No selected
+  order-type tab counts as such a type, not as Limit.
 - A Market tab outside a tab list, or a list without Limit or the slot, still unrecognized
   three seconds later raises the `order-type-menu` dependency alert, so one partial React
   render does not. A slot or menu option not found when switching raises it at
@@ -778,6 +784,49 @@ listed as 只减仓 是. On 限价 the form also shows a time-in-force select (`
 removes. Not observed: a rejection body, an English form. Selects that change their structure
 raise the `conditional-form` dependency alert; a list that does not open or a pick that does
 not show within one second fails only that click.
+
+### Market Orderbook Click
+
+By the user's decision (2026-12-18), while the form is on Market a trusted orderbook price click
+places one native MARKET order with the panel's action; the clicked price only starts it. The
+form stays on Market. Binance's own orderbook click does nothing on Market (NVDAUSDT,
+2026-12-18: the form, its quantity and the selected type were unchanged and no request left).
+
+- **Quantity:** the multiplier times the `MARKET_LOT_SIZE` minimum; an opening order is raised to
+  102% of `MIN_NOTIONAL` at the lowest of the best bid, best ask and page mark price, as for
+  taker orders. A closing order has no notional floor. The same refusals as for Conditional
+  apply (`单击下单未执行：…`). The panel's quantity line uses the market minimum at the reference
+  price without the 2% margin, so the click can be a step higher; its status shows the quantity.
+- **Form options:** the live Market form shows `滑点容差` in both modes and `止盈/止损` only when
+  opening (both `[role=checkbox]` with `aria-checked`). The mode's checkboxes must each be found
+  exactly once, or the `market-form` dependency alert is raised and the click stops
+  (`未识别市价单表单选项，已停止`); a checked one refuses the click (`请先取消勾选滑点容差`). The
+  check runs before the quantity is written and again before the submit click.
+- **Request:** the capture expects `kind marketClick`. Its body keys must be exactly those of the
+  live body (`symbol, type, side, positionSide, quantity, newClientOrderId, placeType`, the same
+  for opening and closing), with `type MARKET`, the clicked symbol, hedge-mode side and position
+  side and a decimal-equal quantity; anything else is blocked like the conditional body. The
+  client order ID is registered for account-stream evidence.
+- **Outcome:** a clear rejection (one settled 2xx JSON response with `success false` and a
+  definite code) is reported as such. A dialog that appeared while no request left the page holds
+  the order and is never confirmed (`下单后出现确认弹窗，未自动确认，已停止`); if the user confirms it
+  later, Binance places it with the written quantity. Any other failure may have created the
+  order: after a sent request the script waits up to five seconds for a trusted account-stream
+  frame with its client order ID and then reports it submitted; otherwise the original
+  unconfirmed error stands. A request that never started is reported with that error, never as
+  "not placed".
+- **Holds:** after any unknown outcome, further market clicks on that symbol are refused for 15
+  seconds unless the account stream proves the order
+  (`单击下单未执行：上一笔市价单结果未确认，请先核对当前委托和历史成交`), because a second market
+  order fills at once. When a ladder fails to return the form to Post Only after a taker order,
+  market clicks are refused (`单击下单未执行：阶梯吃单后表单停在市价，请先手动选择下单类型`) until
+  the user's own click on an order-type tab, the slot, Conditional or a menu option.
+
+Live evidence (NVDAUSDT, hedge mode, 2026-12-18; one 0.04 market long opened and closed through
+the native form with the user's consent, no dialog): open
+`{"symbol":"NVDAUSDT","type":"MARKET","side":"BUY","positionSide":"LONG","quantity":0.04,"newClientOrderId":"web_coin_…","placeType":"order-form"}`
+answered `status NEW`, `reduceOnly false`; close the same keys with `side SELL`, answered
+`reduceOnly true`. Not observed: the body with `滑点容差` or `止盈/止损` checked, an English form.
 
 ## Ladder Taker Orders
 
@@ -1289,7 +1338,7 @@ The last explicitly selected orderbook precision is stored per contract and trad
 
 Maker ladders offer row gaps of 1, 2, 3, 5, and 7 (default 7). A missing row is projected from the last visible row using the smallest observed adjacent price increment. Asks increase and bids decrease. Refreshes and replacement plans within a round price new makers beyond the outermost acknowledged maker the round still has open; a market fill or rejected request does not establish a maker price. A maker the round's own replacement or capacity recovery confirmed cancelled, matched by its client order ID, no longer counts, so a replacement that cancelled every maker of the round starts from the current book instead of beyond prices that are now empty (observed live on BTCUSDT: three cancelled makers pushed the rebuilt ladder 1,500 USDT away). A filled maker still counts. A new round starts from the current book.
 
-Numeric panel profiles are scoped by current symbol, Binance orderbook precision, and trade mode (`OPEN` or `CLOSE`). Quantity multiplier, ladder percentage, level count, and row span must restore independently for each profile. Direction remains symbol-and-mode scoped, while panel expansion and precision samples keep their existing scopes. An unrecognized precision is not a default profile: disable numeric editing and reject single-order or ladder execution until the live `.orderbook-tickSize` value is available. Ladder planning, repricing, and open-order replacement must retain the captured precision and stop if it changes.
+Numeric panel profiles are scoped by current symbol, Binance orderbook precision, and trade mode (`OPEN` or `CLOSE`). Quantity multiplier, ladder percentage, level count, and row span must restore independently for each profile. Direction remains symbol-and-mode scoped, while panel expansion and precision samples keep their existing scopes. An unrecognized precision is not a default profile: disable numeric editing and reject single-order or ladder execution until the live `.orderbook-tickSize` value is available. Ladder planning, repricing, and open-order replacement must retain the captured precision and stop if it changes. The multiplier row is `-`, `+` and a reset button (`重置为 1 倍`, disabled at one) that saves one for the current profile in a single click; its gaps and widths are sized so the row fits the 280px minimum panel width with a four-digit multiplier.
 
 Binance's current orderbook precision control keeps `.orderbook-tickSize` and its `.tick-content` field, but portals the menu to `body`. Its native Select renders `.bn-select-overlay-options[role="listbox"]` inside `.bn-select-overlay`, with `.bn-select-option[role="option"]` choices. The custom field omits `aria-controls`; the native Select source generates a stable listbox ID and passes it through `Dropdown.overlay.props.id`.
 
@@ -1360,6 +1409,7 @@ Run manual checks when behavior touches trading flow, DOM selectors, account ord
 - test both `LIMIT` and `MARKET`
 - check the order type row always reads `限价 | 条件委托 | 市价 | 只做 Maker`, whichever is selected, and the menu offers no `条件委托`; click `条件委托`, then the slot, and verify each click switches once; click `条件委托`, then `市价`, and verify the slot still reads `只做 Maker`; verify only one entry is underlined at a time; with the form left on Conditional, run a ladder and verify it switches to Post Only
 - with the form on Conditional and its price type on 限价, click a bid away from the market in open mode and verify the script picks 市价, keeps 最新, places one conditional order whose trigger and quantity match the status `单击条件开多已提交 · 触发 …`, and that it appears in Conditional open orders (cancel it); repeat in close mode and verify the order is reduce-only; check TP/SL and verify the click is refused without changing the form
+- with the form on Market, click the orderbook in open mode on a small contract and verify one market order fills with the status quantity `单击市价开多已提交 · 数量 …` and the form stays on Market; close it with a click in close mode; check `滑点容差` and verify the click is refused
 - test open and close modes
 - verify rules-not-ready refuses to order
 - verify orderbook precision recommendation comes from latest-trade price movement, not from the current orderbook display precision

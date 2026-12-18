@@ -38,6 +38,7 @@ export async function readPanelVisualContract(page) {
       '#jh-binance-close-qty-multiplier-input',
       '#jh-binance-close-qty-multiplier-dec',
       '#jh-binance-close-qty-multiplier-inc',
+      '#jh-binance-close-qty-multiplier-reset',
       '[data-orderbook-precision-value]',
       '[data-ladder-group]',
       '[data-ladder-action]',
