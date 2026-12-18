@@ -85,6 +85,18 @@ and route syncs, kept while connected; a FlexLayout page that renders the trade
 header without that box for 60 seconds raises the `order-form-height`
 dependency alert once (hiding the page restarts the wait).
 
+Installed 2.7.319 was checked on NVDAUSDT (this Mac, FlexLayout) the same day
+after a reload, with no order placed. The panel was one 280px element directly
+above the mode row; the fitted box was 1011px with the form's scroller at
+1011/1011 (no inner scroll); FlexLayout (1448x1997) and the page (2157px) kept
+their sizes; a 200px page scroll moved the panel and the form by 200px. Open and
+close mode on Market, Limit and Conditional kept the same single panel in place
+while the box followed its content (909 to 1077px, never an inner scroll), and
+no dependency alert appeared. Typing 3 into the focused multiplier and pressing
+Enter sent no order request and opened no dialog; the reset button then set it
+back to 1. Not observed: a header or form remount on the live page, the Intel
+Mac grid layout.
+
 ### Header toolbar
 
 `src/shared/binance-header-toolbar.js` owns one userscript button group in the
