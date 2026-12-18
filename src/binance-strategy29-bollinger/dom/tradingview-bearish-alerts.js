@@ -1,5 +1,5 @@
 import { createChartMarkerOverlay } from '../../shared/chart-marker-overlay.js';
-import { findBinanceTradingViewTarget } from '../../shared/tradingview-target.js';
+import { findBinanceTradingViewTarget, isTradingViewChartDataLoaded } from '../../shared/tradingview-target.js';
 import {
   TradingViewBarSnapshotInconsistentError,
 } from '../core/bearish-bollinger-pattern.js';
@@ -62,7 +62,7 @@ export function createBollingerIntervalSession(chart) {
   }
   let revision = 0;
   let disposed = false;
-  let awaitingData = !chart.dataReady();
+  let awaitingData = !isTradingViewChartDataLoaded(chart);
   // Binance clears its null-owned listeners when rebinding chart callbacks.
   // A private owner keeps that host cleanup from deleting our readiness session.
   const owner = {};
@@ -73,7 +73,7 @@ export function createBollingerIntervalSession(chart) {
   return Object.freeze({
     get revision() { return revision; },
     isCurrent(candidate) {
-      return !disposed && !awaitingData && candidate === revision && chart.dataReady();
+      return !disposed && !awaitingData && candidate === revision && isTradingViewChartDataLoaded(chart);
     },
     dispose() {
       if (disposed) return;

@@ -8,6 +8,7 @@ import {
   isBearishBollingerChartTargetCurrent,
   reconcileBearishBollingerAlertWindow,
 } from './dom/tradingview-bearish-alerts.js';
+import { isTradingViewChartDataLoaded } from '../shared/tradingview-target.js';
 
 
 /** Keeps strategy lifecycle independent of trading UI and makes the host boundary testable. */
@@ -263,7 +264,7 @@ export function createBollingerMonitor({
       sessionMatchesContext: context && session ? context.intervalSession === session : null,
       sessionCurrent: session && nativeModelReady ? session.isCurrent(session.revision) : null,
       nativeModelReady,
-      nativeDataReady: nativeModelReady ? chart.dataReady() : null,
+      nativeDataReady: nativeModelReady ? isTradingViewChartDataLoaded(chart) : null,
       mutationBlocked: isTradingViewDrawingMutationBusy(),
     };
   }

@@ -19,6 +19,7 @@ function fixture({ available = true, configured = true, poll } = {}) {
     console: { warn() {} },
   };
   const clients = [];
+  const moduleFailures = [];
   const summary = createStrategy29RemoteSummary({
     view,
     request: async () => { throw new Error('unexpected raw request'); },
@@ -30,6 +31,7 @@ function fixture({ available = true, configured = true, poll } = {}) {
       return id;
     },
     getGatewayState: () => gatewayState,
+    onModuleFailure: copy => moduleFailures.push(copy),
     createPanel: (_document, canonicalSymbol, options) => {
       const calls = [];
       const panel = {
@@ -57,7 +59,7 @@ function fixture({ available = true, configured = true, poll } = {}) {
       return client;
     },
   });
-  return { view, values, gatewayState, menus, prompts, panels, clients, summary };
+  return { view, values, gatewayState, menus, prompts, panels, clients, summary, moduleFailures };
 }
 
 test('user waits without a panel until the shared gateway becomes available', async () => {

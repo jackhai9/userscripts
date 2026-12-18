@@ -45,8 +45,6 @@ export const BINANCE_PAGE_TEXT = Object.freeze({
     slippageTolerance: freezeLabels(['滑点容差']),
     takeProfitStopLoss: freezeLabels(['止盈/止损']),
   }),
-  openableQuantity: freezeLabels(['可开']),
-  closeableQuantity: freezeLabels(['可平']),
   /** Current actionAllMsg/actionAllBasicMsg branches; do not accept conditional-order prompts. */
   cancelAllDialog: freezeLabels([
     '确定取消全部订单？',

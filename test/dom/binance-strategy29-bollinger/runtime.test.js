@@ -21,7 +21,17 @@ function fixture(t) {
     tick() { clock.advance(1000); },
     advance: clock.advance,
     setHidden(value) { hidden = value; },
-    hide(value) { hidden = value; view.document.dispatchEvent(new view.Event('visibilitychange')); } };
+    hide(value) { hidden = value; view.document.dispatchEvent(new view.Event('visibilitychange')); },
+    /** The scenario clock holds jsdom's own load task, so the page finishes loading here. */
+    finishLoading() {
+      Object.defineProperty(view.document, 'readyState', { configurable: true, value: 'complete' });
+      view.dispatchEvent(new view.Event('load'));
+    } };
+}
+
+/** The status badge's details (its tooltip), or null without a badge. */
+function statusDetails(f) {
+  return f.view.document.getElementById('jh-strategy29-status')?.title ?? null;
 }
 
 function installFailingIntervalChart(view) {
@@ -272,7 +282,7 @@ test('user observes that invalid shared gateway state remains isolated from the 
     assert.equal(runtime.diagnostics.runtimeFailure, null);
     assert.equal(runtime.diagnostics.remoteSummary.state, 'stopped');
     assert.equal(runtime.diagnostics.remoteSummary.lastError, 'Shared signal gateway state is invalid');
-    assert.match(f.view.document.getElementById('jh-strategy29-summary-error').textContent, /Shared signal gateway state is invalid/);
+    assert.match(statusDetails(f), /Shared signal gateway state is invalid/);
     assert.equal(f.timers.size, 1);
     f.tick();
     assert.equal(f.timers.size, 1);
@@ -313,7 +323,7 @@ test('user observes that a failed provider retires an active remote request and 
   assert.equal(stateReads, readsAtFailure);
   assert.equal(f.timers.size, 1);
   runtime.dispose();
-  assert.equal(f.view.document.querySelectorAll('#jh-strategy29-summary-error').length, 0);
+  assert.equal(statusDetails(f), null);
   f.dom.window.close();
 });
 
@@ -346,11 +356,12 @@ test('user pauses for the browser back-forward cache and resumes exactly one nat
 });
 
 test('user permanently disposes observation when pagehide is not persisted', (t) => {
-  // Given the active page contains a runtime timer and its upgrade notice
+  // Given the active page contains a runtime timer and its missing-client badge
   const f = fixture(t);
   const runtime = installStrategy29(f.view);
   t.after(() => { runtime.dispose(); f.dom.window.close(); });
-  assert.equal(f.view.document.querySelectorAll('#jh-strategy29-client-upgrade').length, 1);
+  f.finishLoading();
+  assert.match(statusDetails(f), /Strategy 27 signal client/);
 
   // When the browser leaves permanently and later dispatches stale lifecycle events
   f.view.dispatchEvent(new f.view.PageTransitionEvent('pagehide', { persisted: false }));
@@ -364,8 +375,7 @@ test('user permanently disposes observation when pagehide is not persisted', (t)
   assert.equal(runtime.diagnostics.disposed, true);
   assert.equal(runtime.diagnostics.timerRunning, false);
   assert.equal(f.timers.size, 0);
-  assert.equal(f.view.document.querySelectorAll('#jh-strategy29-client-upgrade').length, 0);
-  assert.equal(f.view.document.querySelectorAll('#jh-strategy29-bollinger-status').length, 0);
+  assert.equal(statusDetails(f), null);
 });
 
 test('user defers hidden-page route sampling until visibility returns', (t) => {
@@ -375,7 +385,8 @@ test('user defers hidden-page route sampling until visibility returns', (t) => {
   const runtime = installStrategy29(f.view);
   t.after(() => { runtime.dispose(); f.dom.window.close(); });
 
-  // When a hidden route transition and pageshow occur before visibility returns
+  // When the page loads, a hidden route transition and pageshow occur before visibility returns
+  f.finishLoading();
   f.view.history.pushState({}, '', '/zh-CN/futures/ETHUSDT');
   f.view.dispatchEvent(new f.view.PageTransitionEvent('pageshow', { persisted: true }));
   f.advance(3000);
@@ -383,7 +394,7 @@ test('user defers hidden-page route sampling until visibility returns', (t) => {
   // Then hidden work neither installs a timer nor mounts route-specific presentation
   assert.equal(f.timers.size, 0);
   assert.equal(runtime.diagnostics.timerRunning, false);
-  assert.equal(f.view.document.querySelectorAll('#jh-strategy29-client-upgrade').length, 0);
+  assert.equal(statusDetails(f), null);
 
   // When the actual visibility-change event reports the page visible
   f.hide(false);
@@ -391,7 +402,29 @@ test('user defers hidden-page route sampling until visibility returns', (t) => {
   // Then the current route is sampled and one shared timer starts
   assert.equal(f.timers.size, 1);
   assert.equal(runtime.diagnostics.timerRunning, true);
-  assert.equal(f.view.document.querySelectorAll('#jh-strategy29-client-upgrade').length, 1);
+  assert.match(statusDetails(f), /策略 27 信号客户端/);
+});
+
+test('user sees no missing-client badge while Strategy 27 can still start during page load', (t) => {
+  // Given Strategy 29 starts at document-start, before Strategy 27 installs the shared bridge at document-idle
+  const f = fixture(t);
+  const runtime = installStrategy29(f.view);
+  t.after(() => { runtime.dispose(); f.dom.window.close(); });
+
+  // When it samples while the page is still loading
+  f.tick();
+  f.tick();
+
+  // Then no badge claims the client is missing
+  assert.equal(f.view.document.readyState, 'loading');
+  assert.equal(statusDetails(f), null);
+
+  // When the page finishes loading and no client has installed the bridge
+  f.finishLoading();
+
+  // Then the badge names the missing client in its tooltip and nothing else
+  assert.equal(f.view.document.getElementById('jh-strategy29-status').textContent, 'S29 ⚠');
+  assert.equal(statusDetails(f), 'Strategy 29 local signals are loaded. Update or install the Strategy 27 signal client and reload for the cross-timeframe summary.');
 });
 
 test('user sees a stopped-runtime notice restored after the host replaces its DOM', async (t) => {
@@ -401,23 +434,24 @@ test('user sees a stopped-runtime notice restored after the host replaces its DO
   const runtime = installStrategy29(f.view);
   t.after(() => { runtime.dispose(); f.dom.window.close(); });
   await observeStrategyCondition(() => runtime.diagnostics.runtimeFailure !== null, 'native interval subscription failure');
-  const notice = f.view.document.getElementById('jh-strategy29-bollinger-status');
-  const originalText = notice.textContent;
+  const badge = f.view.document.getElementById('jh-strategy29-status');
+  const originalDetails = badge.title;
   const originalFailure = runtime.diagnostics.runtimeFailure;
-  notice.remove();
+  badge.remove();
 
   // When the host's next route transition samples the still-stopped runtime
   f.view.history.pushState({}, '', '/zh-CN/futures/BTRUSDT');
-  const restored = f.view.document.getElementById('jh-strategy29-bollinger-status');
+  const restored = f.view.document.getElementById('jh-strategy29-status');
 
   // Then the failure remains visible in the route language without restarting observation
-  assert.notEqual(restored, notice);
+  assert.notEqual(restored, badge);
   assert.equal(restored.getAttribute('role'), 'status');
-  assert.notEqual(restored.textContent, originalText);
-  assert.match(restored.textContent, /策略 29 已停止/);
-  assert.match(restored.textContent, /synthetic interval subscription failure/);
+  assert.equal(restored.textContent, '策略29 ⚠');
+  assert.notEqual(restored.title, originalDetails);
+  assert.match(restored.title, /策略 29 已停止/);
+  assert.match(restored.title, /synthetic interval subscription failure/);
   assert.equal(runtime.diagnostics.runtimeFailure, originalFailure);
-  assert.equal(f.view.document.querySelectorAll('#jh-strategy29-bollinger-status').length, 1);
+  assert.equal(f.view.document.querySelectorAll('#jh-strategy29-status').length, 1);
   assert.equal(f.timers.size, 0);
 });
 
@@ -429,17 +463,17 @@ test('user sees a retained runtime failure when a replacement document body beco
   f.view.document.body.remove();
   t.after(() => { runtime.dispose(); f.dom.window.close(); });
   await observeStrategyCondition(() => runtime.diagnostics.runtimeFailure !== null, 'failure while the body is unavailable');
-  assert.equal(f.view.document.getElementById('jh-strategy29-bollinger-status'), null);
+  assert.equal(statusDetails(f), null);
 
   // When the host exposes its replacement body and changes the route locale
   f.view.document.documentElement.append(f.view.document.createElement('body'));
   f.view.history.pushState({}, '', '/zh-CN/futures/BTRUSDT');
 
   // Then the retained failure is presented once and sampling remains stopped
-  const notice = f.view.document.getElementById('jh-strategy29-bollinger-status');
-  assert.match(notice.textContent, /synthetic interval subscription failure/);
-  assert.equal(notice.getAttribute('role'), 'status');
-  assert.equal(f.view.document.querySelectorAll('#jh-strategy29-bollinger-status').length, 1);
+  const badge = f.view.document.getElementById('jh-strategy29-status');
+  assert.match(badge.title, /synthetic interval subscription failure/);
+  assert.equal(badge.getAttribute('role'), 'status');
+  assert.equal(f.view.document.querySelectorAll('#jh-strategy29-status').length, 1);
   assert.equal(f.timers.size, 0);
 });
 
@@ -462,14 +496,18 @@ test('user sees why Strategy 29 stopped marking a chart until another chart repl
   root.querySelector('iframe').contentWindow.tradingViewApi = { activeChart: () => chart };
   const runtime = installStrategy29(f.view);
   t.after(() => { runtime.dispose(); f.dom.window.close(); });
-  const notice = () => f.view.document.getElementById('jh-strategy29-bollinger-status');
 
   // When the failed context is sampled again
   await observeStrategyCondition(() => runtime.diagnostics.failed === true, 'candle export failure');
   f.tick();
 
-  // Then the page names the stopped chart and the reason while the observer keeps sampling
-  assert.match(notice().textContent, /^策略 29 在当前图表已停止标注.*synthetic export failure$/);
+  // Then a badge in the chart's top-right corner names the stopped chart and the reason in its tooltip,
+  // while the observer keeps sampling
+  const badge = f.view.document.getElementById('jh-strategy29-status');
+  assert.equal(badge.parentElement, root);
+  assert.equal(root.hasAttribute('data-jh-strategy29-status-host'), true);
+  assert.match(badge.style.cssText, /position: absolute; top: 8px; right: 72px/);
+  assert.match(badge.title.split('\n')[0], /^策略 29 在当前图表已停止标注.*synthetic export failure$/);
   assert.equal(runtime.diagnostics.runtimeFailure, null);
   assert.equal(f.timers.size, 1);
 
@@ -477,7 +515,7 @@ test('user sees why Strategy 29 stopped marking a chart until another chart repl
   chart = chartWith(() => new Promise(() => {}));
   f.tick();
 
-  // Then the notice ends with the context it described
-  assert.equal(notice(), null);
+  // Then the chart line ends with the context it described
+  assert.doesNotMatch(statusDetails(f) ?? '', /已停止标注/);
   assert.equal(runtime.diagnostics.failed, false);
 });

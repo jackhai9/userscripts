@@ -25,6 +25,7 @@ function startupFixture() {
     isLadderStoppedError: (error) => error.name === 'LadderStoppedError',
     createTradingViewContinuousSaveController: () => { starts += 1; return 'outer-owner'; },
     warn: (...args) => warnings.push(args),
+    reportCoalescerToolNameBreak: () => { throw new Error('unexpected tool-name contract break'); },
     CONTINUOUS_CHART_REMOVE_SAVE_QUIET_MS: 120,
     CONTINUOUS_CHART_REMOVE_SAVE_MAX_WAIT_MS: 400,
     CONTINUOUS_CHART_SUBMIT_EVENT_WAIT_MS: 250,

@@ -33,6 +33,7 @@ function remoteFixture(t) {
     getValue: (key, defaultValue) => values.has(key) ? values.get(key) : defaultValue,
     setValue: (key, value) => { values.set(key, value); writes.push({ key, value }); },
     getGatewayState: () => ({ available: true, configured: true, settingsRevision: 1 }),
+    onModuleFailure() { throw new Error('unexpected remote module failure'); },
   });
   t.after(() => { remote.dispose(); host.close(); });
   return { host, clock, gateway, remote, writes, panel: () => host.document.getElementById('jh-strategy29-summary-panel') };

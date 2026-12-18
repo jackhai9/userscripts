@@ -24,6 +24,7 @@ function remoteConfiguration(host, transport, reads, writes) {
     setValue(key, value) { writes.push({ key, value }); },
     getGatewayState: () => ({ available: true, configured: true, settingsRevision: 1 }),
     pollIntervalMs: 1000,
+    onModuleFailure() {},
   };
 }
 
@@ -31,6 +32,7 @@ for (const [label, changed, message] of [
   ['missing page window', { view: null }, 'Strategy 29 remote summary requires a page window'],
   ['missing position writer', { setValue: null }, 'Strategy 29 remote summary setValue is invalid'],
   ['too-short poll interval', { pollIntervalMs: 999 }, 'Strategy 29 remote poll interval is invalid'],
+  ['missing failure reporter', { onModuleFailure: null }, 'Strategy 29 remote summary onModuleFailure is invalid'],
 ]) {
   test(`user rejects a remote summary with ${label} before installing a panel`, async (t) => {
     // Given an invalid public remote-summary configuration and a fresh page.

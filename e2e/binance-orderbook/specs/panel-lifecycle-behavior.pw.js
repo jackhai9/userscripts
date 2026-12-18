@@ -447,123 +447,44 @@ test('user keeps an unchanged panel free of DOM writes during repeated stable re
   expect(errors).toEqual([]);
 });
 
-/** Build native-looking quantity markup while retaining real layout and buttons. */
-async function mountQuantityLabels(page, { mode, combined }) {
-  return page.evaluate(({ mode, combined }) => {
+test('user gets no ladder quantity from 可开 text once Binance removes its quantity ids', async ({ page }) => {
+  // Given the open form shows 可开 labels beside its buttons but no native quantity test ids.
+  const { errors } = await openUserscriptScenario(page, createCancelScenario());
+  await page.evaluate(() => {
     const root = document.querySelector('.order-entry');
     root.querySelectorAll('[data-testid^="max-"]').forEach(element => element.remove());
-    root.style.display = 'grid';
-    root.style.gridTemplateColumns = 'repeat(2,minmax(0,1fr))';
-    root.style.position = 'relative';
-    root.style.columnGap = '4px';
-    const buttons = [...root.querySelectorAll('button')];
-    buttons.forEach((button, index) => {
-      button.style.gridRow = '2';
-      button.style.gridColumn = String(index + 1);
-      button.style.width = '100%';
-    });
-    const label = mode === 'OPEN' ? '可开' : '可平';
-    const malformed = document.createElement('small');
-    malformed.textContent = `${label} unavailable`;
-    malformed.style.position = 'absolute';
-    malformed.style.top = '0';
-    root.append(malformed);
-    const above = document.createElement('small');
-    above.textContent = `${label} 888 HYPE`;
-    above.style.position = 'absolute';
-    above.style.top = '-400px';
-    root.append(above);
-    const labels = [];
-    if (combined) {
-      const element = document.createElement('div');
-      element.id = 'fixture-combined-quantity';
-      element.textContent = `${label} 12 HYPE ${label} 34 HYPE`;
-      element.style.gridColumn = '1 / -1';
-      element.style.gridRow = '3';
-      root.append(element);
-      labels.push(element);
-    } else {
-      for (const [index, quantity] of ['12', '34'].entries()) {
-        const element = document.createElement('div');
-        element.id = index === 0 ? 'fixture-long-quantity' : 'fixture-short-quantity';
-        element.textContent = `${label} ${quantity} HYPE`;
-        element.style.gridColumn = String(index + 1);
-        element.style.gridRow = '3';
-        root.append(element);
-        labels.push(element);
-      }
-    }
-    const below = document.createElement('small');
-    below.textContent = `${label} 999 HYPE`;
-    below.style.position = 'absolute';
-    below.style.top = '500px';
-    root.append(below);
-    window.__TM_CLOSE_LONG_DEBUG__.renderPanel();
-    return {
-      buttonCenters: buttons.map(button => {
-        const rect = button.getBoundingClientRect();
-        return (rect.left + rect.right) / 2;
-      }),
-      labelCenters: labels.map(element => {
-        const rect = element.getBoundingClientRect();
-        return (rect.left + rect.right) / 2;
-      }),
-      aboveDistance: above.getBoundingClientRect().top - buttons[0].getBoundingClientRect().bottom,
-      belowDistance: below.getBoundingClientRect().top - buttons[0].getBoundingClientRect().bottom,
-    };
-  }, { mode, combined });
-}
-
-for (const combined of [false, true]) {
-  test(`user reads both open quantities from ${combined ? 'one shared label' : 'directional labels'} beside native buttons`, async ({ page }) => {
-    // Given native test ids are absent and actual layout places valid labels beside their buttons.
-    const { errors } = await openUserscriptScenario(page, createCancelScenario());
-    const geometry = await mountQuantityLabels(page, { mode: 'OPEN', combined });
-    expect(geometry.buttonCenters[0]).toBeLessThan(geometry.buttonCenters[1]);
-    expect(geometry.aboveDistance).toBeLessThan(-32);
-    expect(geometry.belowDistance).toBeGreaterThan(240);
-    if (combined) {
-      expect(geometry.buttonCenters[0]).toBeLessThan(geometry.labelCenters[0]);
-      expect(geometry.buttonCenters[1]).toBeGreaterThan(geometry.labelCenters[0]);
-    }
-
-    // When the complete production planner reads each directional source without submitting it.
-    const quantities = await page.evaluate(async () => {
-      const long = await window.__TM_CLOSE_LONG_DEBUG__.buildLadderPlan('OPEN_LONG');
-      const short = await window.__TM_CLOSE_LONG_DEBUG__.buildLadderPlan('OPEN_SHORT');
-      return { long: long.baseQty, short: short.baseQty };
-    });
-
-    // Then valid nearby labels own the quantities while malformed and far-away text is ignored.
-    expect(quantities).toEqual({ long: '12', short: '34' });
-    await expectNoOrderActions(page);
-    expect(errors).toEqual([]);
+    root.insertAdjacentHTML('beforeend', '<div>可开 12 HYPE</div><div>可开 34 HYPE</div>');
   });
-}
 
-test('user resolves close direction from real nearby quantities and reacts to a confirmed zero side', async ({ page }) => {
-  // Given native ids are absent while independently positioned labels confirm both close quantities.
+  // When the production planner reads the long open quantity.
+  const failure = await page.evaluate(() => window.__TM_CLOSE_LONG_DEBUG__.buildLadderPlan('OPEN_LONG')
+    .then(() => null, error => ({ kind: error.continuousRecoveryKind, message: error.message })));
+
+  // Then the quantity stays unknown instead of being guessed from nearby text.
+  expect(failure).toEqual({ kind: 'market_data_not_ready', message: '未读取到可开数量' });
+  await expectNoOrderActions(page);
+  expect(errors).toEqual([]);
+});
+
+test('user resolves close direction from native quantity ids and reacts to a confirmed zero side', async ({ page }) => {
+  // Given Binance's quantity ids confirm both close quantities.
   const { errors } = await openUserscriptScenario(page, createCancelScenario({
     ui: { tradeMode: 'CLOSE' },
     positions: [{ symbol: CURRENT_SYMBOL, side: 'LONG', quantity: '12' }, { symbol: CURRENT_SYMBOL, side: 'SHORT', quantity: '34' }],
   }));
-  const geometry = await mountQuantityLabels(page, { mode: 'CLOSE', combined: false });
-  expect(geometry.labelCenters).toEqual(geometry.buttonCenters);
-  expect(geometry.aboveDistance).toBeLessThan(-16);
-  expect(geometry.belowDistance).toBeGreaterThan(200);
 
   // When the user chooses the short direction and the production resolver reads current native text.
   await page.locator(SHORT).click();
   const action = await page.evaluate(() => {
     const result = window.__TM_CLOSE_LONG_DEBUG__.resolveTradeAction();
-    return { mode: result.mode, side: result.side, by: result.by, longQty: result.longQty, shortQty: result.shortQty, qtySource: result.qtySource };
+    return { mode: result.mode, side: result.side, by: result.by, longQty: result.longQty, shortQty: result.shortQty };
   });
 
-  // Then the chosen side and exact quantities come from the nearby native labels.
-  expect(action).toEqual({ mode: 'CLOSE', side: '平空', by: 'dual_panel', longQty: 12, shortQty: 34, qtySource: 'near_button' });
+  // Then the chosen side and exact quantities come from the native ids.
+  expect(action).toEqual({ mode: 'CLOSE', side: '平空', by: 'dual_panel', longQty: 12, shortQty: 34 });
 
-  // When the native long-side label confirms that its position has reached zero.
-  await page.locator('#fixture-long-quantity').evaluate(element => { element.textContent = '可平 0 HYPE'; });
+  // When the native long-side quantity confirms that its position has reached zero.
+  await page.locator('[data-testid="max-sell-amount"]').evaluate(element => { element.textContent = '可平 0 HYPE'; });
   await page.evaluate(() => window.__TM_CLOSE_LONG_DEBUG__.renderPanel());
 
   // Then only the remaining short position stays actionable in both panel and native controls.
@@ -611,9 +532,9 @@ test('user keeps cached close display while refusing execution until both native
   await expect(page.locator(SHORT)).toBeDisabled();
   const recovered = await page.evaluate(() => {
     const result = window.__TM_CLOSE_LONG_DEBUG__.resolveTradeAction();
-    return { side: result.side, longQty: result.longQty, shortQty: result.shortQty, qtySource: result.qtySource };
+    return { side: result.side, longQty: result.longQty, shortQty: result.shortQty };
   });
-  expect(recovered).toEqual({ side: '平多', longQty: 3, shortQty: 0, qtySource: 'testid' });
+  expect(recovered).toEqual({ side: '平多', longQty: 3, shortQty: 0 });
   await expectNoOrderActions(page);
   expect(errors).toEqual([]);
 });

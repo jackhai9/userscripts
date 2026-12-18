@@ -159,15 +159,24 @@ or stale facts. Clock rollback does not invalidate otherwise coherent metadata.
 
 Authentication failure affects only the remote summary, not local chart detection.
 Invalid provider state stops the remote module at its job boundary, retires its
-panel and request, and displays a localized failure notice. Local sampling keeps
+panel and request, and reports a localized failure to the status badge. Local sampling keeps
 running. The stopped module does not automatically retry invalid configuration.
 The shared provider preserves the Strategy27 installation namespace, update URL
 and private gateway keys. Update both existing scripts and reload. Both load
-orders are supported. Without the current provider, Strategy29 displays a localized
-client setup notice while local chart detection continues. Strategy29 reads its
+orders are supported. Without the current provider, Strategy29 reports a localized
+client setup problem while local chart detection continues; it waits for the page
+`load` event first, because Strategy27 starts at document-idle after Strategy29's
+document-start and would otherwise flash a false notice. Strategy29 reads its
 position and collapsed state directly from its own GM storage. No other script
 publishes coordinates or supplies a migration marker. The current page singleton
 prevents duplicate observers and timers when the script is injected twice.
+
+All Strategy29 problems (stopped chart marking, stopped remote summary, missing
+client) share one small `策略29 ⚠` badge (`#jh-strategy29-status`) at the top right of
+the visible `.chart-widget-root`, left of TradingView's own top-right controls; its
+`title` lists every current problem. It replaces the former full-width yellow notices,
+which covered positions on small screens. Without a single visible chart root the
+badge is fixed to the viewport's top right. No problem means no badge.
 
 The public transport accepts only exact fixed status/event routes and validated
 query fields. Requests carry no caller-selected origin, headers or body. The
@@ -248,7 +257,7 @@ A bearish setup requires the Bollinger middle line to cross down through SMA60 w
 
 The current Binance `trading-platform-30` chart runtime exposes `exportData()` as row-major numeric-keyed OHLC objects. The parser deliberately enforces that observed contract and fails if the schema changes. It validates the entire export before filtering closed bars: intraday timestamps must lie on the UTC interval grid, D/W timestamps must be at UTC midnight, weekly timestamps must be Mondays, and positive timestamp deltas must be multiples of the bar duration. Missing bars remain valid; multi-day and multi-week feeds do not have to share the Unix epoch's phase. Off-grid or incompatible-spacing snapshots are recoverable and never reach detection.
 
-`dataReady()` alone is insufficient: Binance's chart implementation checks whether data is nonempty, not whether an interval switch has completed. A chart-owned interval session subscribes to `onIntervalChanged()` and `onDataLoaded()`. An interval change increments a revision and blocks exports until data completion; callbacks never export or mutate drawings. Every asynchronous export and scheduled overlay redraw revalidates the session identity/revision as well as chart instance, route symbol, and resolution. This rejects stale work even after a rapid `1S -> 1 -> 1S` switch. Stop, page hiding, teardown, and chart replacement dispose the session and remove only the script-owned overlay.
+`dataReady()` alone is insufficient, and only its callback form is a readiness check: on Trading Platform 30, `dataReady()` without a callback returns a Promise (always truthy) whose null-owner subscription may never resolve, while `dataReady(callback)` returns the current boolean. `isTradingViewChartDataLoaded` in `src/shared/tradingview-target.js` uses the callback form and fails if it stops returning a boolean. Exporting before data loads throws `time scale points range is null`; the Promise form let that happen and stopped marking. Beyond that, Binance's chart implementation checks whether data is nonempty, not whether an interval switch has completed. A chart-owned interval session subscribes to `onIntervalChanged()` and `onDataLoaded()`. An interval change increments a revision and blocks exports until data completion; callbacks never export or mutate drawings. Every asynchronous export and scheduled overlay redraw revalidates the session identity/revision as well as chart instance, route symbol, and resolution. This rejects stale work even after a rapid `1S -> 1 -> 1S` switch. Stop, page hiding, teardown, and chart replacement dispose the session and remove only the script-owned overlay.
 
 Each interval session uses a private subscription owner token. The observed Binance chart integration calls `unsubscribeAll(null)` on both data-loaded and interval-changed channels when binding its own callbacks. Sharing the null owner lets that native initialization silently remove our callbacks, leaving a running monitor stuck waiting for data that has already arrived. Cleanup uses the same private token and exact callbacks; it never clears native or other-script subscriptions.
 

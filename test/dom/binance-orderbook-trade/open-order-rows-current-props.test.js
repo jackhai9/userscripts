@@ -5,7 +5,7 @@ import { createRoot } from 'react-dom/client';
 import { flushSync } from 'react-dom';
 import { JSDOM } from 'jsdom';
 import { captureThrownError } from '../../helpers/orderbook-migration-errors.js';
-import { readNativeReplacementOrder } from '../../../src/binance-orderbook-trade/dom/open-order-rows.js';
+import { NativeOrderRowShapeError, readNativeReplacementOrder } from '../../../src/binance-orderbook-trade/dom/open-order-rows.js';
 
 const h = React.createElement;
 const SYMBOL = 'AINUSDT';
@@ -101,4 +101,19 @@ test('user stops preflight for an order row React has already unmounted', t => {
   // Then the removed row cannot authorize a cancellation
   assert.equal(removedRow.isConnected, false);
   assert.equal(error?.message, '无法确认原生订单编号，已停止撤单');
+  assert.equal(error instanceof NativeOrderRowShapeError, false);
+});
+
+test('user learns that a mounted order row no longer carries Binance\'s order props', t => {
+  // Given a row component that renders the order without passing its ids on props
+  const { root, row } = mount(t);
+  const RenamedRow = ({ item }) => h('div', { 'data-order-id': item.orderId }, item.origQty);
+  flushSync(() => root.render(h('div', null, h(RenamedRow, { item: order(1, '0') }))));
+
+  // When the cancellation preflight reads the mounted row
+  const error = captureThrownError(() => readNativeReplacementOrder(row(1), SYMBOL));
+
+  // Then the read stops with the error that marks a changed row component
+  assert.equal(error instanceof NativeOrderRowShapeError, true);
+  assert.equal(error.message, '无法确认原生订单编号，已停止撤单');
 });

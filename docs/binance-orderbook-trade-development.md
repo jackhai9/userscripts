@@ -261,6 +261,43 @@ model `saveChart(callback, options)` rather than passing a snapshot as the first
 argument. Browser fixtures report serialization, callback delivery and native
 save requests separately, using request IDs to verify exactly-once delivery.
 
+The continuous controller recognizes order lines by
+`activeChart().getShapeById(id).lineDataSource().toolname`. Live on 2026-12-18 every
+drawing on EDEN and BTC exposed a string `toolname`, and an id that is already gone
+throws `There is no such shape`; that throw is skipped. A shape without
+`lineDataSource()` or `toolname` means TradingView changed the shape API, so
+continuous orders save the whole chart again; it raises the `chart-save` dependency
+alert once with reason `coalescer-tool-name`.
+
+### Silent-failure dependency alerts (2.7.321)
+
+Reads of Binance and TradingView internals that used to fail silently now raise the
+panel's dependency alert once, while the read itself still fails closed:
+
+- `account-orders` / `native-list`: a failed Open Orders read (7-second complete-list
+  load, close-order sum mismatch, replacement list update, cancellation check) is
+  reported only when `describeMissingOpenOrderListOwner` finds no scroll host owned by
+  a list with `conRef` and `renderItem`. A loading or filtered list still passes.
+- `account-orders` / `native-order-row`: a mounted row with no component above it that
+  carries `orderId` and `symbol` (`NativeOrderRowShapeError`). An unmounted row throws
+  the ordinary error and is not reported.
+- `orderbook-precision` / `precision-menu`: a structural `OrderbookPrecisionDomError`.
+  `listbox identity changed between renders` is transient and not reported.
+- `trade-quantity` / `testid`: openable and closeable quantities come only from
+  `max-buy-amount`/`max-sell-amount` (live on 2026-12-18 in open and close mode for
+  Limit, Market, Conditional and Post Only on the FlexLayout page). The former
+  geometric `可开`/`可平` text scan near the buttons is gone; a missing id leaves that
+  side pending. Both ids absent for 60 s while the quantity input and a trade button
+  render raises the alert.
+- `depth-profile` / `chart-geometry` and `chart-host`: a chart whose TradingView model
+  is up but whose pane, price scale or price axis cannot be read for 60 s, or an
+  invalid chart root/frame count.
+- `request-headers` / `bapi-fetch`: no Binance `/bapi/` request carrying `csrftoken`
+  for 60 s while trade buttons render (signed in). Leverage reset, position checks and
+  automatic rebalance depend on those headers.
+
+Each 60-second wait restarts when the page is hidden or leaves the trading route.
+
 Strategy27/29/31 transient annotations use the shared SVG overlay and never
 enter the native drawing/save pipeline. Native order lines and manual drawings
 continue to use the host chart APIs. Live verification must measure new calls
@@ -891,6 +928,11 @@ positionSide LONG, quantity 0.04`, answered `reduceOnly true`, and the long's �
 0.00. The reset button then set the multiplier from 4 to 1 and disabled itself, and the order-type
 row fit its 250px list with the short `只做 Maker` label. Not observed: the body with `滑点容差` or
 `止盈/止损` checked, an English form, an unknown outcome or a held click.
+
+Installed 2.7.320 was checked on NVDAUSDT on 2026-12-18 after a reload, without orders: the
+panel on Market and on Conditional both showed `0.04 × 1 = 0.04 ≥5U @ 135.86`, the size the click
+sends, instead of the former `0.01 × 1` from the dead `#__APP_DATA` mark price. Conditional's
+title carried the trigger-price caveat. No dependency alert; the form was restored to Market.
 
 ## Ladder Taker Orders
 

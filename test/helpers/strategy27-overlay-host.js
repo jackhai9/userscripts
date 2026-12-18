@@ -17,7 +17,7 @@ export function createStrategy27OverlayHost({ bars = [[10, 1.25, 1.3, 1.2, 1.25]
   const interval = delegate(), loaded = delegate();
   const chart = {
     symbol: () => currentSymbol, resolution: () => currentResolution,
-    hasModel: () => true, dataReady: () => true,
+    hasModel: () => true, dataReady: callback => { if (typeof callback !== 'function') return Promise.resolve(true); callback(); return true; },
     onIntervalChanged: () => interval, onDataLoaded: () => loaded,
     createShape(...args) { created.push(args); throw new Error('Native marker creation is forbidden'); },
     removeEntity(id) { removed.push(id); throw new Error('Native marker removal is forbidden'); },

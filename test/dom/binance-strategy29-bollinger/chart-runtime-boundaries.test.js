@@ -90,6 +90,32 @@ test('user removes obsolete strategy markers when revised native candles contain
   assert.deepEqual(fixture.errors, []);
 });
 
+test('user keeps marking a chart whose candles arrive after its model', async (t) => {
+  // Given the first chart session starts while TradingView has a model but no candles yet, when its
+  // export would throw and its callback-less dataReady() is a pending Promise.
+  const fixture = monitorFixture(t);
+  fixture.host.setDataReady(false);
+
+  // When the monitor samples before the candles arrive.
+  await fixture.monitor.tick();
+  await fixture.monitor.tick();
+
+  // Then it waits without exporting and without stopping the chart.
+  assert.deepEqual(fixture.host.exports, []);
+  assert.equal(fixture.monitor.chartFailure, null);
+  assert.equal(fixture.monitor.diagnostics.lastLocalFailure, null);
+
+  // When the candles load and the next sample runs.
+  fixture.host.finishData();
+  await sample(fixture);
+
+  // Then the chart is exported once and marked.
+  assert.equal(fixture.host.exports.length, 1);
+  assert.equal(fixture.monitor.chartFailure, null);
+  assert.equal(fixture.monitor.diagnostics.layerSize > 0, true);
+  assert.deepEqual(fixture.errors, []);
+});
+
 test('user ignores a late export error from a retired interval and renders the fresh interval', async (t) => {
   // Given a pending native export in the one-minute interval.
   const fixture = monitorFixture(t);

@@ -3,7 +3,7 @@
 // @namespace    binance.orderbook.trade
 // @icon         data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2064%2064%22%3E%3Crect%20width%3D%2264%22%20height%3D%2264%22%20rx%3D%2214%22%20fill%3D%22%23f0b90b%22%2F%3E%3Ctext%20x%3D%2232%22%20y%3D%2249%22%20text-anchor%3D%22middle%22%20font-family%3D%22Arial%2C%20sans-serif%22%20font-size%3D%2242%22%20font-weight%3D%22800%22%20fill%3D%22%23111827%22%3EJ%3C%2Ftext%3E%3C%2Fsvg%3E
 // @icon64       data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2064%2064%22%3E%3Crect%20width%3D%2264%22%20height%3D%2264%22%20rx%3D%2214%22%20fill%3D%22%23f0b90b%22%2F%3E%3Ctext%20x%3D%2232%22%20y%3D%2249%22%20text-anchor%3D%22middle%22%20font-family%3D%22Arial%2C%20sans-serif%22%20font-size%3D%2242%22%20font-weight%3D%22800%22%20fill%3D%22%23111827%22%3EJ%3C%2Ftext%3E%3C%2Fsvg%3E
-// @version      2.7.320
+// @version      2.7.321
 // @author       jackhai9
 // @description  单击订单簿价格，按当前开仓/平仓 tab 自动填数量并执行下单，内置数量倍率面板
 // @match        https://www.binance.com/*/futures/*
@@ -36,7 +36,6 @@ import {
 } from './core/cancel-orders.js';
 import {
   BINANCE_PAGE_TEXT,
-  buildBinanceTextAlternation,
   hasBinanceCurrentSymbolOpenOrdersEmptyText,
   includesBinancePageText,
   includesCompactBinancePageText,
@@ -326,12 +325,13 @@ import {
 import {
   findOpenOrderRowElements,
   getOpenOrderRowKey,
-  readNativeOrderIdentity,
-  readNativeReplacementOrder,
+  NativeOrderRowShapeError,
+  readNativeOrderIdentity as readNativeOrderIdentityDom,
+  readNativeReplacementOrder as readNativeReplacementOrderDom,
   getOpenOrderRowCells,
   readOpenOrdersScopeText as readOpenOrdersScopeTextDom,
 } from './dom/open-order-rows.js';
-import { readNativeOpenOrderWindow } from './dom/open-orders-pagination.js';
+import { describeMissingOpenOrderListOwner, readNativeOpenOrderWindow } from './dom/open-orders-pagination.js';
 import { buildExchangeRulesIndex } from './core/exchange-rules-table.js';
 import { readVisibleOrderFeedbackEntries as readVisibleOrderFeedbackEntriesDom } from './dom/order-feedback-scan.js';
 import {
@@ -438,12 +438,6 @@ const hasCancellationAccountStream = installOrderSoundScope(
   const BINANCE_PERSIST_KEY = 'persist:futures-trade-ui';
   const BINANCE_POST_ONLY_ORDER_TYPE = 'POST_ONLY';
   const BINANCE_CONDITIONAL_ORDER_TYPE = 'CONDITIONAL';
-  const BINANCE_CLOSEABLE_QUANTITY_LABEL_PATTERN = buildBinanceTextAlternation(
-    BINANCE_PAGE_TEXT.closeableQuantity,
-  );
-  const BINANCE_OPENABLE_QUANTITY_LABEL_PATTERN = buildBinanceTextAlternation(
-    BINANCE_PAGE_TEXT.openableQuantity,
-  );
   const BINANCE_POST_ONLY_TIME_IN_FORCE = 'GTC';
   const PANEL_ID = 'jh-binance-close-qty-multiplier-panel';
   const INPUT_ID = 'jh-binance-close-qty-multiplier-input';
@@ -555,6 +549,13 @@ const hasCancellationAccountStream = installOrderSoundScope(
   const CONTINUOUS_CHART_REMOVE_SAVE_QUIET_MS = 120;
   const CONTINUOUS_CHART_REMOVE_SAVE_MAX_WAIT_MS = 400;
   const CONTINUOUS_CHART_SUBMIT_EVENT_WAIT_MS = 250;
+  let coalescerToolNameBreakReported = false;
+  /** Order lines are no longer matched, so continuous orders save the whole chart again: report it once. */
+  function reportCoalescerToolNameBreak(error) {
+    if (coalescerToolNameBreakReported) return;
+    coalescerToolNameBreakReported = true;
+    reportDependencyBreak('chart-save')({ reason: 'coalescer-tool-name', detail: error.message });
+  }
   const LADDER_MAKER_BUFFER_LEVELS = 1;
   const LADDER_REPRICE_PAUSE_EVERY_ATTEMPTS = 5;
   const LADDER_REPRICE_PAUSE_MS = 3000;
@@ -1932,6 +1933,8 @@ const hasCancellationAccountStream = installOrderSoundScope(
   // 策略：拦截 window.fetch，从 Binance 自身发出的 bapi 请求里缓存 header，
   // 后续 adjustLeverageApi 复用这些 header。
   let cachedBncHeaders = null;
+  let bapiFetchSeenCount = 0;
+  let bncHeaderExtractError = null;
   let resolveBncHeadersReady;
   const bncHeadersReady = new Promise((resolve) => {
     resolveBncHeadersReady = resolve;
@@ -1958,6 +1961,7 @@ const hasCancellationAccountStream = installOrderSoundScope(
     // fetch(url, { headers }) 或 fetch(Request, { headers })
     const url = getFetchRequestUrl(args);
     if (!url.includes('/bapi/')) return null;
+    bapiFetchSeenCount += 1;
 
     // headers 可能在 args[1] 或 args[0]（Request 对象）上
     let headers = args[1]?.headers;
@@ -2332,7 +2336,10 @@ const hasCancellationAccountStream = installOrderSoundScope(
       try {
         const snapshot = extractHeadersFromFetchArgs(args);
         if (snapshot) cacheBncHeaders(snapshot);
-      } catch (_e) { /* 不干扰原始请求 */ }
+      } catch (error) {
+        // Never interfere with Binance's own request; syncRequestHeadersContract reports what stays missing.
+        bncHeaderExtractError = error;
+      }
       const capture = activeLadderSubmitCapture;
       const requestUrl = getFetchRequestUrl(args);
       const orderEndpoint = getFetchRequestMethod(args) === 'POST' ? readBinanceOrderEndpoint(requestUrl) : null;
@@ -2649,7 +2656,14 @@ const hasCancellationAccountStream = installOrderSoundScope(
     }
   }
 
+  const reportOrderbookPrecisionBreak = reportDependencyBreak('orderbook-precision');
+  let orderbookPrecisionBreakReported = false;
+
   function recordOrderbookPrecisionDomFailure(symbol, error) {
+    if (error.structural && !orderbookPrecisionBreakReported) {
+      orderbookPrecisionBreakReported = true;
+      reportOrderbookPrecisionBreak({ reason: 'precision-menu', detail: error.message });
+    }
     if (!isCurrentObservedSymbol(symbol)) return;
     orderbookPrecisionState = {
       ...orderbookPrecisionState,
@@ -3444,8 +3458,8 @@ const hasCancellationAccountStream = installOrderSoundScope(
   }
 
   function readOpenableQtyForSide(side) {
-    const { longQty, shortQty, qtySource } = readOpenableQty(findOpenLongButton(), findOpenShortButton());
-    return { qty: side === 'LONG' ? longQty : shortQty, qtySource };
+    const { longQty, shortQty } = readOpenableQty();
+    return { qty: side === 'LONG' ? longQty : shortQty };
   }
 
   async function readOpenBaseQtyForLadder(spec, referencePrice) {
@@ -3477,14 +3491,11 @@ const hasCancellationAccountStream = installOrderSoundScope(
 
   function readCloseBaseQtyForLadder(spec) {
     const symbol = getCurrentSymbol();
-    if (!isCloseSnapshotReady(symbol)) return { qty: null, qtySource: null };
+    if (!isCloseSnapshotReady(symbol)) return { qty: null };
     const raw = readCloseContext(symbol);
     const hasConfirmedContext = raw.knowsLong && raw.knowsShort;
     const qty = hasConfirmedContext ? (spec.side === 'LONG' ? raw.longQty : raw.shortQty) : null;
-    return {
-      qty: qty != null ? normalizeDecimalString(String(qty)) : null,
-      qtySource: raw.qtySource,
-    };
+    return { qty: qty != null ? normalizeDecimalString(String(qty)) : null };
   }
 
   function createClosePositionCompletedError() {
@@ -3766,7 +3777,6 @@ const hasCancellationAccountStream = installOrderSoundScope(
       autoFitPercent: autoFitPercent,
       autoFitLevels,
       prices: orderPrices,
-      qtySource: base.qtySource,
       orders: orderPrices.map((price, index) => ({ price, qty: allocation.quantities[index] })),
     };
   }
@@ -5577,6 +5587,7 @@ const hasCancellationAccountStream = installOrderSoundScope(
           settleQuietMs: CONTINUOUS_CHART_REMOVE_SAVE_QUIET_MS,
           maxWaitMs: CONTINUOUS_CHART_REMOVE_SAVE_MAX_WAIT_MS,
           submitEventDiscoveryMs: CONTINUOUS_CHART_SUBMIT_EVENT_WAIT_MS,
+          onToolNameContractBreak: reportCoalescerToolNameBreak,
         });
       }, { signal });
     } catch (error) {
@@ -6207,6 +6218,7 @@ const hasCancellationAccountStream = installOrderSoundScope(
       emit('ERR', '等待撤单完成时未找到当前委托面板', missingScope);
       return { ok: false, status: lastStatus, root: currentRoot, missingScope };
     }
+    if (lastStatus === 'list_not_confirmed') reportOpenOrderListShape(currentRoot, 'cancellation check');
     return { ok: false, status: lastStatus, root: currentRoot };
   }
 
@@ -6388,7 +6400,10 @@ const hasCancellationAccountStream = installOrderSoundScope(
       }
       return null;
     }, OPEN_ORDERS_LAZY_LOAD_TIMEOUT_MS, abortSignal);
-    if (!state) throw new Error('当前委托完整列表 7 秒内未加载完成');
+    if (!state) {
+      reportOpenOrderListShape(getActiveOpenOrdersScope(), 'complete-list load');
+      throw new Error('当前委托完整列表 7 秒内未加载完成');
+    }
     return state.rows;
   }
 
@@ -6608,7 +6623,10 @@ const hasCancellationAccountStream = installOrderSoundScope(
           ? absent(item)
           : absent(item.strategySubIdTwo) && absent(item.strategySubIdThree));
       }, LADDER_REPLACE_OPEN_ORDERS_CLEAR_TIMEOUT_MS, abortSignal);
-      if (!listUpdated) throw new Error('已撤订单列表尚未更新，已停止重新挂单');
+      if (!listUpdated) {
+        reportOpenOrderListShape(getActiveOpenOrdersScope(), 'replacement list update');
+        throw new Error('已撤订单列表尚未更新，已停止重新挂单');
+      }
     } finally {
       activeCancelReceipts = null;
     }
@@ -7750,6 +7768,7 @@ const hasCancellationAccountStream = installOrderSoundScope(
     const view = readNativeOpenOrderWindow(root, plan.symbol);
     if (!view?.complete || view.data.filter(item => item?.symbol === plan.symbol).length
       !== readCurrentSymbolOpenOrderRows(root, plan.symbol).length) {
+      reportOpenOrderListShape(root, 'close-order sum');
       throw new Error('当前委托列表与原生数据不一致，已停止撤单');
     }
     // Rendered row keys come from cell text and can repeat for same-price orders; the order ID cannot.
@@ -8370,123 +8389,22 @@ const hasCancellationAccountStream = installOrderSoundScope(
     return parseNumber(m[1]);
   }
 
-  function readCloseableQtyByTestIds() {
-    // Binance UI:
-    // max-sell-amount => 卖出可平(平多)
-    // max-buy-amount  => 买入可平(平空)
-    const longQty = readQtyByDataTestId('max-sell-amount');
-    const shortQty = readQtyByDataTestId('max-buy-amount');
-    if (longQty == null && shortQty == null) return null;
-    return { longQty, shortQty, qtySource: 'testid' };
-  }
-
-  function readOpenableQtyByTestIds() {
-    const longQty = readQtyByDataTestId('max-buy-amount');
-    const shortQty = readQtyByDataTestId('max-sell-amount');
-    if (longQty == null && shortQty == null) return null;
-    return { longQty, shortQty, qtySource: 'testid' };
-  }
-
-  function getButtonTextSearchRoot(button) {
-    if (!button) return null;
-    const localRoot = button.closest('[class*="order"], [data-testid*="order"]');
-    if (localRoot && localRoot !== document.body) return localRoot;
-    return getTradeSearchScopes().find((scope) => scope && scope !== document.body && scope.contains(button)) || null;
-  }
-
-  function readCloseableQtyNearButton(button) {
-    if (!button) return null;
-    const btnRect = button.getBoundingClientRect();
-    const root = getButtonTextSearchRoot(button);
-    if (!root) return null;
-    let best = null;
-    let bestScore = Infinity;
-    const nodes = root.querySelectorAll('div, span, p, small');
-    for (const node of nodes) {
-      if (node.closest(`#${PANEL_ID}`)) continue;
-      const text = (node.textContent || '').trim();
-      if (!includesBinancePageText(text, BINANCE_PAGE_TEXT.closeableQuantity)) continue;
-      const m = text.match(new RegExp(
-        `(?:${BINANCE_CLOSEABLE_QUANTITY_LABEL_PATTERN})\\s*([\\d,]*\\.?\\d+)`,
-        'i',
-      ));
-      if (!m) continue;
-      const qty = parseNumber(m[1]);
-      if (!(qty >= 0)) continue;
-      const r = node.getBoundingClientRect();
-      if (!r || !Number.isFinite(r.left)) continue;
-      const nodeX = (r.left + r.right) / 2;
-      const btnX = (btnRect.left + btnRect.right) / 2;
-      const dy = r.top - btnRect.bottom;
-      if (dy < -16 || dy > 200) continue;
-      const dx = Math.abs(nodeX - btnX);
-      const score = dx + Math.abs(dy) * 2;
-      if (score < bestScore) {
-        bestScore = score;
-        best = qty;
-      }
-    }
-    return best;
-  }
-
-  function readCloseableQty(closeLongBtn, closeShortBtn) {
-    const fromTestId = readCloseableQtyByTestIds();
-    if (fromTestId) return fromTestId;
+  /**
+   * Binance's own test ids are the only quantity source: a missing one leaves that side unknown, which
+   * every consumer treats as pending. Both missing for long is reported by syncTradeQuantityContract.
+   * max-sell-amount: closeable long / openable short; max-buy-amount: closeable short / openable long.
+   */
+  function readCloseableQty() {
     return {
-      longQty: readCloseableQtyNearButton(closeLongBtn),
-      shortQty: readCloseableQtyNearButton(closeShortBtn),
-      qtySource: 'near_button',
+      longQty: readQtyByDataTestId('max-sell-amount'),
+      shortQty: readQtyByDataTestId('max-buy-amount'),
     };
   }
 
-  function readQtyTextNearButton(button, labels, labelPattern) {
-    if (!button) return null;
-    const btnRect = button.getBoundingClientRect();
-    const root = getButtonTextSearchRoot(button);
-    if (!root) return null;
-    let best = null;
-    let bestScore = Infinity;
-    const nodes = root.querySelectorAll('div, span, p, small');
-    const re = new RegExp(`(?:${labelPattern})\\s*([\\d,]*\\.?\\d+)`, 'gi');
-    for (const node of nodes) {
-      const text = (node.textContent || '').replace(/\s+/g, ' ').trim();
-      if (!includesBinancePageText(text, labels)) continue;
-      re.lastIndex = 0;
-      const matches = Array.from(text.matchAll(re));
-      if (!matches.length) continue;
-      const r = node.getBoundingClientRect();
-      if (!r || !Number.isFinite(r.left)) continue;
-      const nodeX = (r.left + r.right) / 2;
-      const btnX = (btnRect.left + btnRect.right) / 2;
-      const dy = r.top - btnRect.bottom;
-      if (dy < -32 || dy > 240) continue;
-      const dx = Math.abs(nodeX - btnX);
-      const score = dx + Math.abs(dy) * 2;
-      if (score >= bestScore) continue;
-      const matchIndex = matches.length > 1 && btnX < nodeX ? 0 : matches.length - 1;
-      const qty = normalizeDecimalString(matches[matchIndex]?.[1] || '');
-      if (!qty) continue;
-      bestScore = score;
-      best = qty;
-    }
-    return best;
-  }
-
-  function readOpenableQty(openLongBtn, openShortBtn) {
-    const fromTestId = readOpenableQtyByTestIds();
-    if (fromTestId) return fromTestId;
+  function readOpenableQty() {
     return {
-      longQty: readQtyTextNearButton(
-        openLongBtn,
-        BINANCE_PAGE_TEXT.openableQuantity,
-        BINANCE_OPENABLE_QUANTITY_LABEL_PATTERN,
-      ),
-      shortQty: readQtyTextNearButton(
-        openShortBtn,
-        BINANCE_PAGE_TEXT.openableQuantity,
-        BINANCE_OPENABLE_QUANTITY_LABEL_PATTERN,
-      ),
-      qtySource: 'near_button',
+      longQty: readQtyByDataTestId('max-buy-amount'),
+      shortQty: readQtyByDataTestId('max-sell-amount'),
     };
   }
 
@@ -8541,7 +8459,6 @@ const hasCancellationAccountStream = installOrderSoundScope(
       closeShortBtn: null,
       longQty: null,
       shortQty: null,
-      qtySource: null,
       knowsLong: false,
       knowsShort: false,
       hasLong: false,
@@ -8550,7 +8467,7 @@ const hasCancellationAccountStream = installOrderSoundScope(
     if (!isCurrentObservedSymbol(expectedSymbol)) return pending;
     const closeLongBtn = findCloseLongButton();
     const closeShortBtn = findCloseShortButton();
-    const { longQty, shortQty, qtySource } = readCloseableQty(closeLongBtn, closeShortBtn);
+    const { longQty, shortQty } = readCloseableQty();
     if (!isCurrentObservedSymbol(expectedSymbol)) return pending;
     const knowsLong = longQty != null;
     const knowsShort = shortQty != null;
@@ -8562,7 +8479,6 @@ const hasCancellationAccountStream = installOrderSoundScope(
       closeShortBtn,
       longQty,
       shortQty,
-      qtySource,
       knowsLong,
       knowsShort,
       hasLong,
@@ -9512,11 +9428,11 @@ const hasCancellationAccountStream = installOrderSoundScope(
     if (!isCurrentObservedSymbol(currentSymbol) || rawCloseContext.symbol !== currentSymbol) return null;
     const direction = resolveConfirmedCloseDirection(rawCloseContext, loadCloseSide());
     if (!direction) return null;
-    const { longQty, shortQty, qtySource, hasLong, hasShort, closeLongBtn, closeShortBtn } = rawCloseContext;
+    const { longQty, shortQty, hasLong, hasShort, closeLongBtn, closeShortBtn } = rawCloseContext;
     const dual = hasLong && hasShort;
     return direction === 'SHORT'
-      ? { side: '平空', button: closeShortBtn, by: dual ? 'dual_panel' : 'single_short', longQty, shortQty, qtySource }
-      : { side: '平多', button: closeLongBtn, by: dual ? 'dual_panel' : 'single_long', longQty, shortQty, qtySource };
+      ? { side: '平空', button: closeShortBtn, by: dual ? 'dual_panel' : 'single_short', longQty, shortQty }
+      : { side: '平多', button: closeLongBtn, by: dual ? 'dual_panel' : 'single_long', longQty, shortQty };
   }
 
   function resolveOpenAction() {
@@ -10770,6 +10686,10 @@ const hasCancellationAccountStream = installOrderSoundScope(
   }
 
   function pauseForNonTradingPage() {
+    accountOrdersTabMissingSince = null;
+    tradeQuantityTestIdsMissingSince = null;
+    depthProfileGeometryMissingSince = null;
+    requestHeadersMissingSince = null;
     clearCancelNoOrdersFeedback();
     removeLegendLink(document);
     cancelCurrentSymbolOpenOrdersBlocksLadderActions = false;
@@ -11456,8 +11376,6 @@ const hasCancellationAccountStream = installOrderSoundScope(
           action.side,
           'by',
           action.by,
-          'qtySource',
-          action.qtySource,
           'longQty',
           action.longQty,
           'shortQty',
@@ -11723,6 +11641,136 @@ const hasCancellationAccountStream = installOrderSoundScope(
   let accountOrdersTabMissingSince = null;
   let accountOrdersBreakReported = false;
 
+  /**
+   * Openable and closeable quantities come only from Binance's max-buy/max-sell test ids. Once the
+   * trade form and its buttons are up, both ids staying absent this long means Binance renamed them;
+   * every quantity then stays pending, so report it once.
+   */
+  const TRADE_QUANTITY_TESTID_GRACE_MS = 60_000;
+  /** `performance.now()` when the rendered trade form first lacked both quantity test ids; cleared when either returns or the form goes. */
+  let tradeQuantityTestIdsMissingSince = null;
+  let tradeQuantityBreakReported = false;
+
+  function syncTradeQuantityContract() {
+    const formUp = findQtyInput() && (findOpenLongButton() || findCloseLongButton());
+    if (!formUp || document.querySelector('[data-testid="max-buy-amount"], [data-testid="max-sell-amount"]')) {
+      tradeQuantityTestIdsMissingSince = null;
+      return;
+    }
+    const now = performance.now();
+    tradeQuantityTestIdsMissingSince ??= now;
+    if (now - tradeQuantityTestIdsMissingSince < TRADE_QUANTITY_TESTID_GRACE_MS || tradeQuantityBreakReported) return;
+    tradeQuantityBreakReported = true;
+    reportDependencyBreak('trade-quantity')({
+      reason: 'testid',
+      detail: `no max-buy-amount or max-sell-amount for ${TRADE_QUANTITY_TESTID_GRACE_MS / 1000} s on a rendered trade form`,
+    });
+  }
+
+  /**
+   * A chart root or frame that stays invalid, or a chart whose TradingView model is up but whose pane,
+   * price scale or price axis still cannot be read, this long means Binance or TradingView changed
+   * them; the depth profile is then silently absent. Chart replacement passes through both briefly.
+   */
+  const DEPTH_PROFILE_GEOMETRY_GRACE_MS = 60_000;
+  /** `performance.now()` when the depth profile first could not mount on a loaded chart; cleared on hide. */
+  let depthProfileGeometryMissingSince = null;
+  const depthProfileBreaksReported = new Set();
+
+  function reportDepthProfileBreak(reason, detail) {
+    if (depthProfileBreaksReported.has(reason)) return;
+    depthProfileBreaksReported.add(reason);
+    reportDependencyBreak('depth-profile')({ reason, detail });
+  }
+
+  function syncDepthProfileContract() {
+    if (!depthProfileEnabled || depthProfileView?.isConnected) {
+      depthProfileGeometryMissingSince = null;
+      return;
+    }
+    let target;
+    let failure;
+    try {
+      target = findDepthProfileHost(document);
+      const chart = target?.frame.contentWindow?.tradingViewApi?.activeChart?.();
+      if (chart?.hasModel?.() && !getTradingViewDepthProfileGeometry(target.frame)) {
+        failure = { reason: 'chart-geometry', detail: 'no pane height, price scale or unique price axis on a loaded chart' };
+      }
+    } catch (error) {
+      failure = { reason: 'chart-host', detail: error.message };
+    }
+    if (!failure) {
+      depthProfileGeometryMissingSince = null;
+      return;
+    }
+    const now = performance.now();
+    depthProfileGeometryMissingSince ??= now;
+    if (now - depthProfileGeometryMissingSince < DEPTH_PROFILE_GEOMETRY_GRACE_MS) return;
+    reportDepthProfileBreak(failure.reason, `${failure.detail} for ${DEPTH_PROFILE_GEOMETRY_GRACE_MS / 1000} s`);
+  }
+
+  /**
+   * Direct Binance API calls reuse headers copied from Binance's own /bapi/ requests. On a signed-in
+   * trading page (its trade buttons render) none carrying csrftoken this long means that request
+   * shape changed, and leverage reset, position checks and rebalance silently skip; report it once.
+   */
+  const REQUEST_HEADERS_GRACE_MS = 60_000;
+  /** `performance.now()` when a signed-in trading page was first seen without cached headers; cleared on hide. */
+  let requestHeadersMissingSince = null;
+  let requestHeadersBreakReported = false;
+
+  function syncRequestHeadersContract() {
+    if (cachedBncHeaders || !(findOpenLongButton() || findCloseLongButton())) {
+      requestHeadersMissingSince = null;
+      return;
+    }
+    const now = performance.now();
+    requestHeadersMissingSince ??= now;
+    if (now - requestHeadersMissingSince < REQUEST_HEADERS_GRACE_MS || requestHeadersBreakReported) return;
+    requestHeadersBreakReported = true;
+    reportDependencyBreak('request-headers')({
+      reason: 'bapi-fetch',
+      detail: `no csrftoken in ${bapiFetchSeenCount} /bapi/ requests for ${REQUEST_HEADERS_GRACE_MS / 1000} s`
+        + (bncHeaderExtractError ? `; last read error: ${bncHeaderExtractError.message}` : ''),
+    });
+  }
+
+  let accountOrdersListShapeReported = false;
+  let accountOrderRowShapeReported = false;
+
+  /**
+   * A failed open-order read passes with a later render unless Binance changed its list component;
+   * only then (no list owner recognizable in the panel) is it reported, once.
+   */
+  function reportOpenOrderListShape(root, where) {
+    if (accountOrdersListShapeReported || !root) return;
+    const detail = describeMissingOpenOrderListOwner(root);
+    if (detail === null) return;
+    accountOrdersListShapeReported = true;
+    reportAccountOrdersBreak({ reason: 'native-list', detail: `${where}: ${detail}` });
+  }
+
+  /** Reports a changed row component once; the error still stops the operation that read the row. */
+  function readNativeOrderRow(read, row, symbol) {
+    try {
+      return read(row, symbol);
+    } catch (error) {
+      if (error instanceof NativeOrderRowShapeError && !accountOrderRowShapeReported) {
+        accountOrderRowShapeReported = true;
+        reportAccountOrdersBreak({ reason: 'native-order-row', detail: `${symbol}: no order props above a mounted row` });
+      }
+      throw error;
+    }
+  }
+
+  function readNativeOrderIdentity(row, symbol) {
+    return readNativeOrderRow(readNativeOrderIdentityDom, row, symbol);
+  }
+
+  function readNativeReplacementOrder(row, symbol) {
+    return readNativeOrderRow(readNativeReplacementOrderDom, row, symbol);
+  }
+
   function syncAccountOrdersContract() {
     if (findOpenOrdersTab()) {
       accountOrdersTabMissingSince = null;
@@ -11799,6 +11847,9 @@ const hasCancellationAccountStream = installOrderSoundScope(
     }
     syncLegendLinkView();
     syncAccountOrdersContract();
+    syncTradeQuantityContract();
+    syncDepthProfileContract();
+    syncRequestHeadersContract();
     syncOrderFormFit();
   }
 
@@ -11850,6 +11901,9 @@ const hasCancellationAccountStream = installOrderSoundScope(
       stopRouteWatcher();
       legendLinkHeaderMissingSince = null;
       accountOrdersTabMissingSince = null;
+      tradeQuantityTestIdsMissingSince = null;
+      depthProfileGeometryMissingSince = null;
+      requestHeadersMissingSince = null;
       orderFormBoxMissingSince = null;
       return;
     }

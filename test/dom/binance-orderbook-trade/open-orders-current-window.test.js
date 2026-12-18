@@ -4,7 +4,7 @@ import React from 'react';
 import { createRoot } from 'react-dom/client';
 import { flushSync } from 'react-dom';
 import { JSDOM } from 'jsdom';
-import { readNativeOpenOrderWindow } from '../../../src/binance-orderbook-trade/dom/open-orders-pagination.js';
+import { describeMissingOpenOrderListOwner, readNativeOpenOrderWindow } from '../../../src/binance-orderbook-trade/dom/open-orders-pagination.js';
 
 const h = React.createElement;
 const style = { overflowY: 'auto' };
@@ -249,3 +249,35 @@ test('user reads unchanged memoized rows when a new native window reuses their c
   assert.deepEqual(Array.from(list.host.querySelectorAll('[data-order-id]')), initialNodes);
 });
 
+
+test('user keeps a loading Open Orders list recognized as Binance\'s own component', t => {
+  // Given Binance's list is mounted but still loading its orders
+  const list = mountList(t, orders(3), [], { memoized: true });
+  list.render(orders(3), [], { loading: true });
+
+  // When a failed read asks whether the list component itself changed
+  const missing = describeMissingOpenOrderListOwner(list.container);
+
+  // Then the list owner is still recognized, so the failure is not reported as a page change
+  assert.equal(missing, null);
+});
+
+test('user learns why a scroll list without Binance\'s list props is not recognized', t => {
+  // Given a scrolling list whose owner no longer passes conRef and renderItem
+  const dom = new JSDOM('<main></main>');
+  const previousWindow = globalThis.window;
+  globalThis.window = dom.window;
+  const container = dom.window.document.querySelector('main');
+  const root = createRoot(container);
+  t.after(() => { flushSync(() => root.unmount()); globalThis.window = previousWindow; dom.window.close(); });
+  function RenamedList({ items }) {
+    return h('div', { style }, items.map(item => h(OrderRow, { ...item, key: item.orderId })));
+  }
+  flushSync(() => root.render(h(RenamedList, { items: orders(2) })));
+
+  // When a failed read asks whether the list component itself changed
+  const missing = describeMissingOpenOrderListOwner(container);
+
+  // Then the reason names what was found and what was missing
+  assert.equal(missing, '1 scroll hosts, 1 with a React fiber, none owned by a list with conRef and renderItem');
+});

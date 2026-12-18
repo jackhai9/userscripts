@@ -62,13 +62,21 @@ export function createStrategy29ChartHost({ bars = createOscillatingStrategyBars
 
   const chart = {
     hasModel: () => modelReady,
-    dataReady: () => dataReady,
+    // Trading Platform 30 (2026-12-18): without a callback dataReady() returns a Promise; the callback
+    // form returns whether the main series has data and calls back once it has.
+    dataReady(callback) {
+      if (typeof callback !== 'function') return dataReady ? Promise.resolve(true) : new Promise(() => {});
+      if (dataReady) callback();
+      return dataReady;
+    },
     resolution() { assert.equal(modelReady, true); return currentResolution; },
     symbol: () => symbol,
     onIntervalChanged: () => nativeIntervalSubscription,
     onDataLoaded: () => dataLoaded,
     async exportData(options) {
       exports.push(structuredClone(options));
+      // TradingView's export reads the time scale, which has no points before data loads.
+      if (!dataReady) throw new Error('time scale points range is null');
       const next = exportQueue.shift();
       if (next) return next();
       return exportStrategyBars(currentBars);

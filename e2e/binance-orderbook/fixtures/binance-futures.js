@@ -51,6 +51,8 @@ export function renderBinanceFuturesFixture(scenario) {
     .chart-orders-popover { position: absolute; z-index: 50; display: none; padding: 8px; background: #fff; border: 1px solid #d8dce1; }
     .chart-orders-popover.active { display: block; }
     .chart-widget-root iframe { width: 100%; height: 100%; border: 0; }
+    .chart-frame-host { position: relative; height: 100%; }
+    .chart-frame-wrap { height: 100%; }
     .react-grid-item { margin: 16px 20px; min-height: 240px; padding: 12px; }
     #account-tabs { margin-bottom: 12px; }
     #OPEN_ORDERS { min-height: 160px; padding: 10px; }
@@ -97,7 +99,8 @@ export function renderBinanceFuturesFixture(scenario) {
           </span>
           <span class="bn-tooltips-wrap bn-tooltips-web w-full cursor-pointer">最新价格</span>
         </div>
-        <iframe title="TradingView chart"></iframe>
+        <!-- Live 2026-12-18: the chart frame sits two wrappers below its positioned host. -->
+        <div class="chart-frame-host"><div class="chart-frame-wrap"><iframe title="TradingView chart"></iframe></div></div>
       </section>
       <div id="chart-orders-menu" role="tooltip" class="bn-bubble chart-orders-popover"></div>
     </main>

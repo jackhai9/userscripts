@@ -3,6 +3,7 @@ import { localizedText, formatLocalizedText, resolveUiLocaleFromPathname } from 
 export { formatLocalizedText, resolveUiLocaleFromPathname };
 const pair = localizedText;
 export const SUMMARY_COPY = Object.freeze({
+  statusBadge: pair('策略29 ⚠', 'S29 ⚠'),
   upgradeClient: pair('策略 29 本地信号已加载。跨周期汇总需要更新或安装策略 27 信号客户端，并刷新页面。', 'Strategy 29 local signals are loaded. Update or install the Strategy 27 signal client and reload for the cross-timeframe summary.'),
   moduleDisabled: pair('服务端尚未启用策略 29 监控汇总', 'Strategy 29 monitoring summary is not enabled on the server'),
   gatewayUnavailable: pair('策略 29 后端暂不可用，等待恢复', 'Strategy 29 backend is unavailable; waiting for recovery'),

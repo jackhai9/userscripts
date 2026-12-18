@@ -44,6 +44,28 @@ function readCommittedList(root, symbol) {
 }
 
 /**
+ * Why no Binance list component is recognizable in `root`, or null when one is. The readers here also
+ * return null for passing states (a loading list, a filter not yet applied), so a failed read is a
+ * changed component only when no scroll host is owned by a list with `conRef` and `renderItem`.
+ */
+export function describeMissingOpenOrderListOwner(root) {
+  let scrollHosts = 0;
+  let fiberHosts = 0;
+  for (const host of root.querySelectorAll('div[style]')) {
+    if (host.style.overflowY !== 'auto') continue;
+    scrollHosts += 1;
+    const hostFiber = readCurrentHostFiber(host);
+    if (!hostFiber) continue;
+    fiberHosts += 1;
+    for (let ancestor = hostFiber.return; ancestor; ancestor = ancestor.return) {
+      const list = findCurrentReactFiber(ancestor)?.memoizedProps;
+      if (list?.conRef?.current === host && typeof list.renderItem === 'function') return null;
+    }
+  }
+  return `${scrollHosts} scroll hosts, ${fiberHosts} with a React fiber, none owned by a list with conRef and renderItem`;
+}
+
+/**
  * React.memo keeps the previous props object when a new element has equal props.
  * Match the element's exact type, key and complete props to its current fiber,
  * then require unique mounted DOM in order. This also preserves paired wrappers
