@@ -37,15 +37,15 @@ function visibleTabs(page) {
     }));
 }
 
-test('user sees Conditional first, Market second and Post Only in the menu slot', async ({ page }) => {
+test('user sees Limit, Conditional, Market and the Post Only slot as four fixed entries', async ({ page }) => {
   // Given Binance's form with Post Only selected.
   const scenario = menuScenario();
 
   // When the page loads with the userscript.
   const { errors } = await openUserscriptScenario(page, scenario);
 
-  // Then Limit is hidden and the fixed Conditional button stands before Market.
-  await expect.poll(() => visibleTabs(page)).toEqual(['条件委托', '市价', '[只做Maker]']);
+  // Then the row reads Limit, the fixed Conditional button, Market and the Post Only slot.
+  await expect.poll(() => visibleTabs(page)).toEqual(['限价', '条件委托', '市价', '[只做Maker]']);
   await expect(page.locator('#jh-binance-dependency-alert')).toBeHidden();
   expect(errors).toEqual([]);
 });
@@ -60,7 +60,7 @@ test('user switches to Conditional with one click and back to Post Only with one
 
   // Then Conditional is picked in Binance's menu, highlighted first, and the slot offers Post Only.
   await expect.poll(async () => (await events(page, 'order-type')).map(({ value }) => value)).toEqual(['CONDITIONAL']);
-  await expect.poll(() => visibleTabs(page)).toEqual(['[条件委托]', '市价', '只做 Maker']);
+  await expect.poll(() => visibleTabs(page)).toEqual(['限价', '[条件委托]', '市价', '只做 Maker']);
 
   // When the user clicks the slot that reads Post Only.
   await page.locator(SLOT).click();
@@ -68,11 +68,11 @@ test('user switches to Conditional with one click and back to Post Only with one
   // Then Post Only is picked in the menu instead of reselecting Conditional.
   await expect.poll(async () => (await events(page, 'order-type-menu-pick')).map(({ testId }) => testId))
     .toEqual(['conditional', 'postOnly']);
-  await expect.poll(() => visibleTabs(page)).toEqual(['条件委托', '市价', '[只做Maker]']);
+  await expect.poll(() => visibleTabs(page)).toEqual(['限价', '条件委托', '市价', '[只做Maker]']);
   expect(errors).toEqual([]);
 });
 
-test('user picks Limit from the menu and sees it highlighted in place of the hidden tab', async ({ page }) => {
+test('user keeps four fixed entries when picking Limit and sees no Conditional in the menu', async ({ page }) => {
   // Given Binance's form with Post Only selected.
   const { errors } = await openUserscriptScenario(page, menuScenario());
   await expect(page.locator(SLOT)).toBeVisible();
@@ -80,19 +80,18 @@ test('user picks Limit from the menu and sees it highlighted in place of the hid
   // When the user opens the menu over the slot.
   await page.locator(`${SLOT} .bn-select-trigger`).hover();
 
-  // Then the menu offers Limit first and no longer offers Conditional.
+  // Then the menu keeps Binance's other types but no longer offers Conditional.
   const visibleOptions = () => page.locator(MENU).evaluate(menu => Array.from(menu.children)
     .filter(option => getComputedStyle(option).display !== 'none')
     .map(option => option.textContent.trim()));
-  await expect.poll(visibleOptions).toEqual(['限价', '跟踪委托', '只做Maker (Post Only)', 'TWAP']);
+  await expect.poll(visibleOptions).toEqual(['跟踪委托', '只做Maker (Post Only)', 'TWAP']);
 
-  // When the user picks Limit.
-  await page.locator(`${MENU} [data-jh-order-type-limit]`).click();
+  // When the user selects the Limit tab.
+  await page.locator(`${TABS} > [data-tab-key="LIMIT"]`).click();
 
-  // Then Binance's Limit tab is selected and shown, and the menu is closed.
+  // Then Limit is highlighted in its fixed place and the row keeps its four entries.
   await expect.poll(async () => (await events(page, 'order-type')).map(({ value }) => value)).toEqual(['LIMIT']);
   await expect.poll(() => visibleTabs(page)).toEqual(['[限价]', '条件委托', '市价', '只做Maker']);
-  await expect(page.locator(MENU)).toHaveCount(0);
   expect(errors).toEqual([]);
 });
 
