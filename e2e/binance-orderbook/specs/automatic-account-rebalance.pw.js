@@ -774,7 +774,10 @@ for (const kind of ['basic', 'conditional']) {
   test(`user keeps funds when an authoritative other-symbol ${kind} order is missing from native counters`, async ({ page }) => {
     // Given an API order exists even though the visible counters will show zero.
     const api = createAccountRebalanceApi(EXCESS);
-    api.setOrders({ basic: [], conditional: [], [kind]: [{ symbol: 'BTCUSDT' }] });
+    const otherSymbolOrder = kind === 'conditional'
+      ? { symbol: 'BTCUSDT', algoStatus: 'NEW', orderType: 'STOP_MARKET', triggerPrice: '90000' }
+      : { symbol: 'BTCUSDT' };
+    api.setOrders({ basic: [], conditional: [], [kind]: [otherSymbolOrder] });
     await openAutomatic(page, api);
 
     // When native counters qualify but fresh all-symbol order reads disagree.

@@ -298,6 +298,39 @@ panel's dependency alert once, while the read itself still fails closed:
 
 Each 60-second wait restarts when the page is hidden or leaves the trading route.
 
+### Order book own-order dots (2.7.323)
+
+Binance marks an order book level holding one of the user's Basic orders with a 3px
+`--color-PrimaryYellow` `.progress-dot`. Binance's `.reserve-dot-gutter` row class sets
+the left padding to 12px and places the dot at `top: 9px; left: 4px` (`right: 4px` with
+`.reserve-dot-gutter-right`; rules read 2026-12-19, which rows carry the class was not
+observed). Conditional orders get no dot.
+`dom/orderbook-order-dots.js` changes both and never changes a row's class or padding,
+so prices keep their alignment:
+
+- The native dot is enlarged to 7px around its own center with a 1px `--color-BasicBg`
+  edge. Binance still decides which rows carry it.
+- A level holding a current-symbol conditional trigger price gets a 7px
+  `--color-PrimaryText` dot (black on the light theme, white on the dark one) 5px after
+  its price text: the attribute `data-jh-conditional-trigger` goes on the `<span>` inside
+  the price cell, whose `::after` is absolutely positioned. The user chose this place on
+  2026-12-19 over the row's right edge and over a ring around the yellow dot in the left
+  gutter; both marks can share a row. The price text ends about 70px before the quantity
+  text. Binance's theme has no blue or purple token and `--color-TextLink` is a dark
+  yellow, so the text color is the one clearly distinct from the native dot. A holding
+  price cell without its span raises `orderbook-dots` / `price-cell` once.
+- Trigger prices come from `POST /bapi/futures/v1/private/future/order/open-algo-order`
+  with `{algoType: 'CONDITIONAL'}`; `algoStatus: 'NEW'` items of the current symbol
+  supply `triggerPrice`. A trailing stop without a trigger is skipped. A changed item
+  shape raises `orderbook-dots` / `conditional-orders` once and shows no dots.
+- A level holds a trigger by Binance's grouping at the displayed precision: an ask row
+  `P` holds `(P − step, P]`, a bid row `[P, P + step)`. Without a readable precision
+  no conditional dot is drawn.
+- The list is read after the request headers become ready, when the Open Orders count
+  changes (debounced 500 ms) and on a symbol change. It is not polled, so a trigger
+  edited in place keeps its old level until the count next changes. A row observer
+  re-marks levels on each order book render only while the symbol has a trigger.
+
 Strategy27/29/31 transient annotations use the shared SVG overlay and never
 enter the native drawing/save pipeline. Native order lines and manual drawings
 continue to use the host chart APIs. Live verification must measure new calls

@@ -205,6 +205,11 @@ test('user does not repeat account HTTP checks while counts and symbol remain un
   const host = await openSettledAccount(page, {
     leverage: 5, positions: [CURRENT_POSITION], apiPositions: [API_CURRENT_POSITION],
   });
+  // The order book's conditional-trigger read follows the ready headers after a 500 ms debounce.
+  await expect.poll(async () => {
+    await page.clock.runFor(100);
+    return host.api.snapshot().requests.filter(request => request.pathname === ACCOUNT_PATHS.conditionalOrders).length;
+  }).toBe(1);
   const before = host.api.snapshot().requests;
 
   // When unrelated native counter text is redelivered and five seconds of page time elapse.

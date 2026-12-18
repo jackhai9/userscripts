@@ -3,7 +3,7 @@
 // @namespace    binance.orderbook.trade
 // @icon         data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2064%2064%22%3E%3Crect%20width%3D%2264%22%20height%3D%2264%22%20rx%3D%2214%22%20fill%3D%22%23f0b90b%22%2F%3E%3Ctext%20x%3D%2232%22%20y%3D%2249%22%20text-anchor%3D%22middle%22%20font-family%3D%22Arial%2C%20sans-serif%22%20font-size%3D%2242%22%20font-weight%3D%22800%22%20fill%3D%22%23111827%22%3EJ%3C%2Ftext%3E%3C%2Fsvg%3E
 // @icon64       data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2064%2064%22%3E%3Crect%20width%3D%2264%22%20height%3D%2264%22%20rx%3D%2214%22%20fill%3D%22%23f0b90b%22%2F%3E%3Ctext%20x%3D%2232%22%20y%3D%2249%22%20text-anchor%3D%22middle%22%20font-family%3D%22Arial%2C%20sans-serif%22%20font-size%3D%2242%22%20font-weight%3D%22800%22%20fill%3D%22%23111827%22%3EJ%3C%2Ftext%3E%3C%2Fsvg%3E
-// @version      2.7.322
+// @version      2.7.323
 // @author       jackhai9
 // @description  单击订单簿价格，按当前开仓/平仓 tab 自动填数量并执行下单，内置数量倍率面板
 // @match        https://www.binance.com/*/futures/*
@@ -347,6 +347,12 @@ import { installOrderSoundScope } from './order-sound/install.js';
 import { installBinanceI18nUsageBlock } from './i18n-usage/install.js';
 import { createTransferDialogAssistant } from './transfer-dialog/assistant.js';
 import { findTransferIcons, TRANSFER_BUTTON_SELECTOR } from './dom/transfer-dialog.js';
+import {
+  ensureOrderbookOrderDotStyle,
+  markConditionalTriggerRows,
+  OrderbookPriceCellError,
+  readConditionalTriggerPrices,
+} from './dom/orderbook-order-dots.js';
 
 let activeCancelReceipts = null;
 /** Set by the trading runtime: market-order evidence and taker statistics read the same trusted frames. */
@@ -614,6 +620,8 @@ const hasCancellationAccountStream = installOrderSoundScope(
   ];
   const DEFAULT_OPEN_LEVERAGE = 2;
   const BNC_HEADERS_READY_TIMEOUT_MS = 5000;
+  /** A ladder changes the count once per order; one read follows the burst. */
+  const CONDITIONAL_TRIGGER_DEBOUNCE_MS = 500;
   const AUTO_OPEN_LEVERAGE_DEDUPE_MS = 1200;
   const DOM_LOOKUP_CACHE_MS = 250;
   const INPUT_BORDER_COLOR = 'var(--color-InputLine)';
@@ -2233,6 +2241,7 @@ const hasCancellationAccountStream = installOrderSoundScope(
       if (isFuturesTradingPage() && (readAccountPositionCount() > 0 || getOpenOrdersTabCount() > 0)) {
         queueAutomaticUsdtRebalanceActivityObservation();
       }
+      scheduleConditionalTriggerRefresh();
     });
   }
 
@@ -9370,6 +9379,7 @@ const hasCancellationAccountStream = installOrderSoundScope(
     if (!positionChanged && !openOrdersChanged) return;
     lastObservedAccountPositionCount = positionCount;
     lastObservedAccountOpenOrdersCount = openOrdersCount;
+    if (openOrdersChanged) scheduleConditionalTriggerRefresh();
     if (positionChanged && positionCount != null) {
       queueAutoOpenLeveragePositionCheck(triggerSource);
     }
@@ -10687,6 +10697,7 @@ const hasCancellationAccountStream = installOrderSoundScope(
   }
 
   function pauseForNonTradingPage() {
+    stopOrderbookDots();
     accountOrdersTabMissingSince = null;
     tradeQuantityTestIdsMissingSince = null;
     depthProfileGeometryMissingSince = null;
@@ -11497,6 +11508,9 @@ const hasCancellationAccountStream = installOrderSoundScope(
   // ── 切换币种 / 首次进入时触发杠杆重置 ──
   function clearSymbolOwnedRuntimeState(symbol) {
     precisionPreferenceContext = null;
+    conditionalTriggers = { symbol: null, prices: [] };
+    markConditionalTriggerRows(document, [], null);
+    scheduleConditionalTriggerRefresh();
     stopDepthProfileSession();
     depthProfileData = null;
     depthProfileFailedSymbol = null;
@@ -11764,6 +11778,131 @@ const hasCancellationAccountStream = installOrderSoundScope(
     });
   }
 
+  /**
+   * Order book dots: Binance's own Basic-order dot is enlarged by CSS, and the rows holding the current
+   * symbol's conditional trigger prices get a second dot. The triggers come from Binance's open-algo-order
+   * list, read again when the Open Orders count changes and on a symbol change. Like the other account reads it
+   * does not poll, so a trigger price edited in place shows at its old level until the count next changes.
+   */
+  let conditionalTriggers = { symbol: null, prices: [] };
+  let conditionalTriggerTimer = null;
+  let conditionalTriggerFetch = null;
+  let conditionalTriggerRefetch = false;
+  let conditionalTriggerBreakReported = false;
+  let orderbookDotObserver = null;
+  let orderbookDotObserverRoot = null;
+  let orderbookDotFrame = null;
+
+  function scheduleConditionalTriggerRefresh() {
+    if (conditionalTriggerTimer !== null) return;
+    conditionalTriggerTimer = window.setTimeout(() => {
+      conditionalTriggerTimer = null;
+      void refreshConditionalTriggers();
+    }, CONDITIONAL_TRIGGER_DEBOUNCE_MS);
+  }
+
+  async function refreshConditionalTriggers() {
+    if (conditionalTriggerFetch) {
+      conditionalTriggerRefetch = true;
+      return;
+    }
+    if (document.hidden || !isFuturesTradingPage() || !cachedBncHeaders) return;
+    const symbol = getCurrentSymbol();
+    conditionalTriggerFetch = readConditionalTriggers(symbol);
+    try {
+      setConditionalTriggers(symbol, await conditionalTriggerFetch);
+    } finally {
+      conditionalTriggerFetch = null;
+    }
+    if (conditionalTriggerRefetch) {
+      conditionalTriggerRefetch = false;
+      scheduleConditionalTriggerRefresh();
+    }
+  }
+
+  /** A failed read shows no conditional dots rather than old ones; the next count change reads again. */
+  async function readConditionalTriggers(symbol) {
+    let payload;
+    try {
+      payload = await fetchUsdtRebalanceBapi('/bapi/futures/v1/private/future/order/open-algo-order', {
+        method: 'POST', body: { algoType: 'CONDITIONAL' }, label: 'Conditional orders',
+      });
+    } catch (error) {
+      err('条件委托触发价读取失败:', error);
+      return [];
+    }
+    try {
+      return readConditionalTriggerPrices(payload, symbol);
+    } catch (error) {
+      if (!conditionalTriggerBreakReported) {
+        conditionalTriggerBreakReported = true;
+        reportDependencyBreak('orderbook-dots')({ reason: 'conditional-orders', detail: error.message });
+      }
+      return [];
+    }
+  }
+
+  function setConditionalTriggers(symbol, prices) {
+    conditionalTriggers = { symbol, prices };
+    syncOrderbookDots();
+  }
+
+  function currentConditionalTriggerPrices() {
+    return conditionalTriggers.symbol === getCurrentSymbol() ? conditionalTriggers.prices : [];
+  }
+
+  /** A price cell without its text span is reported once; the other levels keep their dots. */
+  function markOrderbookDots() {
+    try {
+      markConditionalTriggerRows(document, currentConditionalTriggerPrices(), readCurrentOrderbookPrecisionValue());
+    } catch (error) {
+      if (!(error instanceof OrderbookPriceCellError)) throw error;
+      if (conditionalTriggerBreakReported) return;
+      conditionalTriggerBreakReported = true;
+      reportDependencyBreak('orderbook-dots')({ reason: 'price-cell', detail: error.message });
+    }
+  }
+
+  /** The row observer runs only while the current symbol has a trigger to mark. */
+  function syncOrderbookDots() {
+    if (document.hidden || !isFuturesTradingPage()) {
+      stopOrderbookDots();
+      return;
+    }
+    ensureOrderbookOrderDotStyle(document);
+    markOrderbookDots();
+    const root = document.getElementById('futuresOrderbook');
+    if (currentConditionalTriggerPrices().length === 0 || !root) {
+      stopOrderbookDotObserver();
+      return;
+    }
+    if (orderbookDotObserver && orderbookDotObserverRoot === root) return;
+    stopOrderbookDotObserver();
+    orderbookDotObserverRoot = root;
+    orderbookDotObserver = new MutationObserver(() => {
+      if (orderbookDotFrame !== null) return;
+      orderbookDotFrame = window.requestAnimationFrame(() => {
+        orderbookDotFrame = null;
+        markOrderbookDots();
+      });
+    });
+    orderbookDotObserver.observe(root, { subtree: true, childList: true, characterData: true });
+  }
+
+  function stopOrderbookDotObserver() {
+    orderbookDotObserver?.disconnect();
+    orderbookDotObserver = null;
+    orderbookDotObserverRoot = null;
+    if (orderbookDotFrame !== null) window.cancelAnimationFrame(orderbookDotFrame);
+    orderbookDotFrame = null;
+  }
+
+  function stopOrderbookDots() {
+    stopOrderbookDotObserver();
+    window.clearTimeout(conditionalTriggerTimer);
+    conditionalTriggerTimer = null;
+  }
+
   let accountOrdersListShapeReported = false;
   let accountOrderRowShapeReported = false;
 
@@ -11880,6 +12019,7 @@ const hasCancellationAccountStream = installOrderSoundScope(
     syncDepthProfileContract();
     syncRequestHeadersContract();
     syncTransferIconContract();
+    syncOrderbookDots();
     syncOrderFormFit();
   }
 
@@ -11935,6 +12075,7 @@ const hasCancellationAccountStream = installOrderSoundScope(
       depthProfileGeometryMissingSince = null;
       requestHeadersMissingSince = null;
       transferIconMissingSince = null;
+      stopOrderbookDots();
       orderFormBoxMissingSince = null;
       return;
     }
