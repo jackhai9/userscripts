@@ -32,7 +32,7 @@ function visibleTabs(page) {
         : element.textContent.trim();
       const highlighted = element.matches('[data-jh-order-type-conditional]')
         ? element.classList.contains('active')
-        : element.getAttribute('aria-selected') === 'true' && !field?.closest('[data-jh-order-type-tabs="CONDITIONAL"]');
+        : element.getAttribute('aria-selected') === 'true' && !field?.closest('[data-jh-order-type-slot="CONDITIONAL"]');
       return highlighted ? `[${label}]` : label;
     }));
 }
@@ -68,6 +68,27 @@ test('user switches to Conditional with one click and back to Post Only with one
   // Then Post Only is picked in the menu instead of reselecting Conditional.
   await expect.poll(async () => (await events(page, 'order-type-menu-pick')).map(({ testId }) => testId))
     .toEqual(['conditional', 'postOnly']);
+  await expect.poll(() => visibleTabs(page)).toEqual(['限价', '条件委托', '市价', '[只做Maker]']);
+  expect(errors).toEqual([]);
+});
+
+test('user sees one Conditional after leaving it for Market, and the slot still switches to Post Only', async ({ page }) => {
+  // Given the form is on Conditional, so Binance's slot holds Conditional.
+  const { errors } = await openUserscriptScenario(page, menuScenario('CONDITIONAL'));
+  await expect(page.locator(CONDITIONAL_BUTTON)).toHaveClass(/active/);
+
+  // When the user selects the Market tab, which leaves the slot holding Conditional.
+  await page.locator(`${TABS} > [data-tab-key="MARKET"]`).click();
+
+  // Then Market is highlighted and the slot still reads Post Only, so Conditional appears once.
+  await expect.poll(() => visibleTabs(page)).toEqual(['限价', '条件委托', '[市价]', '只做 Maker']);
+
+  // When the user clicks the slot.
+  await page.locator(SLOT).click();
+
+  // Then Post Only is picked in the menu instead of Binance reselecting Conditional.
+  await expect.poll(async () => (await events(page, 'order-type')).map(({ value }) => value)).toEqual(['MARKET', 'POST_ONLY']);
+  expect((await events(page, 'order-type-menu-pick')).map(({ testId }) => testId)).toEqual(['postOnly']);
   await expect.poll(() => visibleTabs(page)).toEqual(['限价', '条件委托', '市价', '[只做Maker]']);
   expect(errors).toEqual([]);
 });

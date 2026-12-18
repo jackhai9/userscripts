@@ -3,7 +3,7 @@
 // @namespace    binance.orderbook.trade
 // @icon         data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2064%2064%22%3E%3Crect%20width%3D%2264%22%20height%3D%2264%22%20rx%3D%2214%22%20fill%3D%22%23f0b90b%22%2F%3E%3Ctext%20x%3D%2232%22%20y%3D%2249%22%20text-anchor%3D%22middle%22%20font-family%3D%22Arial%2C%20sans-serif%22%20font-size%3D%2242%22%20font-weight%3D%22800%22%20fill%3D%22%23111827%22%3EJ%3C%2Ftext%3E%3C%2Fsvg%3E
 // @icon64       data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2064%2064%22%3E%3Crect%20width%3D%2264%22%20height%3D%2264%22%20rx%3D%2214%22%20fill%3D%22%23f0b90b%22%2F%3E%3Ctext%20x%3D%2232%22%20y%3D%2249%22%20text-anchor%3D%22middle%22%20font-family%3D%22Arial%2C%20sans-serif%22%20font-size%3D%2242%22%20font-weight%3D%22800%22%20fill%3D%22%23111827%22%3EJ%3C%2Ftext%3E%3C%2Fsvg%3E
-// @version      2.7.314
+// @version      2.7.315
 // @author       jackhai9
 // @description  单击订单簿价格，按当前开仓/平仓 tab 自动填数量并执行下单，内置数量倍率面板
 // @match        https://www.binance.com/*/futures/*
@@ -3704,7 +3704,6 @@
     postOnly: "postOnly",
     conditional: "conditional"
   });
-  var ORDER_TYPE_TABS_ATTR = "data-jh-order-type-tabs";
   var ORDER_TYPE_SLOT_ATTR = "data-jh-order-type-slot";
   var ORDER_TYPE_SLOT_LABEL_ATTR = "data-jh-order-type-label";
   var ORDER_TYPE_MENU_ATTR = "data-jh-order-type-menu";
@@ -3713,7 +3712,7 @@
   var CONDITIONAL_TAB_KEY = "CONDITIONAL";
   var NATIVE_TAB_CLASSES = ["bn-tab", "bn-tab__default", "data-font-3"];
   function buildOrderTypeTabsCss() {
-    const conditionalSlot = `[${ORDER_TYPE_TABS_ATTR}="${CONDITIONAL_TAB_KEY}"] > [${ORDER_TYPE_SLOT_ATTR}]`;
+    const conditionalSlot = `[${ORDER_TYPE_SLOT_ATTR}="${CONDITIONAL_TAB_KEY}"]`;
     return `
     ${conditionalSlot} .bn-select-field {
       color: var(--color-SecondaryText) !important;
@@ -3744,6 +3743,9 @@
   function findOrderTypeTab(tabList, key) {
     const tabs = nativeTabs(tabList).filter((tab) => tabKey(tab) === key);
     return tabs.length === 1 ? tabs[0] : null;
+  }
+  function orderTypeSlotHoldsConditional(slot) {
+    return tabKey(slot) === CONDITIONAL_TAB_KEY;
   }
   function findOrderTypeMenuSlot(tabList) {
     const slots = nativeTabs(tabList).filter((tab) => tab.querySelector('[role="combobox"][aria-haspopup="listbox"]'));
@@ -3785,9 +3787,8 @@
     const fieldInput = slot?.querySelector(".bn-select-field-input");
     if (!marketTab || !slot || !fieldInput || !findOrderTypeTab(tabList, LIMIT_TAB_KEY)) return null;
     const selectedKey = readSelectedOrderTypeKey(tabList) || "";
-    setAttributeIfChanged(tabList, ORDER_TYPE_TABS_ATTR, selectedKey);
     for (const tab of nativeTabs(tabList)) {
-      if (tab === slot) setAttributeIfChanged(tab, ORDER_TYPE_SLOT_ATTR, "");
+      if (tab === slot) setAttributeIfChanged(tab, ORDER_TYPE_SLOT_ATTR, tabKey(slot));
       else if (tab.hasAttribute(ORDER_TYPE_SLOT_ATTR)) tab.removeAttribute(ORDER_TYPE_SLOT_ATTR);
     }
     setAttributeIfChanged(fieldInput, ORDER_TYPE_SLOT_LABEL_ATTR, postOnlyLabel);
@@ -10684,8 +10685,8 @@
       return !!button;
     }
     function handleOrderTypeSlotClick(event) {
-      if (!event.target.closest?.(`[${ORDER_TYPE_SLOT_ATTR}]`)) return;
-      if (orderTypeTabList?.getAttribute(ORDER_TYPE_TABS_ATTR) !== "CONDITIONAL") return;
+      const slot = event.target.closest?.(`[${ORDER_TYPE_SLOT_ATTR}]`);
+      if (!slot || !orderTypeSlotHoldsConditional(slot)) return;
       event.preventDefault();
       event.stopPropagation();
       void ensurePostOnlyOrderType().then((selected) => reportOrderTypeSwitch(selected, ORDER_TYPE_COPY.postOnlyFailed));

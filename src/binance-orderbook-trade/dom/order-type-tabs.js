@@ -14,7 +14,6 @@ export const ORDER_TYPE_MENU_OPTION = Object.freeze({
   conditional: 'conditional',
 });
 
-export const ORDER_TYPE_TABS_ATTR = 'data-jh-order-type-tabs';
 export const ORDER_TYPE_SLOT_ATTR = 'data-jh-order-type-slot';
 export const ORDER_TYPE_SLOT_LABEL_ATTR = 'data-jh-order-type-label';
 export const ORDER_TYPE_MENU_ATTR = 'data-jh-order-type-menu';
@@ -25,11 +24,12 @@ const CONDITIONAL_TAB_KEY = 'CONDITIONAL';
 const NATIVE_TAB_CLASSES = ['bn-tab', 'bn-tab__default', 'data-font-3'];
 
 /**
- * While Conditional is selected the fixed button carries it, so the slot reads as the Post Only it switches
- * back to, and the menu no longer offers Conditional.
+ * The fixed button carries Conditional, so the menu no longer offers it. A slot holding Conditional reads as
+ * the Post Only it switches back to. Binance's slot keeps the type last picked in the menu also while Limit
+ * or Market is selected, so this follows the slot's own type, not the selected one.
  */
 export function buildOrderTypeTabsCss() {
-  const conditionalSlot = `[${ORDER_TYPE_TABS_ATTR}="${CONDITIONAL_TAB_KEY}"] > [${ORDER_TYPE_SLOT_ATTR}]`;
+  const conditionalSlot = `[${ORDER_TYPE_SLOT_ATTR}="${CONDITIONAL_TAB_KEY}"]`;
   return `
     ${conditionalSlot} .bn-select-field {
       color: var(--color-SecondaryText) !important;
@@ -66,6 +66,11 @@ function nativeTabs(tabList) {
 export function findOrderTypeTab(tabList, key) {
   const tabs = nativeTabs(tabList).filter((tab) => tabKey(tab) === key);
   return tabs.length === 1 ? tabs[0] : null;
+}
+
+/** Whether the slot holds Conditional, which it keeps after the user selects Limit or Market. */
+export function orderTypeSlotHoldsConditional(slot) {
+  return tabKey(slot) === CONDITIONAL_TAB_KEY;
 }
 
 export function findOrderTypeMenuSlot(tabList) {
@@ -114,7 +119,7 @@ export function hoverOrderTypeMenuSlot(slot, entering) {
 }
 
 /**
- * Marks the tab list with the selected type and keeps the fixed Conditional button before Market. Writes
+ * Marks the slot with the type it holds and keeps the fixed Conditional button before Market. Writes
  * only what changed, because the caller observes this list. Returns the button, or null when the list does
  * not have the shape described above.
  */
@@ -125,9 +130,8 @@ export function syncOrderTypeTabs(tabList, { conditionalLabel, postOnlyLabel, on
   if (!marketTab || !slot || !fieldInput || !findOrderTypeTab(tabList, LIMIT_TAB_KEY)) return null;
 
   const selectedKey = readSelectedOrderTypeKey(tabList) || '';
-  setAttributeIfChanged(tabList, ORDER_TYPE_TABS_ATTR, selectedKey);
   for (const tab of nativeTabs(tabList)) {
-    if (tab === slot) setAttributeIfChanged(tab, ORDER_TYPE_SLOT_ATTR, '');
+    if (tab === slot) setAttributeIfChanged(tab, ORDER_TYPE_SLOT_ATTR, tabKey(slot));
     else if (tab.hasAttribute(ORDER_TYPE_SLOT_ATTR)) tab.removeAttribute(ORDER_TYPE_SLOT_ATTR);
   }
   setAttributeIfChanged(fieldInput, ORDER_TYPE_SLOT_LABEL_ATTR, postOnlyLabel);
