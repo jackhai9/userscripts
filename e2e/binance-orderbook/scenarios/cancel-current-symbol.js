@@ -101,6 +101,13 @@ export function createCancelScenario(overrides = {}) {
       // The type the menu slot starts with, and the selected type, when orderTypeMenu is true.
       menuOrderType: 'POST_ONLY',
       placeOrderBodyOverrides: null,
+      // The Conditional form's price type and trigger type selects, its price-type options and TP/SL switch.
+      conditionalPriceType: '限价',
+      conditionalTriggerType: '最新',
+      conditionalPriceTypeOptions: ['限价', '市价', '最优价'],
+      conditionalTakeProfitStopLoss: false,
+      // Fields merged into the native algo-order body, like placeOrderBodyOverrides for Basic orders.
+      algoOrderBodyOverrides: null,
       marketLotSize: { minQty: '0.01', stepSize: '0.01', maxQty: '1000000' },
       minNotional: '5',
       // The ticker's mark price as the page shows it; null removes the label.
@@ -196,9 +203,18 @@ export function createCancelScenario(overrides = {}) {
     throw new Error(`Unsupported order type tabs: ${scenario.host.orderTypeTabs}`);
   }
   if (typeof scenario.host.orderTypeMenu !== 'boolean'
-    || !['POST_ONLY', 'CONDITIONAL'].includes(scenario.host.menuOrderType)
+    || !['POST_ONLY', 'CONDITIONAL', 'TRAILING'].includes(scenario.host.menuOrderType)
     || (scenario.host.orderTypeMenu && scenario.host.orderTypeTabs.join() !== 'LIMIT,MARKET,POST_ONLY')) {
     throw new Error(`Unsupported order type menu: ${scenario.host.orderTypeMenu} ${scenario.host.menuOrderType}`);
+  }
+  const priceTypes = ['限价', '市价', '最优价'];
+  if (!priceTypes.includes(scenario.host.conditionalPriceType)
+    || !['最新', '标记'].includes(scenario.host.conditionalTriggerType)
+    || !Array.isArray(scenario.host.conditionalPriceTypeOptions)
+    || scenario.host.conditionalPriceTypeOptions.some(option => !priceTypes.includes(option))
+    || !scenario.host.conditionalPriceTypeOptions.includes(scenario.host.conditionalPriceType)
+    || typeof scenario.host.conditionalTakeProfitStopLoss !== 'boolean') {
+    throw new Error('Unsupported conditional form declaration');
   }
   if (typeof scenario.host.orderTypeTabsInteractive !== 'boolean') {
     throw new Error('Order type tab interactivity must be a boolean');

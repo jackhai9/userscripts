@@ -700,10 +700,10 @@ picking worked in both. The wait is ten seconds. Verified on 2026-12-18.
   `data-tab-key`, not the selected type (2.7.315; before, the row showed Conditional twice
   after switching from Conditional to Market).
 - Ladders that need Post Only pick it in the menu when no Post Only tab is visible.
-- An orderbook click outside Limit and Post Only places nothing and reports
-  `单击下单未执行：请先切到只做 Maker 或限价`; in another type it would fill that form, for
-  example a conditional order at its trigger. It does not switch the type, which would
-  discard a conditional draft.
+- An orderbook click on Conditional places a market conditional order (see Conditional
+  Orderbook Click). A click on any other type than Limit, Post Only or Conditional places
+  nothing and reports `单击下单未执行：请先切到只做 Maker、限价或条件委托`; it does not switch the
+  type. No selected order-type tab counts as such a type, not as Limit.
 - A Market tab outside a tab list, or a list without Limit or the slot, still unrecognized
   three seconds later raises the `order-type-menu` dependency alert, so one partial React
   render does not. A slot or menu option not found when switching raises it at
@@ -712,6 +712,62 @@ picking worked in both. The wait is ten seconds. Verified on 2026-12-18.
   dependency.
 - A click on `条件委托` while Conditional is selected does nothing, so a conditional draft
   is kept.
+
+### Conditional Orderbook Click
+
+By the user's decision (2026-12-18), manual orders are Post Only, Conditional or Market. While
+the form is on Conditional, a trusted orderbook price click places one market conditional
+order triggered by the last price at the clicked price, with the panel's action (open: the
+stored side; close: the usual close-action resolution). Inside the shared account lock it:
+
+1. refuses while the form's `止盈/止损` switch is checked (`请先取消勾选止盈/止损`), because the
+   click never sends attached orders;
+2. picks `市价` in the price-type select and `最新` in the trigger-type select through Binance's
+   own selects (click the `.bn-select-trigger`, pick the option of the list named by the
+   combobox's `aria-controls`, wait until the select shows it), only when they show something
+   else. The two selects have no stable IDs; each is recognized by the value it shows, outside
+   the order-type tab list. Their labels are the zh-CN ones observed live; English labels are
+   unobserved, so an English form raises the alert rather than guessing;
+3. writes the trigger and quantity with the controlled-input synchronizer into a form that has
+   exactly one `triggerPrice-` input, no `limitPrice-` input (matched by id only; the
+   inputs' labels and placeholders were not recorded live) and one disabled `marketPrice-`
+   field, then re-checks the symbol, mode, precision, selected type, both selects and TP/SL
+   before clicking the action button.
+
+The quantity is the multiplier times a market minimum: `MARKET_LOT_SIZE` minimum and step, and
+for an opening order raised to 102% of `MIN_NOTIONAL` at the lowest of the trigger, the best
+bid and ask, and the page mark price (Binance's placement-time notional basis for
+STOP_MARKET is unverified, so it must pass at any of them). A closing order is reduce-only and
+has no notional floor. Missing rules, an unreadable mark price or a quantity off the market
+rules refuse the click with the taker reason (`单击下单未执行：…`). The panel's quantity line
+keeps the Limit-rule figure, because its rule lookup also serves ladder planning, which can run
+while the form is still on Conditional; the click's own quantity, at most a step or so per
+multiplier unit higher, is shown in its status.
+
+The fetch interceptor checks the request before it leaves the page. A conditional capture
+accepts only `POST /bapi/futures/v1/private/future/order/algo-order` whose keys are exactly
+those of the live body (open: `symbol, side, positionSide, quantity, newClientOrderId,
+workingType, priceProtect, algoType, orderType, clientAlgoId, triggerPrice`; close adds
+`timeInForce`), with `algoType CONDITIONAL`, `orderType` STOP_MARKET or TAKE_PROFIT_MARKET
+(Binance picks it from the trigger's side of the last price), the clicked symbol, hedge-mode
+side and position side, decimal-equal quantity and trigger (a string), `workingType
+CONTRACT_PRICE`, a boolean `priceProtect`, `timeInForce GTE_GTC` when closing, and nonempty
+client IDs. Any other body, and a place-order request during a conditional capture, or an
+algo-order request during a Basic order capture (single click, maker or taker), is blocked
+and the click or ladder stops with `下单请求与计划不一致（…），已拦截并停止` after the request-start
+wait; the blocked body stays refused for 60 seconds. Acceptance requires HTTP
+200, `success true`, no error code, `data.algoStatus NEW` and the request's own
+`clientAlgoId`. The status reads `单击条件开多已提交 · 触发 80.9 × 0.07`.
+
+Live evidence (NVDAUSDT, hedge mode, 2026-12-18; two test orders placed and cancelled with the
+user's consent): the native submit is a `fetch` whose initiator is the userscript's wrapper, so
+the interceptor sees it; no confirmation dialog appeared. Open long:
+`{"symbol":"NVDAUSDT","side":"BUY","positionSide":"LONG","quantity":0.05,"newClientOrderId":"web_coin_…","workingType":"CONTRACT_PRICE","priceProtect":true,"algoType":"CONDITIONAL","orderType":"STOP_MARKET","clientAlgoId":"web_algo_coin_…","triggerPrice":"201.36"}`
+answered `code "000000"`, `algoStatus NEW`. Close short: the same keys plus
+`"timeInForce":"GTE_GTC"`, no `reduceOnly` field, answered `reduceOnly: true`. Not observed:
+a rejection body, TAKE_PROFIT_MARKET, an English form. Selects that change their structure
+raise the `conditional-form` dependency alert; a list that does not open or a pick that does
+not show within one second fails only that click.
 
 ## Ladder Taker Orders
 
@@ -1103,7 +1159,7 @@ must not fail or invent a round.
 
 The active continuous-close control keeps a compact direction-specific stop action (`停止平多` / `停止平空`) on one line throughout both execution and inter-round waiting. Before the native submit control is ready, the status places `等待按钮恢复` immediately after the continuous action name. Only after the fixed cooldown actually begins may it show `1s 后继续` in that same priority position; this is a static duration label, not a countdown. `停止中`, `已停止`, `失败`, and `已中止` use the same phase slot. The button must not temporarily revert to a ladder-start action between rounds.
 
-When a close ladder, continuous or a single ordinary click, receives the observed Binance private-page response `code=90802025`, `success=false`, and the max-open-orders message, classify it as a confirmed no-submit capacity rejection. Load the complete lazy current-orders list before ranking rows; the first 50 rendered rows are not a complete candidate set. Release up to 50 current-symbol, same-close-direction Basic limit orders farthest from the current trade price, preserving the nearest orders that are most likely to complete the close. Resume the same unsubmitted ladder level so already confirmed levels are not duplicated. Permit this recovery once per round; a second confirmed capacity rejection ends the current round and lets continuous mode resume after its recovery delay. A single click is one round: its reduce-only replacement attempt cannot recover capacity again, so a capacity rejection there ends the click. Do not use Cancel All, and do not touch open-direction, opposite-direction, conditional, or protection orders. If a selected row disappears because it fills while recovery is running, treat that slot as already released but count a cancellation only after the script confirms its own row-cancel action.
+When a close ladder, continuous or a single ordinary click, receives the observed Binance private-page response `code=90802025`, `success=false`, and the max-open-orders message, classify it as a confirmed no-submit capacity rejection. Load the complete lazy current-orders list before ranking rows; the first 50 rendered rows are not a complete candidate set. Release up to 50 current-symbol, same-close-direction Basic limit orders farthest from the current trade price, preserving the nearest orders that are most likely to complete the close. Resume the same unsubmitted ladder level so already confirmed levels are not duplicated. Permit this recovery once per round; a second confirmed capacity rejection ends the current round and lets continuous mode resume after its recovery delay. A single click is one round: its reduce-only replacement attempt cannot recover capacity again, so a capacity rejection there ends the click. Do not use Cancel All, and do not touch open-direction, opposite-direction, conditional, or protection orders. If a selected row disappears because it fills while recovery is running, treat that slot as already released but count a cancellation only after the script confirms its own row-cancel action. When no row of the batch is released or confirmed, the stop names each unconfirmed cancellation's reason with its count, for example `未收到匹配的成功撤单回执，已停止本轮（3 笔 response code 90802011 status undefined (Unknown order sent.)）`: HTTP status and body, Binance's code, status and message, a timeout, or a click whose request was never observed. A continuous close on NVDAUSDT stopped this way on 2026-12-18 at its 58th round, with the reasons not yet recorded; the suspected cause, unverified, is reduce-only competition expiring the farthest rows while they still listed (see the BTCUSDT observation above), which this path does not accept by terminal frames.
 
 The [desktop native list](https://bin.bnbstatic.com/static/chunks/47252.4bfb3452.js)
 receives the full filtered data and renders a separate window that grows by 50 near the bottom.
@@ -1292,7 +1348,8 @@ Run manual checks when behavior touches trading flow, DOM selectors, account ord
 
 - switch symbol, then immediately click an orderbook price
 - test both `LIMIT` and `MARKET`
-- check the order type row always reads `限价 | 条件委托 | 市价 | 只做 Maker`, whichever is selected, and the menu offers no `条件委托`; click `条件委托`, then the slot, and verify each click switches once; click `条件委托`, then `市价`, and verify the slot still reads `只做 Maker`; verify only one entry is underlined at a time; with the form left on Conditional, run a ladder and verify it switches to Post Only; click the orderbook on Conditional and verify nothing is placed
+- check the order type row always reads `限价 | 条件委托 | 市价 | 只做 Maker`, whichever is selected, and the menu offers no `条件委托`; click `条件委托`, then the slot, and verify each click switches once; click `条件委托`, then `市价`, and verify the slot still reads `只做 Maker`; verify only one entry is underlined at a time; with the form left on Conditional, run a ladder and verify it switches to Post Only
+- with the form on Conditional and its price type on 限价, click a bid away from the market in open mode and verify the script picks 市价, keeps 最新, places one conditional order whose trigger and quantity match the status `单击条件开多已提交 · 触发 …`, and that it appears in Conditional open orders (cancel it); repeat in close mode and verify the order is reduce-only; check TP/SL and verify the click is refused without changing the form
 - test open and close modes
 - verify rules-not-ready refuses to order
 - verify orderbook precision recommendation comes from latest-trade price movement, not from the current orderbook display precision

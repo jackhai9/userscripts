@@ -176,7 +176,13 @@ for (const [reason, change] of [
 
 for (const [name, response, expected] of [
   ['a rejected cancellation', () => Response.json({ success: false, code: '-2011', data: null }), 'response code -2011 status undefined'],
+  ['an order the book no longer has',
+    () => Response.json({ success: false, code: '90802011', message: 'Unknown order sent.', data: null }),
+    'response code 90802011 status undefined (Unknown order sent.)'],
   ['an HTTP failure', () => new Response(null, { status: 503 }), 'HTTP 503'],
+  ['an HTTP failure with a reason',
+    () => new Response('{"code":"-1021","msg":"Timestamp outside recvWindow"}', { status: 400 }),
+    'HTTP 400 {"code":"-1021","msg":"Timestamp outside recvWindow"}'],
   ['an unreadable body', () => new Response('not json', { status: 200 }), 'unreadable response SyntaxError'],
   ['a transport failure', () => Promise.reject(new TypeError('Failed to fetch')), 'no response TypeError'],
   ['a success for another order', () => receipt(second), 'response for another order'],

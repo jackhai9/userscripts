@@ -3,7 +3,7 @@
 // @namespace    binance.orderbook.trade
 // @icon         data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2064%2064%22%3E%3Crect%20width%3D%2264%22%20height%3D%2264%22%20rx%3D%2214%22%20fill%3D%22%23f0b90b%22%2F%3E%3Ctext%20x%3D%2232%22%20y%3D%2249%22%20text-anchor%3D%22middle%22%20font-family%3D%22Arial%2C%20sans-serif%22%20font-size%3D%2242%22%20font-weight%3D%22800%22%20fill%3D%22%23111827%22%3EJ%3C%2Ftext%3E%3C%2Fsvg%3E
 // @icon64       data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2064%2064%22%3E%3Crect%20width%3D%2264%22%20height%3D%2264%22%20rx%3D%2214%22%20fill%3D%22%23f0b90b%22%2F%3E%3Ctext%20x%3D%2232%22%20y%3D%2249%22%20text-anchor%3D%22middle%22%20font-family%3D%22Arial%2C%20sans-serif%22%20font-size%3D%2242%22%20font-weight%3D%22800%22%20fill%3D%22%23111827%22%3EJ%3C%2Ftext%3E%3C%2Fsvg%3E
-// @version      2.7.316
+// @version      2.7.317
 // @author       jackhai9
 // @description  单击订单簿价格，按当前开仓/平仓 tab 自动填数量并执行下单，内置数量倍率面板
 // @match        https://www.binance.com/*/futures/*
@@ -165,6 +165,13 @@ import {
   recordTakerSample,
   formatTakerStatsLines,
 } from './core/ladder-taker.js';
+import {
+  BINANCE_ALGO_ORDER_BAPI_PATH,
+  CONDITIONAL_ACTION_SIDES,
+  isConditionalOrderAccepted,
+  matchConditionalOrderRequest,
+  resolveConditionalMarketQty,
+} from './core/conditional-order.js';
 import { selectFarthestOpenOrders } from './core/open-order-capacity.js';
 import {
   evaluateOrderSubmitAcknowledgement,
@@ -250,6 +257,13 @@ import {
   orderTypeSlotHoldsConditional,
   syncOrderTypeTabs as syncOrderTypeTabsDom,
 } from './dom/order-type-tabs.js';
+import {
+  findConditionalFormSelects,
+  findConditionalSelectOption,
+  findConditionalSelectTrigger,
+  isConditionalTakeProfitStopLossChecked,
+  readConditionalSelectValue,
+} from './dom/conditional-form.js';
 import {
   planBufferedMakerPrices,
   repriceRemainingLadderOrders,
@@ -418,6 +432,7 @@ const hasCancellationAccountStream = installOrderSoundScope(
   const LOCAL_ORDERBOOK_PRECISION_SAMPLES_PREFIX = 'jh_binance_orderbook_precision_samples_v3';
   const BINANCE_PERSIST_KEY = 'persist:futures-trade-ui';
   const BINANCE_POST_ONLY_ORDER_TYPE = 'POST_ONLY';
+  const BINANCE_CONDITIONAL_ORDER_TYPE = 'CONDITIONAL';
   const BINANCE_CLOSEABLE_QUANTITY_LABEL_PATTERN = buildBinanceTextAlternation(
     BINANCE_PAGE_TEXT.closeableQuantity,
   );
@@ -1379,8 +1394,8 @@ const hasCancellationAccountStream = installOrderSoundScope(
     ['撤单确认弹窗状态无法观察，已停止', 'The cancellation dialog cannot be observed; stopped'],
     ['最大挂单限制响应缺少 success=false', 'Maximum open orders response is missing success=false'],
     ['未找到图表保存接口', 'Chart save interface not found'],
-    ['未收到匹配的成功撤单回执，已停止本轮', 'No matching successful cancellation receipt; this round stopped'],
     ['未知交易输入字段', 'Unknown trade input field'],
+    ['下单类型已变化，已停止提交', 'Order type changed; submission stopped'],
     ['未能释放挂单名额', 'Could not free order slots'],
     ['未读取到可开数量', 'Openable quantity unavailable'],
     ['未读取到可平数量', 'Closable quantity unavailable'],
@@ -1694,6 +1709,7 @@ const hasCancellationAccountStream = installOrderSoundScope(
       panelId: PANEL_ID,
       isVisibleElement,
       requirePrice: options?.requirePrice !== false,
+      priceField: options?.priceField ?? 'limit',
     });
   }
 
@@ -1709,12 +1725,14 @@ const hasCancellationAccountStream = installOrderSoundScope(
     return parseTradeModeLabel(activeTab?.textContent) || 'UNKNOWN';
   }
 
+  /** The selected order-type tab's key, or null when no order-type tab is selected or none is visible. */
   function getCurrentOrderType() {
     const activeTab = findVisibleTradeScopeElement(
       '[role="tab"][aria-selected="true"][data-tab-key]',
       (tab) => !isTradeModeTab(tab)
     );
-    return String(activeTab?.getAttribute('data-tab-key') || 'LIMIT').toUpperCase();
+    const key = activeTab?.getAttribute('data-tab-key');
+    return key ? key.toUpperCase() : null;
   }
 
   function isPostOnlyOrderTypeActive() {
@@ -1955,12 +1973,23 @@ const hasCancellationAccountStream = installOrderSoundScope(
       : (args[0] instanceof Request ? args[0].url : args[0]?.url || '');
   }
 
-  function isBinancePlaceOrderRequestUrl(rawUrl) {
+  /** The two native order endpoints: Basic orders and conditional (algo) orders. */
+  function readBinanceOrderEndpoint(rawUrl) {
     const requestUrl = new URL(rawUrl, window.location.href);
-    return (
-      requestUrl.origin === window.location.origin
-      && requestUrl.pathname === BINANCE_PLACE_ORDER_BAPI_PATH
-    );
+    if (requestUrl.origin !== window.location.origin) return null;
+    if (requestUrl.pathname === BINANCE_PLACE_ORDER_BAPI_PATH) return 'placeOrder';
+    if (requestUrl.pathname === BINANCE_ALGO_ORDER_BAPI_PATH) return 'algoOrder';
+    return null;
+  }
+
+  /** Checks a captured order request against its plan; an order at the other endpoint is never the planned one. */
+  function matchCapturedOrderRequest(endpoint, requestBody, expectation) {
+    const expectedEndpoint = expectation?.kind === 'conditional' ? 'algoOrder' : 'placeOrder';
+    if (endpoint !== expectedEndpoint) return { ok: false, reason: 'endpoint' };
+    if (!expectation) return { ok: true, clientOrderId: null };
+    return expectation.kind === 'conditional'
+      ? matchConditionalOrderRequest(requestBody, expectation)
+      : matchPlaceOrderRequest(requestBody, expectation);
   }
 
   function getFetchRequestMethod(args) {
@@ -1971,8 +2000,11 @@ const hasCancellationAccountStream = installOrderSoundScope(
   }
 
   /**
-   * @param {{kind: 'maker', symbol: string} | {kind: 'taker', symbol: string, side: string, positionSide: string, quantity: string} | null} expectation
-   *   Checked against the native request body before it leaves the page; a mismatch is blocked.
+   * @param {{kind: 'maker', symbol: string} | {kind: 'taker', symbol: string, side: string, positionSide: string, quantity: string}
+   *   | {kind: 'conditional', mode: string, symbol: string, side: string, positionSide: string, quantity: string, triggerPrice: string}
+   *   | null} expectation
+   *   Checked against the native request body before it leaves the page; a mismatch is blocked. Without an
+   *   expectation only the endpoint is checked: a Basic order capture never lets a conditional order through.
    */
   function beginLadderSubmitResponseCapture(expectation = null) {
     ladderSubmitCaptureSequence += 1;
@@ -2072,7 +2104,8 @@ const hasCancellationAccountStream = installOrderSoundScope(
       });
       return;
     }
-    if (response.ok && isBinancePlaceOrderSuccessPayload(payload)) {
+    if (response.ok && isBinancePlaceOrderSuccessPayload(payload)
+      && (capture.expectation?.kind !== 'conditional' || isConditionalOrderAccepted(payload, capture.clientOrderId))) {
       capture.apiSuccesses.push({ requestUrl });
       capture.acceptedAt = Date.now();
     }
@@ -2239,9 +2272,9 @@ const hasCancellationAccountStream = installOrderSoundScope(
   }
 
 
-  const BLOCKED_PLACE_ORDER_RETENTION_MS = 60_000;
+  const BLOCKED_ORDER_RETENTION_MS = 60_000;
   /** Exact bodies refused by the order check; each stays refused briefly in case the page retries it. */
-  const blockedPlaceOrderBodies = new Map();
+  const blockedOrderBodies = new Map();
 
   /** Request options of the script's own account calls, which the dialog assistant must not treat as Binance's. */
   const scriptAccountRequests = new WeakSet();
@@ -2296,32 +2329,28 @@ const hasCancellationAccountStream = installOrderSoundScope(
       } catch (_e) { /* 不干扰原始请求 */ }
       const capture = activeLadderSubmitCapture;
       const requestUrl = getFetchRequestUrl(args);
-      const shouldObserveResponse = (
-        capture
-        && getFetchRequestMethod(args) === 'POST'
-        && isBinancePlaceOrderRequestUrl(requestUrl)
-      );
+      const orderEndpoint = getFetchRequestMethod(args) === 'POST' ? readBinanceOrderEndpoint(requestUrl) : null;
+      const shouldObserveResponse = !!capture && orderEndpoint !== null;
       const requestBody = args[1]?.body;
       if (
         typeof requestBody === 'string'
-        && getFetchRequestMethod(args) === 'POST'
-        && isBinancePlaceOrderRequestUrl(requestUrl)
-        && (blockedPlaceOrderBodies.get(requestBody) ?? 0) > Date.now()
+        && orderEndpoint !== null
+        && (blockedOrderBodies.get(requestBody) ?? 0) > Date.now()
       ) {
         // A native retry of a blocked body must not reach the exchange after the capture has ended.
         return Promise.reject(new TypeError('Order request blocked'));
       }
-      if (shouldObserveResponse && capture.expectation) {
-        const check = matchPlaceOrderRequest(requestBody, capture.expectation);
+      if (shouldObserveResponse) {
+        const check = matchCapturedOrderRequest(orderEndpoint, requestBody, capture.expectation);
         if (!check.ok) {
           // The planned order type and identity are proven before the exchange sees the request.
           capture.blockedReason = check.reason;
           if (typeof requestBody === 'string') {
-            blockedPlaceOrderBodies.set(requestBody, Date.now() + BLOCKED_PLACE_ORDER_RETENTION_MS);
+            blockedOrderBodies.set(requestBody, Date.now() + BLOCKED_ORDER_RETENTION_MS);
           }
           return Promise.reject(new TypeError('Order request blocked'));
         }
-        if (capture.expectation.kind === 'taker') {
+        if (capture.expectation?.kind === 'taker') {
           capture.clientOrderId = check.clientOrderId;
           registerTakerOrderEvidence(check.clientOrderId);
         } else if (capture.clientOrderId === null) {
@@ -2340,7 +2369,7 @@ const hasCancellationAccountStream = installOrderSoundScope(
       }
       if (shouldObserveResponse) {
         trackLadderSubmitResponse(request, capture, requestUrl);
-      } else if (getFetchRequestMethod(args) === 'POST' && isBinancePlaceOrderRequestUrl(requestUrl)) {
+      } else if (orderEndpoint === 'placeOrder') {
         const late = claimAbandonedLadderSubmission(requestBody);
         if (late) trackLadderSubmitResponse(request, late, requestUrl);
       }
@@ -3975,6 +4004,8 @@ const hasCancellationAccountStream = installOrderSoundScope(
   async function syncTradeInputs(expectedPrice, expectedQty, options = null) {
     // A market form has no price input; it is synchronized only when no price input is visible.
     const includePrice = options?.includePrice !== false;
+    // 'trigger' writes the market conditional form's trigger input in place of a limit price.
+    const priceField = options?.priceField ?? 'limit';
     const priceLabel = options?.priceLabel || '点击价';
     const qtyLabel = options?.qtyLabel || '目标量';
     const settleControlledForm = options?.settleControlledForm === true;
@@ -4017,7 +4048,7 @@ const hasCancellationAccountStream = installOrderSoundScope(
         maxWriteAttempts,
       })
       : setInputValueReact;
-    const inputs = findTradeInputs({ requirePrice: includePrice });
+    const inputs = findTradeInputs({ requirePrice: includePrice, priceField });
     if (!inputs || (!includePrice && inputs.priceInput)) {
       throw createContinuousRecoverableLadderError(
         'controls_not_ready',
@@ -4032,7 +4063,7 @@ const hasCancellationAccountStream = installOrderSoundScope(
       isVisibleElement,
     });
     const resolveSynchronizedTradeInputs = includePrice
-      ? resolveTradeInputs
+      ? () => resolveTradeInputs({ priceField })
       : () => {
         const marketInputs = resolveTradeInputs({ requirePrice: false });
         return marketInputs && !marketInputs.priceInput ? marketInputs : null;
@@ -4070,7 +4101,7 @@ const hasCancellationAccountStream = installOrderSoundScope(
     );
     if (synchronized) return synchronized;
 
-    const currentInputs = findTradeInputs({ requirePrice: includePrice });
+    const currentInputs = findTradeInputs({ requirePrice: includePrice, priceField });
     if (includePrice) {
       assertSubmittedPriceMatchesExpectedPrice(
         expectedPrice,
@@ -4493,6 +4524,14 @@ const hasCancellationAccountStream = installOrderSoundScope(
     positionSide: ['持仓方向', 'position side'],
     quantity: ['数量', 'quantity'],
     clientOrderId: ['客户端订单号', 'client order ID'],
+    endpoint: ['下单接口', 'order endpoint'],
+    unexpectedField: ['多余字段', 'unexpected field'],
+    algoType: ['条件单类型', 'algo type'],
+    triggerPrice: ['触发价格', 'trigger price'],
+    workingType: ['触发价类型', 'trigger price type'],
+    priceProtect: ['价格保护', 'price protection'],
+    timeInForce: ['有效方式', 'time in force'],
+    clientAlgoId: ['条件单客户端编号', 'client algo ID'],
   });
 
   function throwIfOrderRequestBlocked(capture, cause) {
@@ -4559,12 +4598,11 @@ const hasCancellationAccountStream = installOrderSoundScope(
   }
 
   /**
-   * Opening market orders are checked against the minimum notional at the lowest of the best bid, the
-   * best ask and the page mark price: Binance values MARKET orders at the mark price, and the ladder
-   * sized them at a maker price. Reduce-only closing orders have no minimum notional and keep their size.
+   * The prices a market order can be valued at for its minimum notional: the best bid, the best ask
+   * and the page mark price, which Binance uses for MARKET orders. Returns { prices, markPrice } or a
+   * skip reason from MARKET_QTY_REJECTION_COPY.
    */
-  function resolveTakerQuantity(plan, order) {
-    if (plan.spec.mode !== 'OPEN') return { qty: order.qty };
+  function readMarketValuationPrices() {
     const mark = readPageMarkPrice();
     if (mark.missing) {
       if (mark.missing === 'structure') {
@@ -4579,11 +4617,24 @@ const hasCancellationAccountStream = installOrderSoundScope(
       reportTakerMarkPriceOnce(`mark ${markPrice} is outside ${bid} −${MARK_PRICE_BOOK_BAND_PERCENT}% … ${ask} +${MARK_PRICE_BOOK_BAND_PERCENT}%`);
       return { skipReason: 'mark_price_unavailable' };
     }
-    const price = bid && ask
-      ? [bid, ask, markPrice].reduce((lowest, value) => (compareDecimalStrings(value, lowest) < 0 ? value : lowest))
-      : null;
+    if (!bid || !ask) return { skipReason: 'notional_unavailable' };
+    return { prices: [bid, ask, markPrice], markPrice };
+  }
+
+  /**
+   * Opening market orders are checked against the minimum notional at the lowest of the best bid, the
+   * best ask and the page mark price: Binance values MARKET orders at the mark price, and the ladder
+   * sized them at a maker price. Reduce-only closing orders have no minimum notional and keep their size.
+   */
+  function resolveTakerQuantity(plan, order) {
+    if (plan.spec.mode !== 'OPEN') return { qty: order.qty };
+    const valuation = readMarketValuationPrices();
+    if (valuation.skipReason) return { skipReason: valuation.skipReason };
+    const { markPrice } = valuation;
+    const price = valuation.prices
+      .reduce((lowest, value) => (compareDecimalStrings(value, lowest) < 0 ? value : lowest));
     const rules = getCachedRules(plan.symbol);
-    const qty = price && raiseQtyToMarketNotional({
+    const qty = raiseQtyToMarketNotional({
       qty: order.qty,
       minNotional: rules?.minNotional,
       price,
@@ -6639,6 +6690,8 @@ const hasCancellationAccountStream = installOrderSoundScope(
     let releasedCount = 0;
     let cancelledCount = 0;
     let unconfirmedCount = 0;
+    /** Why each cancellation stayed unconfirmed, shown with the stop so the cause survives console churn. */
+    const unconfirmedReasons = [];
     const report = detail => setExecutionStatus(combineLocalizedText([plan.spec.statusLabel, detail], '：'), detail);
     const reportReleased = () => {
       if (!isCurrentObservedSymbol(plan.symbol)) return;
@@ -6697,6 +6750,7 @@ const hasCancellationAccountStream = installOrderSoundScope(
           } else {
             unresolvedOrders.add(String(target.identity.orderId));
             unconfirmedCount += 1;
+            unconfirmedReasons.push(ticket.failure);
           }
         });
         pending.add(settled);
@@ -6706,7 +6760,10 @@ const hasCancellationAccountStream = installOrderSoundScope(
             '单行撤单确认弹窗已打开', 'Single-order cancellation dialog opened',
           )), abortSignal);
         } finally {
-          if (!ticket.hasStarted) ticket.finish(false);
+          if (!ticket.hasStarted) {
+            ticket.noteFailure('no request observed');
+            ticket.finish(false);
+          }
         }
         // An unobserved click may still reach Binance. Never dispatch another on that evidence.
         if (!ticket.hasStarted) break;
@@ -6715,7 +6772,17 @@ const hasCancellationAccountStream = installOrderSoundScope(
       try { await Promise.all(pending); } finally { activeCancelReceipts = null; }
     }
     checkScope();
-    if (!releasedCount && unconfirmedCount) throw new Error('未收到匹配的成功撤单回执，已停止本轮');
+    if (!releasedCount && unconfirmedCount) {
+      const counts = new Map();
+      for (const reason of unconfirmedReasons) counts.set(reason, (counts.get(reason) ?? 0) + 1);
+      const zhReasons = [...counts].map(([reason, count]) => `${count} 笔 ${reason}`).join('；');
+      const enReasons = [...counts].map(([reason, count]) => `${count}× ${reason}`).join('; ');
+      err('容量撤单均未确认', { symbol: plan.symbol, reasons: unconfirmedReasons });
+      throw createTerminalLadderError(
+        `未收到匹配的成功撤单回执，已停止本轮（${zhReasons}）`,
+        `No matching successful cancellation receipt; this round stopped (${enReasons})`,
+      );
+    }
     return { ok: true, releasedCount, cancelledCount, unconfirmedCount };
   }
 
@@ -9592,7 +9659,7 @@ const hasCancellationAccountStream = installOrderSoundScope(
     if (!rules) return { status: 'pending' };
 
     const orderType = getCurrentOrderType();
-    const isMarketOrder = orderType.includes('MARKET');
+    const isMarketOrder = orderType === 'MARKET';
     const baseMinQty = normalizeDecimalString(
       (isMarketOrder ? rules.marketMinQty : rules.limitMinQty) || rules.limitMinQty
     );
@@ -11016,6 +11083,127 @@ const hasCancellationAccountStream = installOrderSoundScope(
     };
   }
 
+  /**
+   * The click quantity of a market conditional order (see resolveConditionalMarketQty). Returns null
+   * while the rules load, { reason } when it cannot be placed, or the quantity plan.
+   */
+  function resolveConditionalClickQty(mode, triggerPrice) {
+    const symbol = getCurrentSymbol();
+    const precision = readCurrentOrderbookPrecisionValue();
+    if (!precision) throw new Error('未识别价格精度');
+    const rules = getCachedRules(symbol);
+    if (!rules) {
+      if (symbol && needsRulesRefresh()) refreshRules();
+      return null;
+    }
+    let prices = [];
+    if (mode === 'OPEN') {
+      const valuation = readMarketValuationPrices();
+      if (valuation.skipReason) return { reason: valuation.skipReason };
+      prices = [triggerPrice, ...valuation.prices];
+    }
+    const multiplier = loadMultiplier(mode, symbol, precision);
+    const result = resolveConditionalMarketQty({ mode, multiplier, rules, prices });
+    if (result.reason) return { reason: result.reason };
+    return { qty: result.qty, source: `MULTIPLIER(${multiplier}x @ ${result.unitQty})`, symbol, precision, rule: null };
+  }
+
+  const reportConditionalFormBreak = reportDependencyBreak('conditional-form');
+  const CONDITIONAL_FORM_POLL_MS = 50;
+
+  async function pollConditionalForm(read, timeoutMs) {
+    const deadline = performance.now() + timeoutMs;
+    for (;;) {
+      const value = read();
+      if (value) return value;
+      if (performance.now() >= deadline) return null;
+      await delay(CONDITIONAL_FORM_POLL_MS);
+    }
+  }
+
+  function readConditionalFormRoot() {
+    const root = findTradeInputs({ priceField: 'none' })?.root;
+    if (!root) throw new Error('未能确定唯一的当前交易表单输入框');
+    return root;
+  }
+
+  function readConditionalSelects() {
+    const selects = findConditionalFormSelects(readConditionalFormRoot(), { panelId: PANEL_ID, isVisibleElement });
+    return selects.ok ? selects : null;
+  }
+
+  function requireConditionalSelects() {
+    const selects = findConditionalFormSelects(readConditionalFormRoot(), { panelId: PANEL_ID, isVisibleElement });
+    if (selects.ok) return selects;
+    reportConditionalFormBreak({ reason: 'form-selects', detail: selects.detail });
+    throw createTerminalLadderError('未识别条件委托表单，已停止', 'Conditional form not recognized; stopped');
+  }
+
+  function assertConditionalTakeProfitStopLossUnchecked() {
+    if (isConditionalTakeProfitStopLossChecked(readConditionalFormRoot(), { panelId: PANEL_ID, isVisibleElement })) {
+      throw createTerminalLadderError('请先取消勾选止盈/止损', 'Clear the TP/SL option first');
+    }
+  }
+
+  /**
+   * Chooses one value of a conditional form select through Binance's own select: open it, pick the
+   * option by its text, and wait until the select shows it. A list that never opens or a pick that
+   * never shows fails this click only; an open list without the option is a structure change.
+   */
+  async function chooseConditionalSelectValue(selectKey, labels) {
+    const combobox = requireConditionalSelects()[selectKey];
+    if (matchesBinancePageText(readConditionalSelectValue(combobox), labels)) return;
+    const trigger = findConditionalSelectTrigger(combobox);
+    if (!trigger) {
+      reportConditionalFormBreak({ reason: 'select-trigger', detail: `${selectKey} select has no .bn-select-trigger` });
+      throw createTerminalLadderError('未识别条件委托表单，已停止', 'Conditional form not recognized; stopped');
+    }
+    trigger.click();
+    const listed = await pollConditionalForm(() => {
+      const current = readConditionalSelects()?.[selectKey];
+      return current ? findConditionalSelectOption(current, labels, { isVisibleElement }) : null;
+    }, TRADE_UI_STATE_TIMEOUT_MS);
+    if (!listed) {
+      throw createTerminalLadderError('条件委托下拉框未打开，已停止', 'The conditional form select did not open; stopped');
+    }
+    if (!listed.option) {
+      reportConditionalFormBreak({
+        reason: 'select-option',
+        detail: `${selectKey} list has ${listed.matches} options labelled ${labels.join('/')}; expected 1`,
+      });
+      trigger.click();
+      throw createTerminalLadderError('未识别条件委托表单，已停止', 'Conditional form not recognized; stopped');
+    }
+    listed.option.click();
+    const chosen = await pollConditionalForm(() => {
+      const current = readConditionalSelects()?.[selectKey];
+      return current && matchesBinancePageText(readConditionalSelectValue(current), labels);
+    }, TRADE_UI_STATE_TIMEOUT_MS);
+    invalidateTradeButtonCache();
+    if (!chosen) {
+      throw createTerminalLadderError('条件委托选项未生效，已停止', 'The conditional form option did not apply; stopped');
+    }
+  }
+
+  /** A click on Conditional places a market order at its trigger, triggered by the last price. */
+  async function prepareConditionalMarketForm() {
+    assertConditionalTakeProfitStopLossUnchecked();
+    await chooseConditionalSelectValue('priceType', BINANCE_PAGE_TEXT.conditionalForm.priceType.MARKET);
+    await chooseConditionalSelectValue('triggerType', BINANCE_PAGE_TEXT.conditionalForm.triggerType.LAST);
+  }
+
+  function assertConditionalMarketFormReady(triggerPrice, qty) {
+    assertConditionalTakeProfitStopLossUnchecked();
+    const selects = requireConditionalSelects();
+    if (!matchesBinancePageText(readConditionalSelectValue(selects.priceType), BINANCE_PAGE_TEXT.conditionalForm.priceType.MARKET)
+      || !matchesBinancePageText(readConditionalSelectValue(selects.triggerType), BINANCE_PAGE_TEXT.conditionalForm.triggerType.LAST)) {
+      throw createTerminalLadderError('提交前条件委托已不是最新价触发的市价单，已停止', 'The conditional form is no longer a last-price market order; stopped');
+    }
+    const inputs = findTradeInputs({ priceField: 'trigger' });
+    assertSubmittedPriceMatchesExpectedPrice(triggerPrice, inputs?.priceInput.value || '', '触发价');
+    assertSubmittedQtyMatchesExpectedQty(qty, inputs?.qtyInput.value || '', '目标量');
+  }
+
   // 使用捕获阶段监听，避免页面内部在冒泡阶段 stopPropagation 导致价格点击事件丢失
   document.addEventListener('click', async (e) => {
     try {
@@ -11059,24 +11247,26 @@ const hasCancellationAccountStream = installOrderSoundScope(
         return;
       }
 
-      // In another order type a click would fill that form instead, e.g. a conditional order at its trigger.
+      // Conditional places a market order triggered at the clicked price; other types have no click order.
       const orderType = getCurrentOrderType();
-      if (orderType !== 'LIMIT' && orderType !== BINANCE_POST_ONLY_ORDER_TYPE) {
+      const isConditionalClick = orderType === BINANCE_CONDITIONAL_ORDER_TYPE;
+      if (orderType !== 'LIMIT' && orderType !== BINANCE_POST_ONLY_ORDER_TYPE && !isConditionalClick) {
         setLadderStatus(localizedText(
-          '单击下单未执行：请先切到只做 Maker 或限价',
-          'Single order not placed: switch to Post Only or Limit first',
+          '单击下单未执行：请先切到只做 Maker、限价或条件委托',
+          'Single order not placed: switch to Post Only, Limit or Conditional first',
         ));
         return;
       }
 
-      const qtyInput = findQtyInput();
+      // The Conditional form's price inputs are not the limit form's, so only its quantity input is required here.
+      const qtyInput = isConditionalClick ? findTradeInputs({ priceField: 'none' })?.qtyInput : findQtyInput();
       if (!qtyInput) {
         warn('未找到数量输入框');
         setLadderStatus(localizedText("单击下单未执行：未找到数量输入框", "Single order not placed: quantity input not found"));
         return;
       }
-      const priceInput = findPriceInput();
-      if (!priceInput) {
+      // The conditional form shows its trigger input only after the click has chosen 市价.
+      if (!isConditionalClick && !findPriceInput()) {
         warn('未找到价格输入框');
         setLadderStatus(localizedText("单击下单未执行：未找到价格输入框", "Single order not placed: price input not found"));
         return;
@@ -11093,7 +11283,14 @@ const hasCancellationAccountStream = installOrderSoundScope(
         return;
       }
 
-      const qtyPlan = resolveTargetQty(action.mode, clickedPrice);
+      const qtyPlan = isConditionalClick
+        ? resolveConditionalClickQty(action.mode, clickedPrice)
+        : resolveTargetQty(action.mode, clickedPrice);
+      if (qtyPlan?.reason) {
+        const [zhReason, enReason] = MARKET_QTY_REJECTION_COPY[qtyPlan.reason];
+        setLadderStatus(localizedText(`单击下单未执行：${zhReason}`, `Single order not placed: ${enReason}`));
+        return;
+      }
       if (!qtyPlan || !qtyPlan.qty) {
         warn('未找到可用数量来源（数量倍率/有效最小量）');
         const clickSymbol = getCurrentSymbol();
@@ -11116,9 +11313,15 @@ const hasCancellationAccountStream = installOrderSoundScope(
         平多: PANEL_COPY.side.closeLong,
         平空: PANEL_COPY.side.closeShort,
       }[action.side];
+      const zhAction = isConditionalClick ? `条件${action.side}` : action.side;
+      const enAction = isConditionalClick
+        ? `Conditional ${formatLocalizedText(actionLabel, 'en')}`
+        : formatLocalizedText(actionLabel, 'en');
+      const zhOrder = isConditionalClick ? `触发 ${clickedPrice} × ${qtyPlan.qty}` : `${clickedPrice} × ${qtyPlan.qty}`;
+      const enOrder = isConditionalClick ? `trigger ${clickedPrice} × ${qtyPlan.qty}` : `${clickedPrice} × ${qtyPlan.qty}`;
       setLadderStatus(localizedText(
-        `单击${action.side}准备中`,
-        `${formatLocalizedText(actionLabel, 'en')} single order preparing`,
+        `单击${zhAction}准备中`,
+        `${enAction} single order preparing`,
       ));
       singleOrderPresentation = Object.freeze({ symbol: qtyPlan.symbol, mode: action.mode, side: action.side });
       singleOrderTask = withAccountOperationLock('shared', async () => {
@@ -11137,14 +11340,21 @@ const hasCancellationAccountStream = installOrderSoundScope(
           if (readCurrentOrderbookPrecisionValue() !== qtyPlan.precision) {
             throw new Error('价格精度已变化，已停止提交');
           }
+          if (getCurrentOrderType() !== orderType) {
+            throw new Error('下单类型已变化，已停止提交');
+          }
         };
         // The lock is granted in a later task; never write the clicked values into another contract's form.
         assertClickedContext();
-        await syncTradeInputs(clickedPrice, qtyPlan.qty, {
-          priceLabel: '点击价',
-          qtyLabel: '目标量',
-        });
+        if (isConditionalClick) {
+          await prepareConditionalMarketForm();
+          assertClickedContext();
+        }
+        await syncTradeInputs(clickedPrice, qtyPlan.qty, isConditionalClick
+          ? { priceField: 'trigger', priceLabel: '触发价', qtyLabel: '目标量' }
+          : { priceLabel: '点击价', qtyLabel: '目标量' });
         assertClickedContext();
+        if (isConditionalClick) assertConditionalMarketFormReady(clickedPrice, qtyPlan.qty);
         const currentAction = resolveTradeAction();
         if (
           !currentAction ||
@@ -11196,38 +11406,54 @@ const hasCancellationAccountStream = installOrderSoundScope(
           throw new Error('点击后等待过久，已停止提交');
         }
         const previousFeedback = takeOrderFeedbackSnapshot();
-        const submitCaptureId = beginLadderSubmitResponseCapture();
+        const submitCaptureId = beginLadderSubmitResponseCapture(isConditionalClick ? {
+          kind: 'conditional',
+          mode: action.mode,
+          symbol: qtyPlan.symbol,
+          ...CONDITIONAL_ACTION_SIDES[action.side],
+          quantity: qtyPlan.qty,
+          triggerPrice: clickedPrice,
+        } : null);
+        const submitCapture = activeLadderSubmitCapture;
+        let acknowledgementError = null;
         try {
           currentAction.button.click();
           setLadderStatus(localizedText(
-            `单击${action.side}确认中 · ${clickedPrice} × ${qtyPlan.qty}`,
-            `${formatLocalizedText(actionLabel, 'en')} single order confirming · ${clickedPrice} × ${qtyPlan.qty}`,
+            `单击${zhAction}确认中 · ${zhOrder}`,
+            `${enAction} single order confirming · ${enOrder}`,
           ));
           waitForTradeUiMutation({ timeoutMs: 400 });
-          await waitForOrderSubmitAcknowledgement(
-            currentAction.button,
-            `单击${action.side}`,
-            previousFeedback,
-            submitCaptureId,
-            action.mode,
-          );
+          try {
+            await waitForOrderSubmitAcknowledgement(
+              currentAction.button,
+              `单击${zhAction}`,
+              previousFeedback,
+              submitCaptureId,
+              action.mode,
+            );
+          } catch (error) {
+            acknowledgementError = error;
+          }
         } finally {
           endLadderSubmitResponseCapture(submitCaptureId);
         }
+        throwIfOrderRequestBlocked(submitCapture, acknowledgementError);
+        if (acknowledgementError) throw acknowledgementError;
         setLadderStatus(localizedText(
-          `单击${action.side}已提交 · ${clickedPrice} × ${qtyPlan.qty}`,
-          `${formatLocalizedText(actionLabel, 'en')} single order submitted · ${clickedPrice} × ${qtyPlan.qty}`,
+          `单击${zhAction}已提交 · ${zhOrder}`,
+          `${enAction} single order submitted · ${enOrder}`,
         ));
-        log(`单击${action.side}已确认提交`);
+        log(`单击${zhAction}已确认提交`);
       });
       scheduleRenderPanel();
       try {
         await singleOrderTask;
       } catch (singleOrderError) {
         const message = singleOrderError?.message || '订单簿点击提交失败';
+        const localizedMessage = singleOrderError?.localizedText ?? localizeKnownUiStatus(message);
         setLadderStatus(localizedText(
-          `单击${action.side}失败：${message}`,
-          `${formatLocalizedText(actionLabel, 'en')} single order failed: ${formatLocalizedText(localizeKnownUiStatus(message), 'en')}`,
+          `单击${zhAction}失败：${formatLocalizedText(localizedMessage, 'zh-CN')}`,
+          `${enAction} single order failed: ${formatLocalizedText(localizedMessage, 'en')}`,
         ), message);
         err('single order submit failed:', singleOrderError);
         warn(message);

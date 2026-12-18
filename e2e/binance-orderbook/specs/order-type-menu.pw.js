@@ -142,16 +142,16 @@ test('user gets a ladder in Post Only although the form was left on Conditional'
   expect(errors).toEqual([]);
 });
 
-test('user is told to switch type when clicking the orderbook on Conditional, and nothing is submitted', async ({ page }) => {
-  // Given the form is on Conditional.
-  const { errors } = await openUserscriptScenario(page, menuScenario('CONDITIONAL'));
-  await expect(page.locator(CONDITIONAL_BUTTON)).toHaveClass(/active/);
+test('user is told to switch type when clicking the orderbook on Trailing Stop, and nothing is submitted', async ({ page }) => {
+  // Given the form is on Trailing Stop, which has no single-click order.
+  const { errors } = await openUserscriptScenario(page, menuScenario('TRAILING'));
+  await expect(page.locator(`${SLOT}[aria-selected="true"]`)).toHaveAttribute('data-tab-key', 'TRAILING');
 
   // When the user clicks a bid in the orderbook.
   await page.locator('#futuresOrderbook .bid-light.emit-price').first().click();
 
-  // Then the click is refused, the Conditional form is kept, and no order is submitted.
-  await expect(page.locator(STATUS)).toHaveText('单击下单未执行：请先切到只做 Maker 或限价');
+  // Then the click is refused, the form is kept, and no order is submitted.
+  await expect(page.locator(STATUS)).toHaveText('单击下单未执行：请先切到只做 Maker、限价或条件委托');
   expect(await events(page, 'order-submitted')).toEqual([]);
   expect(await events(page, 'order-type')).toEqual([]);
   expect(errors).toEqual([]);

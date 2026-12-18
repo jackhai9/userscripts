@@ -24,6 +24,22 @@ export const BINANCE_PAGE_TEXT = Object.freeze({
     TOPTION: freezeLabels(['期权账户', 'Options']),
     FUTURE: freezeLabels(['U本位合约账户', 'USDⓈ-M Futures']),
   }),
+  /**
+   * Conditional form selects and its TP/SL switch, observed on zh-CN pages on 2026-12-18. Their English
+   * labels have not been observed, so an English form is reported as a dependency break, not guessed.
+   */
+  conditionalForm: Object.freeze({
+    priceType: Object.freeze({
+      LIMIT: freezeLabels(['限价']),
+      MARKET: freezeLabels(['市价']),
+      BEST_PRICE: freezeLabels(['最优价']),
+    }),
+    triggerType: Object.freeze({
+      LAST: freezeLabels(['最新']),
+      MARK: freezeLabels(['标记']),
+    }),
+    takeProfitStopLoss: freezeLabels(['止盈/止损']),
+  }),
   openableQuantity: freezeLabels(['可开']),
   closeableQuantity: freezeLabels(['可平']),
   /** Current actionAllMsg/actionAllBasicMsg branches; do not accept conditional-order prompts. */

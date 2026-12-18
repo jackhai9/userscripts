@@ -132,14 +132,17 @@ export function createNativeCancelReceipts(timeoutMs, priorTerminalFrames = []) 
     // A transport or unreadable body has an unknown financial outcome. Never retry that click.
     promise.then(async response => {
       if (response.status !== 200) {
-        ticket.noteFailure(`HTTP ${response.status}`);
+        // The body names Binance's reason, e.g. its error code; it carries no credentials.
+        const body = (await response.clone().text()).replace(/\s+/g, ' ').trim().slice(0, 160);
+        ticket.noteFailure(body ? `HTTP ${response.status} ${body}` : `HTTP ${response.status}`);
         return false;
       }
       const payload = await response.clone().json();
       const data = payload?.data;
       const cancelled = payload?.success === true && payload.code === '000000' && data?.status === 'CANCELED';
       if (!cancelled) {
-        ticket.noteFailure(`response code ${payload?.code} status ${data?.status}`);
+        const message = typeof payload?.message === 'string' && payload.message ? ` (${payload.message.slice(0, 120)})` : '';
+        ticket.noteFailure(`response code ${payload?.code} status ${data?.status}${message}`);
         return false;
       }
       const sameIdentity = (data.symbol === undefined || data.symbol === request.symbol)

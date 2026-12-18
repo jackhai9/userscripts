@@ -172,6 +172,7 @@ test('user retains all rows and ends the continuous session when a dismissed dia
   await page.locator('[data-row-dialog-action="cancel"]').evaluate(button => button.click());
   await advanceTo(page, 'the round ending without a confirmed receipt', async () => (await page.locator(STATUS).textContent())
     .includes('未收到匹配的成功撤单回执'), { step: 50, limit: 4500 });
+  await expect(page.locator(STATUS)).toContainText('未收到匹配的成功撤单回执，已停止本轮（1 笔 no request observed）');
   await page.clock.runFor(4000);
 
   // Then the scope is restored and all orders survive without another native click or submit.
@@ -184,6 +185,27 @@ test('user retains all rows and ends the continuous session when a dismissed dia
   await expect(page.locator('[data-ladder-stop]')).toHaveCount(0);
   await expect(page.locator(STATUS)).toContainText('累计 0 笔');
   await expect(page.locator(STATUS)).not.toContainText('撤 1 笔');
+  expect(host.errors).toEqual([]);
+});
+
+test('user sees why each capacity cancellation stayed unconfirmed when none released a slot', async ({ page }) => {
+  // Given two capacity cancellations are in flight.
+  const orders = capacityOrders(3);
+  const host = await openCapacity(page, orders, {}, {}, holdReceipts);
+  await startContinuous(page);
+  await waitForRequests(page, host, [1002, 1001]);
+
+  // When Binance answers both that the order is no longer in the book.
+  const unknown = { status: 200, body: { success: false, code: '90802011', message: 'Unknown order sent.', data: null } };
+  host.releaseCancelResponse(1002, unknown);
+  host.releaseCancelResponse(1001, unknown);
+  await advanceTo(page, 'the round ending without a confirmed receipt', async () => (await page.locator(STATUS).textContent())
+    .includes('未收到匹配的成功撤单回执'), { step: 50, limit: 4500 });
+
+  // Then the stop names the reason once with its count, and both orders stay listed.
+  await expect(page.locator(STATUS)).toContainText(
+    '未收到匹配的成功撤单回执，已停止本轮（2 笔 response code 90802011 status undefined (Unknown order sent.)）');
+  expect((await readFixtureState(page)).orders).toEqual(orders);
   expect(host.errors).toEqual([]);
 });
 

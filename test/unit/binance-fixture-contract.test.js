@@ -23,6 +23,7 @@ function openNativeHost(t, scenario) {
   const submission = Promise.withResolvers();
   const rowCancellation = Promise.withResolvers();
   const cancelRequests = [];
+  const orderRequests = [];
   const dom = new JSDOM(renderBinanceFuturesFixture(scenario), {
     url: 'https://www.binance.com/zh-CN/futures/' + CURRENT_SYMBOL,
     runScripts: 'dangerously',
@@ -32,7 +33,9 @@ function openNativeHost(t, scenario) {
           cancelRequests.push({ path, method: init.method, body: JSON.parse(init.body) });
           return rowCancellation.promise;
         }
-        if (path === '/bapi/futures/v1/private/future/order/place-order') {
+        if (path === '/bapi/futures/v1/private/future/order/place-order'
+          || path === '/bapi/futures/v1/private/future/order/algo-order') {
+          orderRequests.push({ path, method: init.method, body: JSON.parse(init.body) });
           return submission.promise;
         }
         assert.equal(path, '/bapi/fixture-bootstrap');
@@ -46,6 +49,7 @@ function openNativeHost(t, scenario) {
   });
   return {
     cancelRequests,
+    orderRequests,
     async respondToCancel(payload) {
       rowCancellation.resolve(Response.json(payload));
       await setImmediate();
@@ -161,6 +165,84 @@ for (const [outcome, payload, text] of [
     assert.equal(events[2].outcome, outcome);
   });
 }
+
+test('user sends the live algo-order body after choosing 市价 in the native conditional form', (t) => {
+  // Given the native form on Conditional, with its price type on 限价.
+  const host = openNativeHost(t, createCancelScenario({ host: { orderTypeMenu: true, menuOrderType: 'CONDITIONAL' } }));
+  const { document } = host;
+  assert.ok(document.querySelector('#limitPrice-open'));
+
+  // When 市价 is picked from the price type list and an open long is submitted at a trigger above the last price.
+  document.querySelector('[data-conditional-select="price-type"]').click();
+  const options = [...document.querySelectorAll('#fixture-conditional-price-type [role="option"]')];
+  assert.deepEqual(options.map(option => option.textContent), ['限价', '市价', '最优价']);
+  options[1].click();
+  t.mock.timers.tick(0);
+  document.querySelector('#triggerPrice-open').value = '81.5';
+  document.querySelector('#unitAmount-open').value = '0.07';
+  [...document.querySelectorAll('.order-entry button')].find(button => button.textContent === '开多').click();
+
+  // Then the list is closed, the price field is the disabled market field, and the body has the live shape.
+  assert.equal(document.querySelector('#fixture-conditional-price-type'), null);
+  assert.equal(document.querySelector('#limitPrice-open'), null);
+  assert.equal(document.querySelector('#marketPrice-open').disabled, true);
+  assert.equal(document.querySelector('[aria-controls="fixture-conditional-price-type"]').textContent, '市价');
+  assert.deepEqual(host.orderRequests, [{
+    path: '/bapi/futures/v1/private/future/order/algo-order',
+    method: 'POST',
+    body: {
+      symbol: CURRENT_SYMBOL,
+      side: 'BUY',
+      positionSide: 'LONG',
+      quantity: 0.07,
+      newClientOrderId: 'web_coin_fixture_1',
+      workingType: 'CONTRACT_PRICE',
+      priceProtect: true,
+      algoType: 'CONDITIONAL',
+      orderType: 'STOP_MARKET',
+      clientAlgoId: 'web_algo_coin_fixture_1',
+      triggerPrice: '81.5',
+    },
+  }]);
+});
+
+test('user sends a close-mode conditional body with GTE_GTC and the declared overrides', (t) => {
+  // Given the native close form on Conditional 市价 with a mark trigger and an extra declared body field.
+  const host = openNativeHost(t, createCancelScenario({
+    ui: { tradeMode: 'CLOSE' },
+    host: {
+      orderTypeMenu: true,
+      menuOrderType: 'CONDITIONAL',
+      conditionalPriceType: '市价',
+      conditionalTriggerType: '标记',
+      algoOrderBodyOverrides: { reduceOnly: true },
+    },
+  }));
+  const { document } = host;
+
+  // When a close short is submitted at a trigger below the last price.
+  document.querySelector('#triggerPrice-close').value = '80.5';
+  document.querySelector('#unitAmount-close').value = '0.01';
+  [...document.querySelectorAll('.order-entry button')].find(button => button.textContent === '平空').click();
+
+  // Then the body closes the short with GTE_GTC, the mark trigger, and the override.
+  assert.deepEqual(host.orderRequests.map(({ body }) => body), [{
+    symbol: CURRENT_SYMBOL,
+    side: 'BUY',
+    positionSide: 'SHORT',
+    quantity: 0.01,
+    newClientOrderId: 'web_coin_fixture_1',
+    timeInForce: 'GTE_GTC',
+    workingType: 'MARK_PRICE',
+    priceProtect: true,
+    algoType: 'CONDITIONAL',
+    orderType: 'TAKE_PROFIT_MARKET',
+    clientAlgoId: 'web_algo_coin_fixture_1',
+    triggerPrice: '80.5',
+    reduceOnly: true,
+  }]);
+  assert.equal(document.querySelector('[data-conditional-tpsl]'), null);
+});
 
 test('user receives no fabricated success while a native submit remains unanswered', (t) => {
   // Given a native order request whose response remains pending.
