@@ -67,6 +67,7 @@ export const PANEL_COPY = Object.freeze({
   aria: freezeCopy({
     decrementMultiplier: localizedText('减少倍数', 'Decrease multiplier'),
     incrementMultiplier: localizedText('增加倍数', 'Increase multiplier'),
+    resetMultiplier: localizedText('重置为 1 倍', 'Reset to 1×'),
   }),
   cancelBesideLadderFailed: localizedText('撤单未完成', 'Cancellation not completed'),
   transferResultUnknown: localizedText(
@@ -231,6 +232,16 @@ const DEPENDENCY_AREAS = Object.freeze({
       'select-option': localizedText('选择框选项', 'select option'),
     }),
   }),
+  'market-form': Object.freeze({
+    label: localizedText('市价单击下单', 'Market single order'),
+    consequence: localizedText(
+      '下单框在市价时单击订单簿不会下单；请在币安表单中手动下市价单，或切到只做 Maker 或限价后单击',
+      'clicking the orderbook while the form is on Market places no order; place the market order in the Binance form by hand, or switch to Post Only or Limit and click',
+    ),
+    reasons: Object.freeze({
+      'form-options': localizedText('滑点容差和止盈/止损选项', 'slippage tolerance and TP/SL options'),
+    }),
+  }),
   'i18n-usage': Object.freeze({
     label: localizedText('翻译统计拦截', 'Translation usage block'),
     consequence: localizedText(
@@ -267,8 +278,8 @@ const DEPENDENCY_AREAS = Object.freeze({
   'taker-mark-price': Object.freeze({
     label: localizedText('吃单标记价格', 'Taker mark price'),
     consequence: localizedText(
-      '开仓吃单无法按标记价格核对最小下单金额，这些吃单会改为只做 Maker 挂单；条件委托的开仓单击也不会下单',
-      'opening taker orders cannot be checked against the minimum notional at the mark price, so they are placed Post Only; opening conditional clicks place no order',
+      '开仓吃单无法按标记价格核对最小下单金额，这些吃单会改为只做 Maker 挂单；市价和条件委托的开仓单击也不会下单',
+      'opening taker orders cannot be checked against the minimum notional at the mark price, so they are placed Post Only; opening market and conditional clicks place no order',
     ),
     reasons: Object.freeze({
       'ticker-label': localizedText('行情栏标记价格', 'ticker mark price'),

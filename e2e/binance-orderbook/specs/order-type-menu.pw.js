@@ -51,8 +51,9 @@ test('user sees Limit, Conditional, Market and the Post Only slot as four fixed 
   // When the page loads with the userscript.
   const { errors } = await openUserscriptScenario(page, scenario);
 
-  // Then the row reads Limit, the fixed Conditional button, Market and the Post Only slot.
-  await expect.poll(() => visibleTabs(page)).toEqual(['限价', '条件委托', '市价', '[只做Maker]']);
+  // Then the row reads Limit, the fixed Conditional button, Market and the Post Only slot, which shows
+  // the short label instead of Binance's "只做Ｍaker (Post Only)".
+  await expect.poll(() => visibleTabs(page)).toEqual(['限价', '条件委托', '市价', '[只做 Maker]']);
   await expect(page.locator('#jh-binance-dependency-alert')).toBeHidden();
   expect(errors).toEqual([]);
 });
@@ -77,8 +78,8 @@ test('user switches to Conditional with one click and back to Post Only with one
   // Then Post Only is picked in the menu instead of reselecting Conditional.
   await expect.poll(async () => (await events(page, 'order-type-menu-pick')).map(({ testId }) => testId))
     .toEqual(['conditional', 'postOnly']);
-  await expect.poll(() => visibleTabs(page)).toEqual(['限价', '条件委托', '市价', '[只做Maker]']);
-  expect(await underlinedTabs(page)).toEqual(['只做Maker']);
+  await expect.poll(() => visibleTabs(page)).toEqual(['限价', '条件委托', '市价', '[只做 Maker]']);
+  expect(await underlinedTabs(page)).toEqual(['只做Ｍaker (Post Only)']);
   expect(errors).toEqual([]);
 });
 
@@ -100,7 +101,7 @@ test('user sees one Conditional after leaving it for Market, and the slot still 
   // Then Post Only is picked in the menu instead of Binance reselecting Conditional.
   await expect.poll(async () => (await events(page, 'order-type')).map(({ value }) => value)).toEqual(['MARKET', 'POST_ONLY']);
   expect((await events(page, 'order-type-menu-pick')).map(({ testId }) => testId)).toEqual(['postOnly']);
-  await expect.poll(() => visibleTabs(page)).toEqual(['限价', '条件委托', '市价', '[只做Maker]']);
+  await expect.poll(() => visibleTabs(page)).toEqual(['限价', '条件委托', '市价', '[只做 Maker]']);
   expect(errors).toEqual([]);
 });
 
@@ -123,7 +124,7 @@ test('user keeps four fixed entries when picking Limit and sees no Conditional i
 
   // Then Limit is highlighted in its fixed place and the row keeps its four entries.
   await expect.poll(async () => (await events(page, 'order-type')).map(({ value }) => value)).toEqual(['LIMIT']);
-  await expect.poll(() => visibleTabs(page)).toEqual(['[限价]', '条件委托', '市价', '只做Maker']);
+  await expect.poll(() => visibleTabs(page)).toEqual(['[限价]', '条件委托', '市价', '只做 Maker']);
   expect(errors).toEqual([]);
 });
 
@@ -151,7 +152,7 @@ test('user is told to switch type when clicking the orderbook on Trailing Stop, 
   await page.locator('#futuresOrderbook .bid-light.emit-price').first().click();
 
   // Then the click is refused, the form is kept, and no order is submitted.
-  await expect(page.locator(STATUS)).toHaveText('单击下单未执行：请先切到只做 Maker、限价或条件委托');
+  await expect(page.locator(STATUS)).toHaveText('单击下单未执行：请先切到只做 Maker、限价、市价或条件委托');
   expect(await events(page, 'order-submitted')).toEqual([]);
   expect(await events(page, 'order-type')).toEqual([]);
   expect(errors).toEqual([]);

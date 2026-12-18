@@ -125,7 +125,7 @@ test('user receives semantic panel groups and multiplier controls in the declare
   const groupMarkers = ['data-panel-zone="single-order"', 'data-panel-group="direction"',
     'id="${MODE_HINT_ID}"', 'data-panel-group="multiplier"', 'id="jh-binance-close-qty-min"', 'data-panel-group="ladder"'];
   const multiplierMarkers = ['id="${MULTIPLIER_HINT_ID}"', 'id="${INPUT_ID}"',
-    'PANEL_COPY.field.multiplierUnit', 'id="${DEC_ID}"', 'id="${INC_ID}"'];
+    'PANEL_COPY.field.multiplierUnit', 'id="${DEC_ID}"', 'id="${INC_ID}"', 'id="${RESET_ID}"'];
   // When the markers are located in the shipped template.
   const panel = readFunctionBody('ensurePanel');
   const groups = [groupMarkers, multiplierMarkers].map(markers => markers.map(marker => panel.indexOf(marker)));

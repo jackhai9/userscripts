@@ -21,16 +21,21 @@ export const ORDER_TYPE_CONDITIONAL_BUTTON_ATTR = 'data-jh-order-type-conditiona
 
 const LIMIT_TAB_KEY = 'LIMIT';
 const CONDITIONAL_TAB_KEY = 'CONDITIONAL';
+const POST_ONLY_TAB_KEY = 'POST_ONLY';
 const NATIVE_TAB_CLASSES = ['bn-tab', 'bn-tab__default', 'data-font-3'];
 
 /**
  * The fixed button carries Conditional, so the menu no longer offers it. A slot holding Conditional reads as
  * the Post Only it switches back to, without the underline Binance draws under the selected tab (its ::after),
  * so only the fixed button is underlined. Binance's slot keeps the type last picked in the menu also while Limit
- * or Market is selected, so this follows the slot's own type, not the selected one.
+ * or Market is selected, so this follows the slot's own type, not the selected one. A slot holding Post Only
+ * shows the same short label instead of Binance's "只做Maker (Post Only)", which made the row wider than the
+ * 312px form so it scrolled Limit out of view (NVDAUSDT, 2026-12-18). Only the display changes: the native
+ * text stays in the DOM for the Post Only checks.
  */
 export function buildOrderTypeTabsCss() {
   const conditionalSlot = `[${ORDER_TYPE_SLOT_ATTR}="${CONDITIONAL_TAB_KEY}"]`;
+  const shortLabelSlots = [CONDITIONAL_TAB_KEY, POST_ONLY_TAB_KEY].map(key => `[${ORDER_TYPE_SLOT_ATTR}="${key}"]`);
   return `
     ${conditionalSlot} .bn-select-field {
       color: var(--color-SecondaryText) !important;
@@ -38,10 +43,10 @@ export function buildOrderTypeTabsCss() {
     ${conditionalSlot}::after {
       opacity: 0 !important;
     }
-    ${conditionalSlot} .bn-select-field-input > [data-testid] {
+    ${shortLabelSlots.map(slot => `${slot} .bn-select-field-input > [data-testid]`).join(',\n    ')} {
       display: none !important;
     }
-    ${conditionalSlot} .bn-select-field-input::before {
+    ${shortLabelSlots.map(slot => `${slot} .bn-select-field-input::before`).join(',\n    ')} {
       content: attr(${ORDER_TYPE_SLOT_LABEL_ATTR});
       padding-right: 4px;
       white-space: nowrap;

@@ -59,3 +59,15 @@ export function isConditionalTakeProfitStopLossChecked(root, options) {
     && checkbox.getAttribute('aria-checked') === 'true'
   ));
 }
+
+/**
+ * The checked state of each trade form option checkbox (role=checkbox, aria-checked) by its label:
+ * true or false when exactly one visible checkbox carries the label, otherwise null.
+ */
+export function readTradeFormOptionStates(root, options) {
+  const checkboxes = visibleElements(root, '[role="checkbox"]', options);
+  return Object.fromEntries(Object.entries(BINANCE_PAGE_TEXT.tradeFormOptions).map(([key, labels]) => {
+    const matches = checkboxes.filter((checkbox) => matchesBinancePageText(checkbox.textContent, labels));
+    return [key, matches.length === 1 ? matches[0].getAttribute('aria-checked') === 'true' : null];
+  }));
+}
