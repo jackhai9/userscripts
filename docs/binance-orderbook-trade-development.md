@@ -764,8 +764,18 @@ user's consent): the native submit is a `fetch` whose initiator is the userscrip
 the interceptor sees it; no confirmation dialog appeared. Open long:
 `{"symbol":"NVDAUSDT","side":"BUY","positionSide":"LONG","quantity":0.05,"newClientOrderId":"web_coin_…","workingType":"CONTRACT_PRICE","priceProtect":true,"algoType":"CONDITIONAL","orderType":"STOP_MARKET","clientAlgoId":"web_algo_coin_…","triggerPrice":"201.36"}`
 answered `code "000000"`, `algoStatus NEW`. Close short: the same keys plus
-`"timeInForce":"GTE_GTC"`, no `reduceOnly` field, answered `reduceOnly: true`. Not observed:
-a rejection body, TAKE_PROFIT_MARKET, an English form. Selects that change their structure
+`"timeInForce":"GTE_GTC"`, no `reduceOnly` field, answered `reduceOnly: true`.
+
+Installed 2.7.317 was checked on NVDAUSDT the same day with trusted clicks at precision 1, each
+order cancelled from the Conditional list right after (no dialog, no dependency alert). Open mode,
+form on 限价: a click on the 123 bid (last price about 134) switched the price type to 市价, kept
+最新, and sent `side BUY, positionSide LONG, quantity 0.05, orderType TAKE_PROFIT_MARKET,
+triggerPrice "123.00"` (the page formats the trigger to the tick; it compares equal), answered
+`algoStatus NEW`; status `单击条件开多已提交 · 触发 123 × 0.05` while the panel showed 0.04 (the
+Limit-rule figure). Close mode on a short: a click on the 145 ask sent `side BUY, positionSide
+SHORT, quantity 0.01, timeInForce GTE_GTC, orderType STOP_MARKET`, answered `reduceOnly: true`,
+listed as 只减仓 是. On 限价 the form also shows a time-in-force select (`GTC`), which 市价
+removes. Not observed: a rejection body, an English form. Selects that change their structure
 raise the `conditional-form` dependency alert; a list that does not open or a pick that does
 not show within one second fails only that click.
 
