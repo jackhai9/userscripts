@@ -3,7 +3,7 @@
 // @namespace    binance.orderbook.trade
 // @icon         data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2064%2064%22%3E%3Crect%20width%3D%2264%22%20height%3D%2264%22%20rx%3D%2214%22%20fill%3D%22%23f0b90b%22%2F%3E%3Ctext%20x%3D%2232%22%20y%3D%2249%22%20text-anchor%3D%22middle%22%20font-family%3D%22Arial%2C%20sans-serif%22%20font-size%3D%2242%22%20font-weight%3D%22800%22%20fill%3D%22%23111827%22%3EJ%3C%2Ftext%3E%3C%2Fsvg%3E
 // @icon64       data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2064%2064%22%3E%3Crect%20width%3D%2264%22%20height%3D%2264%22%20rx%3D%2214%22%20fill%3D%22%23f0b90b%22%2F%3E%3Ctext%20x%3D%2232%22%20y%3D%2249%22%20text-anchor%3D%22middle%22%20font-family%3D%22Arial%2C%20sans-serif%22%20font-size%3D%2242%22%20font-weight%3D%22800%22%20fill%3D%22%23111827%22%3EJ%3C%2Ftext%3E%3C%2Fsvg%3E
-// @version      2.7.321
+// @version      2.7.322
 // @author       jackhai9
 // @description  单击订单簿价格，按当前开仓/平仓 tab 自动填数量并执行下单，内置数量倍率面板
 // @match        https://www.binance.com/*/futures/*
@@ -346,6 +346,7 @@ import { installChartWriteFilter } from './chart-storage/install.js';
 import { installOrderSoundScope } from './order-sound/install.js';
 import { installBinanceI18nUsageBlock } from './i18n-usage/install.js';
 import { createTransferDialogAssistant } from './transfer-dialog/assistant.js';
+import { findTransferIcons, TRANSFER_BUTTON_SELECTOR } from './dom/transfer-dialog.js';
 
 let activeCancelReceipts = null;
 /** Set by the trading runtime: market-order evidence and taker statistics read the same trusted frames. */
@@ -10690,6 +10691,7 @@ const hasCancellationAccountStream = installOrderSoundScope(
     tradeQuantityTestIdsMissingSince = null;
     depthProfileGeometryMissingSince = null;
     requestHeadersMissingSince = null;
+    transferIconMissingSince = null;
     clearCancelNoOrdersFeedback();
     removeLegendLink(document);
     cancelCurrentSymbolOpenOrdersBlocksLadderActions = false;
@@ -11735,6 +11737,33 @@ const hasCancellationAccountStream = installOrderSoundScope(
     });
   }
 
+  /**
+   * The transfer icon beside the available balance confirms like the order form's transfer button, but Binance
+   * marks it only with a localized `aria-label`. A page that shows the button without that icon this long means
+   * the label changed, and the icon silently stops confirming; report it once.
+   */
+  const TRANSFER_ICON_GRACE_MS = 60_000;
+  /** `performance.now()` when the transfer button was first seen without the icon; cleared on hide. */
+  let transferIconMissingSince = null;
+  let transferIconBreakReported = false;
+
+  function syncTransferIconContract() {
+    const button = document.querySelector(TRANSFER_BUTTON_SELECTOR);
+    const icons = findTransferIcons(document).filter((icon) => isVisibleElement(icon));
+    if (!button || !isVisibleElement(button) || icons.length === 1) {
+      transferIconMissingSince = null;
+      return;
+    }
+    const now = performance.now();
+    transferIconMissingSince ??= now;
+    if (now - transferIconMissingSince < TRANSFER_ICON_GRACE_MS || transferIconBreakReported) return;
+    transferIconBreakReported = true;
+    reportDependencyBreak('transfer-icon')({
+      reason: 'label',
+      detail: `${icons.length} visible svgs labelled as transfer beside the order form's transfer button for ${TRANSFER_ICON_GRACE_MS / 1000} s`,
+    });
+  }
+
   let accountOrdersListShapeReported = false;
   let accountOrderRowShapeReported = false;
 
@@ -11850,6 +11879,7 @@ const hasCancellationAccountStream = installOrderSoundScope(
     syncTradeQuantityContract();
     syncDepthProfileContract();
     syncRequestHeadersContract();
+    syncTransferIconContract();
     syncOrderFormFit();
   }
 
@@ -11904,6 +11934,7 @@ const hasCancellationAccountStream = installOrderSoundScope(
       tradeQuantityTestIdsMissingSince = null;
       depthProfileGeometryMissingSince = null;
       requestHeadersMissingSince = null;
+      transferIconMissingSince = null;
       orderFormBoxMissingSince = null;
       return;
     }

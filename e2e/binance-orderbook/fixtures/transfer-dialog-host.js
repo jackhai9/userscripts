@@ -166,9 +166,22 @@ export function installTransferDialogHost(view, { labels = 'zh', to = 'FUTURE', 
   button.textContent = '划转';
   button.style.cssText = 'position:fixed;left:0;top:0;z-index:99999';
   button.addEventListener('click', open);
+  // Live 2026-12-19: the icon beside the available balance opens the same dialog and carries only an aria-label.
+  const icon = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+  icon.setAttribute('aria-label', '划转');
+  icon.setAttribute('viewBox', '0 0 24 24');
+  icon.setAttribute('width', '16');
+  icon.setAttribute('height', '16');
+  icon.style.cssText = 'position:fixed;left:80px;top:0;z-index:99999';
+  const arrows = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+  arrows.setAttribute('d', 'M2 8h20M2 16h20');
+  arrows.setAttribute('stroke', 'currentColor');
+  arrows.setAttribute('stroke-width', '4');
+  icon.append(arrows);
+  icon.addEventListener('click', open);
   const inline = document.createElement('div');
   inline.dataset.inlineDialogs = '';
-  document.body.append(button, inline);
+  document.body.append(button, icon, inline);
   return {
     /** Delivers the asset list, which fills every coin field that is already shown. */
     loadCoins(markup = COIN) {

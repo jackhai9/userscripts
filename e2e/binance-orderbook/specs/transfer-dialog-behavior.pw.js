@@ -41,6 +41,8 @@ async function openTransferPage(page, balances, { accountBalances = REBALANCE_TA
     open: () => button.click({ modifiers: ['Alt'] }),
     /** A plain click lets the script confirm. */
     transfer: () => button.click(),
+    /** The icon beside the available balance opens the same dialog. */
+    transferWithIcon: () => page.locator('svg[aria-label="划转"]').click(),
     sent: () => transfers.state.requests.filter(({ endpoint }) => endpoint === 'transfer').map(({ body }) => body),
     button,
     close: () => dialog.locator('[data-close]').click(),
@@ -227,6 +229,41 @@ test('user transfers one part per click without confirming', async ({ page }) =>
   expect(host.errors).toEqual([]);
 });
 
+test('user transfers one part with one click on the transfer icon beside the available balance', async ({ page }) => {
+  // Given Spot holds 10 USDT and Binance closes the dialog after a transfer.
+  const host = await openTransferPage(page, FUNDED, CLOSES);
+
+  // When the user clicks the transfer icon instead of the order form's button.
+  await host.transferWithIcon();
+  await expect(host.dialog).toHaveCount(0);
+
+  // Then one equal part was confirmed without a second click.
+  await page.clock.runFor(10_000);
+  expect(host.sent()).toEqual([SPOT_PART]);
+  await expect(page.locator(ALERT)).toBeHidden();
+  expect(host.errors).toEqual([]);
+});
+
+test('user is alerted once when the transfer icon loses its transfer label for a minute', async ({ page }) => {
+  // Given the order form's transfer button and its icon.
+  const host = await openTransferPage(page, FUNDED);
+  await page.clock.runFor(5_000);
+
+  // When Binance renames the icon's label and route syncs keep missing it.
+  await page.locator('svg[aria-label="划转"]').evaluate((icon) => icon.setAttribute('aria-label', 'move-funds'));
+  await page.clock.runFor(55_000);
+  const beforeMinute = await page.locator(ALERT).getAttribute('title');
+  await page.clock.runFor(15_000);
+
+  // Then nothing is reported within the grace period and the icon break is reported once after it.
+  expect(beforeMinute ?? '').not.toContain('划转图标');
+  const lines = ((await page.locator(ALERT).getAttribute('title')) ?? '').split('\n').filter((line) => line.startsWith('划转图标'));
+  expect(lines).toEqual([
+    "划转图标失效（图标的划转标签）：点「可用」旁的划转图标只会填好金额、不会自动确认；下单区的「划转」按钮不受影响。细节：0 visible svgs labelled as transfer beside the order form's transfer button for 60 s",
+  ]);
+  expect(host.errors).toEqual([]);
+});
+
 test('user with an empty Spot account transfers one tenth of Funding with one click', async ({ page }) => {
   // Given only Funding can pay, and Binance keeps the dialog open after a transfer.
   const host = await openTransferPage(page, { ...FUNDED, MAIN: null }, { sources: ['CARD'] });
@@ -315,7 +352,8 @@ test('user can transfer again with one click after Binance rejected a transfer',
   await host.close();
   await host.transfer();
 
-  // Then the second click transfers.
+  // Then the rejection is not reported as an unfilled amount, and the second click transfers.
+  await expect(page.locator('#jh-binance-ladder-status')).not.toContainText('划转金额未自动填写');
   await expect.poll(host.sent).toEqual([SPOT_PART, SPOT_PART]);
   expect(host.errors).toEqual([]);
 });
