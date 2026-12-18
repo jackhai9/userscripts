@@ -53,6 +53,10 @@ export const PANEL_COPY = Object.freeze({
     minimumQuantityLoading: localizedText('最小量读取中', 'Loading minimum qty'),
     minimumQuantityMissing: localizedText('无此合约规则', 'No contract rules'),
     minimumQuantityInvalid: localizedText('合约规则无效', 'Invalid contract rules'),
+    conditionalTriggerValuation: localizedText(
+      '条件委托还按触发价核算最小金额：触发价低于盘口和标记价格时，实际数量会更大',
+      'A conditional order is also checked at its trigger price: a trigger below the book and mark price sends more',
+    ),
     positiveIntegerMultiplier: localizedText('请输入正整数倍数', 'Enter a positive integer'),
     noClosablePosition: localizedText('暂无可平仓位', 'No position to close'),
   }),

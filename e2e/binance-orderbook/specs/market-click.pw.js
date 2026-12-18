@@ -53,6 +53,29 @@ async function failPlaceOrderWith503(page) {
   }));
 }
 
+test('user sees the market click quantity in the panel before clicking', async ({ page }) => {
+  // Given the open form on Market, which has no price field of its own.
+  const { errors } = await openOnMarket(page, marketScenario());
+
+  // When the panel renders on the Market form (the render after the tab switch is scheduled, so it is
+  // forced here; the formula from the previous form would otherwise still be on screen).
+  await page.evaluate(() => window.__TM_CLOSE_LONG_DEBUG__.renderPanel());
+
+  // Then it shows the quantity a click sends: 5 USDT × 102% at the lowest of bid, ask and mark (the 81
+  // best bid) needs 0.07, not the 0.01 market minimum.
+  await expect(page.locator('[data-multiplier-formula-prefix]')).toHaveText('0.07 × 1 =');
+  await expect(page.locator('#jh-binance-close-qty-final')).toHaveText('0.07');
+  await expect(page.locator('#jh-binance-close-qty-min')).toHaveText('≥5U @ 81');
+
+  // When the user clicks the 80.9 bid.
+  await clickPrice(page, 'bid', '80.9');
+
+  // Then the order carries the shown quantity.
+  await expect(page.locator(STATUS)).toHaveText('单击市价开多已提交 · 数量 0.07');
+  expect((await events(page, 'order-submitted')).map(({ requestBody }) => requestBody.quantity)).toEqual([0.07]);
+  expect(errors).toEqual([]);
+});
+
 test('user opens a long at market from an orderbook click whose price is not used', async ({ page }) => {
   // Given the form is on Market in open mode.
   const { errors } = await openOnMarket(page, marketScenario());

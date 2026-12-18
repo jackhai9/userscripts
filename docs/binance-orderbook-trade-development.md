@@ -793,9 +793,17 @@ bid and ask, and the page mark price (Binance's placement-time notional basis fo
 STOP_MARKET is unverified, so it must pass at any of them). A closing order is reduce-only and
 has no notional floor. Missing rules, an unreadable mark price or a quantity off the market
 rules refuse the click with the taker reason (`单击下单未执行：…`). The panel's quantity line
-keeps the Limit-rule figure, because its rule lookup also serves ladder planning, which can run
-while the form is still on Conditional; the click's own quantity, at most a step or so per
-multiplier unit higher, is shown in its status.
+shows the Market click's quantity (see below), which the trigger can only raise: its title says
+so, since the panel cannot know the trigger before the click.
+
+Since 2.7.320 the panel sizes Market and Conditional forms like their clicks (market lot rules,
+102% of `MIN_NOTIONAL` at the lowest of best bid, best ask and page mark price), and shows
+`无此合约规则` when the market lot or notional rule is missing, as the click refuses then. Its
+rule lookup for Limit and Post Only is unchanged and still serves ladder planning. When the
+limit price field is empty, the panel's reference price is the page mark price, read from the
+ticker as for taker orders. Before 2.7.320 it read `#__APP_DATA` under the bundle route id
+`bd56`; on NVDAUSDT (2026-12-18) the mark price sat under other route ids, so Market and
+Conditional panels showed the bare `0.01` while the click sent `0.04`.
 
 The fetch interceptor checks the request before it leaves the page. A conditional capture
 accepts only `POST /bapi/futures/v1/private/future/order/algo-order` whose keys are exactly
@@ -842,8 +850,7 @@ form stays on Market. Binance's own orderbook click does nothing on Market (NVDA
 - **Quantity:** the multiplier times the `MARKET_LOT_SIZE` minimum; an opening order is raised to
   102% of `MIN_NOTIONAL` at the lowest of the best bid, best ask and page mark price, as for
   taker orders. A closing order has no notional floor. The same refusals as for Conditional
-  apply (`单击下单未执行：…`). The panel's quantity line uses the market minimum at the reference
-  price without the 2% margin, so the click can be a step higher; its status shows the quantity.
+  apply (`单击下单未执行：…`). The panel's quantity line shows the same quantity a click sends.
 - **Form options:** the live Market form shows `滑点容差` in both modes and `止盈/止损` only when
   opening (both `[role=checkbox]` with `aria-checked`). The mode's checkboxes must each be found
   exactly once, or the `market-form` dependency alert is raised and the click stops
