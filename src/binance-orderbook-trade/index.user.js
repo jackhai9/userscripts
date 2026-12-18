@@ -3,7 +3,7 @@
 // @namespace    binance.orderbook.trade
 // @icon         data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2064%2064%22%3E%3Crect%20width%3D%2264%22%20height%3D%2264%22%20rx%3D%2214%22%20fill%3D%22%23f0b90b%22%2F%3E%3Ctext%20x%3D%2232%22%20y%3D%2249%22%20text-anchor%3D%22middle%22%20font-family%3D%22Arial%2C%20sans-serif%22%20font-size%3D%2242%22%20font-weight%3D%22800%22%20fill%3D%22%23111827%22%3EJ%3C%2Ftext%3E%3C%2Fsvg%3E
 // @icon64       data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2064%2064%22%3E%3Crect%20width%3D%2264%22%20height%3D%2264%22%20rx%3D%2214%22%20fill%3D%22%23f0b90b%22%2F%3E%3Ctext%20x%3D%2232%22%20y%3D%2249%22%20text-anchor%3D%22middle%22%20font-family%3D%22Arial%2C%20sans-serif%22%20font-size%3D%2242%22%20font-weight%3D%22800%22%20fill%3D%22%23111827%22%3EJ%3C%2Ftext%3E%3C%2Fsvg%3E
-// @version      2.7.312
+// @version      2.7.313
 // @author       jackhai9
 // @description  单击订单簿价格，按当前开仓/平仓 tab 自动填数量并执行下单，内置数量倍率面板
 // @match        https://www.binance.com/*/futures/*
@@ -202,6 +202,7 @@ import {
   getAccountOrdersTabIdentity as getAccountOrdersTabIdentityDom,
   getAccountOrdersTabGroup as getAccountOrdersTabGroupDom,
   getActiveOpenOrdersScope as getActiveOpenOrdersScopeDom,
+  describeMissingOpenOrdersScope as describeMissingOpenOrdersScopeDom,
   getAccountOrdersObservationRoots as getAccountOrdersObservationRootsDom,
   getOpenOrdersFilterSearchRoots,
   getOpenOrdersSubTabIdentity as getOpenOrdersSubTabIdentityDom,
@@ -235,6 +236,20 @@ import {
   waitForTradeFormFrameState,
   waitForTradeFormMutationState,
 } from './dom/trade-form.js';
+import {
+  ORDER_TYPE_MENU_OPTION,
+  ORDER_TYPE_SLOT_ATTR,
+  ORDER_TYPE_TABS_ATTR,
+  buildOrderTypeTabsCss,
+  decorateOrderTypeMenu as decorateOrderTypeMenuDom,
+  findOrderTypeMenu as findOrderTypeMenuDom,
+  findOrderTypeMenuOption as findOrderTypeMenuOptionDom,
+  findOrderTypeMenuSlot as findOrderTypeMenuSlotDom,
+  findOrderTypeTab as findOrderTypeTabDom,
+  findOrderTypeTabList as findOrderTypeTabListDom,
+  hoverOrderTypeMenuSlot as hoverOrderTypeMenuSlotDom,
+  syncOrderTypeTabs as syncOrderTypeTabsDom,
+} from './dom/order-type-tabs.js';
 import {
   planBufferedMakerPrices,
   repriceRemainingLadderOrders,
@@ -606,6 +621,21 @@ const hasCancellationAccountStream = installOrderSoundScope(
   const LADDER_CONTROL_BUTTON_FONT_SIZE = 14;
   const PANEL_BOTTOM_TOOLTIP_GAP = 12;
   const TRADE_UI_STATE_TIMEOUT_MS = 1000;
+  const ORDER_TYPE_MENU_TIMEOUT_MS = 10000;
+  const ORDER_TYPE_MENU_POLL_MS = 50;
+  const ORDER_TYPE_TABS_RECHECK_MS = 3000;
+  const ORDER_TYPE_COPY = Object.freeze({
+    conditional: localizedText('条件委托', 'Conditional'),
+    postOnly: localizedText('只做 Maker', 'Post Only'),
+    limit: localizedText('限价', 'Limit'),
+    conditionalFailed: localizedText('未能切换到条件委托', 'Could not switch to Conditional'),
+    postOnlyFailed: localizedText('未能切换到只做 Maker', 'Could not switch to Post Only'),
+  });
+  const reportedOrderTypeMenuBreaks = new Set();
+  let orderTypeTabList = null;
+  let orderTypeTabsObserver = null;
+  let orderTypeMenuDecoration = null;
+  let orderTypeTabsRecheckTimer = 0;
   const TRADE_ACTION_BUTTON_READY_TIMEOUT_SECONDS = 3;
   const TRADE_ACTION_BUTTON_READY_TIMEOUT_MS = TRADE_ACTION_BUTTON_READY_TIMEOUT_SECONDS * 1000;
   const ROUTE_WATCHDOG_MS = 5000;
@@ -799,6 +829,15 @@ const hasCancellationAccountStream = installOrderSoundScope(
         }
       }
     `;
+    (document.head || document.documentElement).appendChild(style);
+  })();
+
+  (function injectOrderTypeTabsStyle() {
+    const styleId = 'jh-order-type-tabs-style';
+    if (document.getElementById(styleId)) return;
+    const style = document.createElement('style');
+    style.id = styleId;
+    style.textContent = buildOrderTypeTabsCss();
     (document.head || document.documentElement).appendChild(style);
   })();
 
@@ -3209,7 +3248,8 @@ const hasCancellationAccountStream = installOrderSoundScope(
     if (isPostOnlyOrderTypeActive()) return true;
 
     const tab = findPostOnlyOrderTab();
-    if (!tab) return false;
+    // Picking another type in the menu replaces the Post Only tab with that type.
+    if (!tab) return selectOrderTypeMenuOption(ORDER_TYPE_MENU_OPTION.postOnly, BINANCE_POST_ONLY_ORDER_TYPE);
     const mutationRoot = getTradeMutationRoot();
     tab.click();
     const active = await waitForTradeFormMutationState(
@@ -3219,6 +3259,170 @@ const hasCancellationAccountStream = installOrderSoundScope(
     );
     invalidateTradeButtonCache();
     return active === true;
+  }
+
+  function reportOrderTypeMenuBreak(reason, detail = null) {
+    if (reportedOrderTypeMenuBreaks.has(reason)) return;
+    reportedOrderTypeMenuBreaks.add(reason);
+    reportDependencyBreak('order-type-menu')({ reason, detail });
+  }
+
+  function findOrderTypeTabList() {
+    const marketTab = findMarketOrderTab();
+    return marketTab ? findOrderTypeTabListDom(marketTab) : null;
+  }
+
+  /**
+   * React can render the order form in steps, so only a shape that is still unrecognized after a grace
+   * period is a changed dependency; a single unrecognized render is not.
+   */
+  function noteOrderTypeTabsRecognized(recognized) {
+    if (recognized) {
+      window.clearTimeout(orderTypeTabsRecheckTimer);
+      orderTypeTabsRecheckTimer = 0;
+      return;
+    }
+    if (orderTypeTabsRecheckTimer) return;
+    orderTypeTabsRecheckTimer = window.setTimeout(() => {
+      orderTypeTabsRecheckTimer = 0;
+      ensureOrderTypeTabs({ recheck: true });
+    }, ORDER_TYPE_TABS_RECHECK_MS);
+  }
+
+  function findOpenOrderTypeMenu(slot) {
+    const menu = slot.isConnected ? findOrderTypeMenuDom(slot) : null;
+    return menu && isVisibleElement(menu) ? menu : null;
+  }
+
+  /**
+   * Opens the hover menu and picks one type; Binance closes the menu after the pick. The menu opens on a
+   * Binance timer: two to three seconds in a visible tab and up to 14 s in a hidden one (2026-12-18), so a
+   * menu that does not open in time is a slow page, not a changed dependency. A menu without the option is.
+   * The open menu hides its Conditional option, which the fixed button still picks.
+   */
+  async function selectOrderTypeMenuOption(testId, expectedKey) {
+    const tabList = findOrderTypeTabList();
+    const slot = tabList ? findOrderTypeMenuSlotDom(tabList) : null;
+    if (!slot) {
+      reportOrderTypeMenuBreak('slot-not-found');
+      return false;
+    }
+    if (!hoverOrderTypeMenuSlotDom(slot, true)) {
+      reportOrderTypeMenuBreak('slot-not-found', 'trigger');
+      return false;
+    }
+    const deadline = Date.now() + ORDER_TYPE_MENU_TIMEOUT_MS;
+    let menu = findOpenOrderTypeMenu(slot);
+    while (!menu && Date.now() < deadline) {
+      await delay(ORDER_TYPE_MENU_POLL_MS);
+      menu = findOpenOrderTypeMenu(slot);
+    }
+    const option = menu ? findOrderTypeMenuOptionDom(menu, testId) : null;
+    if (!option) {
+      if (slot.isConnected) hoverOrderTypeMenuSlotDom(slot, false);
+      if (menu) reportOrderTypeMenuBreak('option-not-found', testId);
+      return false;
+    }
+    const mutationRoot = getTradeMutationRoot();
+    option.click();
+    const active = await waitForTradeFormMutationState(
+      mutationRoot,
+      () => (getCurrentOrderType() === expectedKey ? true : null),
+      TRADE_UI_STATE_TIMEOUT_MS,
+    );
+    if (slot.isConnected) hoverOrderTypeMenuSlotDom(slot, false);
+    invalidateTradeButtonCache();
+    return active === true;
+  }
+
+  function selectLimitOrderTypeFromMenu() {
+    const tabList = orderTypeTabList;
+    const slot = tabList?.isConnected ? findOrderTypeMenuSlotDom(tabList) : null;
+    if (slot) hoverOrderTypeMenuSlotDom(slot, false);
+    const limitTab = tabList?.isConnected ? findOrderTypeTabDom(tabList, 'LIMIT') : null;
+    if (!limitTab) {
+      reportOrderTypeMenuBreak('limit-tab-not-found');
+      return;
+    }
+    limitTab.click();
+  }
+
+  function reportOrderTypeSwitch(selected, failureText) {
+    if (!selected) setLadderStatus(failureText);
+  }
+
+  /** Returns false when the form shows a Market tab whose order type tabs are not recognized. */
+  function syncOrderTypeTabLayout() {
+    // A Market tab outside a tab list means the form's structure changed.
+    if (!orderTypeTabList?.isConnected) return !findMarketOrderTab();
+    const button = syncOrderTypeTabsDom(orderTypeTabList, {
+      conditionalLabel: ui(ORDER_TYPE_COPY.conditional),
+      postOnlyLabel: ui(ORDER_TYPE_COPY.postOnly),
+      onConditionalClick: () => {
+        // Picking it again could reset a conditional order being filled in.
+        if (getCurrentOrderType() === 'CONDITIONAL') return;
+        void selectOrderTypeMenuOption(ORDER_TYPE_MENU_OPTION.conditional, 'CONDITIONAL')
+          .then((selected) => reportOrderTypeSwitch(selected, ORDER_TYPE_COPY.conditionalFailed));
+      },
+    });
+    return !!button;
+  }
+
+  /** While Conditional is selected the slot reads as Post Only, so a click on it switches to Post Only. */
+  function handleOrderTypeSlotClick(event) {
+    if (!event.target.closest?.(`[${ORDER_TYPE_SLOT_ATTR}]`)) return;
+    if (orderTypeTabList?.getAttribute(ORDER_TYPE_TABS_ATTR) !== 'CONDITIONAL') return;
+    event.preventDefault();
+    event.stopPropagation();
+    void ensurePostOnlyOrderType().then((selected) => reportOrderTypeSwitch(selected, ORDER_TYPE_COPY.postOnlyFailed));
+  }
+
+  async function decorateOpenOrderTypeMenu(slot) {
+    const deadline = Date.now() + ORDER_TYPE_MENU_TIMEOUT_MS;
+    while (slot.isConnected) {
+      const menu = findOrderTypeMenuDom(slot);
+      if (menu && isVisibleElement(menu)) {
+        decorateOrderTypeMenuDom(menu, {
+          limitLabel: ui(ORDER_TYPE_COPY.limit),
+          limitSelected: getCurrentOrderType() === 'LIMIT',
+          onLimitClick: selectLimitOrderTypeFromMenu,
+        });
+        return;
+      }
+      if (Date.now() >= deadline) return;
+      await delay(ORDER_TYPE_MENU_POLL_MS);
+    }
+  }
+
+  function handleOrderTypeSlotHover(event) {
+    const slot = event.target.closest?.(`[${ORDER_TYPE_SLOT_ATTR}]`);
+    if (!slot || orderTypeMenuDecoration) return;
+    orderTypeMenuDecoration = decorateOpenOrderTypeMenu(slot).finally(() => {
+      orderTypeMenuDecoration = null;
+    });
+  }
+
+  function ensureOrderTypeTabs({ recheck = false } = {}) {
+    const tabList = findOrderTypeTabList();
+    if (tabList !== orderTypeTabList) {
+      orderTypeTabsObserver?.disconnect();
+      orderTypeTabsObserver = null;
+      orderTypeTabList = tabList;
+      if (tabList) {
+        tabList.addEventListener('click', handleOrderTypeSlotClick, true);
+        tabList.addEventListener('mouseover', handleOrderTypeSlotHover);
+        orderTypeTabsObserver = new MutationObserver(() => noteOrderTypeTabsRecognized(syncOrderTypeTabLayout()));
+        orderTypeTabsObserver.observe(tabList, {
+          subtree: true,
+          childList: true,
+          attributes: true,
+          attributeFilter: ['aria-selected', 'data-tab-key'],
+        });
+      }
+    }
+    const recognized = syncOrderTypeTabLayout();
+    if (recheck && !recognized) reportOrderTypeMenuBreak('tabs-not-recognized');
+    else noteOrderTypeTabsRecognized(recognized);
   }
 
   function readOpenableQtyForSide(side) {
@@ -5859,9 +6063,11 @@ const hasCancellationAccountStream = installOrderSoundScope(
   }
 
   async function waitForCurrentSymbolOpenOrdersCleared(root, symbol) {
-    const deadline = Date.now() + LADDER_REPLACE_OPEN_ORDERS_CLEAR_TIMEOUT_MS;
+    const startedAt = Date.now();
+    const deadline = startedAt + LADDER_REPLACE_OPEN_ORDERS_CLEAR_TIMEOUT_MS;
     let currentRoot = root;
     let clearCandidateSince = null;
+    let scopeFirstLostAfterMs = null;
     let lastStatus = currentRoot ? 'symbol_filter_not_confirmed' : 'scope_not_found';
     const mutationSignal = createAccountOrdersMutationSignal(
       () => getAccountOrdersObservationRoot() || document.body,
@@ -5880,6 +6086,7 @@ const hasCancellationAccountStream = installOrderSoundScope(
         if (!currentRoot) {
           clearCandidateSince = null;
           lastStatus = 'scope_not_found';
+          scopeFirstLostAfterMs ??= Date.now() - startedAt;
         } else if (!isOpenOrdersScopeConfirmedForSymbol(currentRoot, symbol)) {
           clearCandidateSince = null;
           lastStatus = 'symbol_filter_not_confirmed';
@@ -5951,7 +6158,25 @@ const hasCancellationAccountStream = installOrderSoundScope(
     if (!isCurrentObservedSymbol(symbol)) {
       return { ok: false, status: 'symbol_changed', root: currentRoot };
     }
+    if (lastStatus === 'scope_not_found') {
+      const missingScope = {
+        ...describeMissingOpenOrdersScopeDom(document, { isVisibleElement }),
+        lostAfterMs: scopeFirstLostAfterMs,
+      };
+      emit('ERR', '等待撤单完成时未找到当前委托面板', missingScope);
+      return { ok: false, status: lastStatus, root: currentRoot, missingScope };
+    }
     return { ok: false, status: lastStatus, root: currentRoot };
+  }
+
+  /** Says which part of the Open Orders panel was missing and since when, for the failure message. */
+  function describeMissingOpenOrdersScope({ reason, selectedTab, lostAfterMs }) {
+    const what = reason === 'tab_not_found'
+      ? '未找到当前委托标签'
+      : reason === 'tab_not_selected'
+        ? (selectedTab ? `当前选中：${selectedTab}` : '当前委托标签未选中')
+        : '当前委托已选中，但未识别到委托列表';
+    return lostAfterMs === null ? what : `${what}，撤单确认后 ${(lostAfterMs / 1000).toFixed(1)} 秒起`;
   }
 
   function findOpenOrderRowCells(row) {
@@ -7256,7 +7481,7 @@ const hasCancellationAccountStream = installOrderSoundScope(
           return { ok: false, status: 'symbol_changed', message };
         }
         if (clearResult.status === 'scope_not_found') {
-          const message = '等待撤单完成时未找到当前委托面板';
+          const message = `等待撤单完成时未找到当前委托面板（${describeMissingOpenOrdersScope(clearResult.missingScope)}）`;
           setLadderStatus(message);
           return { ok: false, status: 'scope_not_found', message };
         }
@@ -10557,6 +10782,7 @@ const hasCancellationAccountStream = installOrderSoundScope(
     ensureTradeModeTabObserver();
     ensureAccountPositionObserver();
     ensureOrderbookPrecisionObserver();
+    ensureOrderTypeTabs();
     resumePendingLadderDefaults();
     restoreModePrecision();
     const panel = ensurePanel();
@@ -10847,6 +11073,16 @@ const hasCancellationAccountStream = installOrderSoundScope(
       const clickedPrice = parsePrice(priceNode);
       if (!clickedPrice) {
         if (CFG.DEBUG) warn('跳过：价格解析失败');
+        return;
+      }
+
+      // In another order type a click would fill that form instead, e.g. a conditional order at its trigger.
+      const orderType = getCurrentOrderType();
+      if (orderType !== 'LIMIT' && orderType !== BINANCE_POST_ONLY_ORDER_TYPE) {
+        setLadderStatus(localizedText(
+          '单击下单未执行：请先切到只做 Maker 或限价',
+          'Single order not placed: switch to Post Only or Limit first',
+        ));
         return;
       }
 
