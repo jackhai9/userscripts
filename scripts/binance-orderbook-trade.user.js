@@ -3,7 +3,7 @@
 // @namespace    binance.orderbook.trade
 // @icon         data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2064%2064%22%3E%3Crect%20width%3D%2264%22%20height%3D%2264%22%20rx%3D%2214%22%20fill%3D%22%23f0b90b%22%2F%3E%3Ctext%20x%3D%2232%22%20y%3D%2249%22%20text-anchor%3D%22middle%22%20font-family%3D%22Arial%2C%20sans-serif%22%20font-size%3D%2242%22%20font-weight%3D%22800%22%20fill%3D%22%23111827%22%3EJ%3C%2Ftext%3E%3C%2Fsvg%3E
 // @icon64       data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2064%2064%22%3E%3Crect%20width%3D%2264%22%20height%3D%2264%22%20rx%3D%2214%22%20fill%3D%22%23f0b90b%22%2F%3E%3Ctext%20x%3D%2232%22%20y%3D%2249%22%20text-anchor%3D%22middle%22%20font-family%3D%22Arial%2C%20sans-serif%22%20font-size%3D%2242%22%20font-weight%3D%22800%22%20fill%3D%22%23111827%22%3EJ%3C%2Ftext%3E%3C%2Fsvg%3E
-// @version      2.7.319
+// @version      2.7.320
 // @author       jackhai9
 // @description  单击订单簿价格，按当前开仓/平仓 tab 自动填数量并执行下单，内置数量倍率面板
 // @match        https://www.binance.com/*/futures/*
@@ -263,6 +263,10 @@
       minimumQuantityLoading: localizedText("最小量读取中", "Loading minimum qty"),
       minimumQuantityMissing: localizedText("无此合约规则", "No contract rules"),
       minimumQuantityInvalid: localizedText("合约规则无效", "Invalid contract rules"),
+      conditionalTriggerValuation: localizedText(
+        "条件委托还按触发价核算最小金额：触发价低于盘口和标记价格时，实际数量会更大",
+        "A conditional order is also checked at its trigger price: a trigger below the book and mark price sends more"
+      ),
       positiveIntegerMultiplier: localizedText("请输入正整数倍数", "Enter a positive integer"),
       noClosablePosition: localizedText("暂无可平仓位", "No position to close")
     }),
@@ -16117,7 +16121,6 @@
     function isCurrentObservedSymbol(symbol) {
       return !!symbol && getCurrentSymbol() === symbol && lastObservedSymbol === symbol;
     }
-    let appDataCache = { text: "", parsed: null };
     let rulesTable = null;
     let rulesTableRequest = null;
     let rulesTableFailedUntil = 0;
@@ -16171,38 +16174,13 @@
       rulesTableRequest = promise;
       return promise;
     }
-    function readMarkPriceFromAppData(symbol) {
-      try {
-        const el = document.querySelector("#__APP_DATA");
-        if (!el || !el.textContent) return null;
-        let data;
-        if (el.textContent === appDataCache.text) {
-          data = appDataCache.parsed;
-        } else {
-          data = JSON.parse(el.textContent);
-          appDataCache = { text: el.textContent, parsed: data };
-        }
-        if (!data) return null;
-        const reactQueryData = data?.appState?.loader?.dataByRouteId?.bd56?.reactQueryData;
-        const markPrice = reactQueryData?.[`queryMarkPrice,${symbol}`]?.markPrice || null;
-        const toStr = (v) => {
-          if (typeof v === "string" && v) return v;
-          if (typeof v === "number" && Number.isFinite(v)) return String(v);
-          return null;
-        };
-        return toStr(markPrice);
-      } catch (_e) {
-        return null;
-      }
-    }
-    function getReferencePrice(symbol, priceOverride) {
+    function getReferencePrice(priceOverride) {
       const fromOverride = normalizeDecimalString(priceOverride);
       if (fromOverride) return fromOverride;
       const priceInput = findPriceInput();
       const fromInput = normalizeDecimalString(priceInput?.value || "");
       if (fromInput) return fromInput;
-      const fromAppData = readMarkPriceFromAppData(symbol);
-      return normalizeDecimalString(fromAppData);
+      return readPageMarkPrice().price || null;
     }
     function getQtyRuleContext(symbol, tradeMode, priceOverride) {
       const rules = getCachedRules(symbol);
@@ -16216,7 +16194,7 @@
         (isMarketOrder ? rules.marketStepSize : rules.limitStepSize) || rules.limitStepSize
       );
       if (!baseMinQty || !stepSize) return { status: "pending" };
-      const referencePrice = getReferencePrice(symbol, priceOverride);
+      const referencePrice = getReferencePrice(priceOverride);
       const minNotionalQty = tradeMode === "OPEN" && rules.minNotional && referencePrice && stepSize ? ceilQtyByNotional(rules.minNotional, referencePrice, stepSize) : null;
       const effectiveMinQty = maxDecimalString(baseMinQty, minNotionalQty);
       return {
@@ -16229,6 +16207,36 @@
         minNotionalQty,
         effectiveMinQty
       };
+    }
+    function getPanelQtyRuleContext(symbol, tradeMode) {
+      const orderType = getCurrentOrderType();
+      if (orderType !== MARKET_ORDER_TYPE && orderType !== BINANCE_CONDITIONAL_ORDER_TYPE) {
+        return getQtyRuleContext(symbol, tradeMode);
+      }
+      const rules = getCachedRules(symbol);
+      if (!rules) return { status: "pending" };
+      const baseMinQty = normalizeDecimalString(rules.marketMinQty);
+      const stepSize = normalizeDecimalString(rules.marketStepSize);
+      const minNotional = normalizeDecimalString(rules.minNotional);
+      if (!baseMinQty || !stepSize || tradeMode === "OPEN" && !minNotional) return { status: "pending", reason: "missing" };
+      const context = {
+        status: "ready",
+        orderType,
+        baseMinQty,
+        stepSize,
+        minNotional,
+        referencePrice: null,
+        minNotionalQty: null,
+        effectiveMinQty: baseMinQty,
+        triggerValued: orderType === BINANCE_CONDITIONAL_ORDER_TYPE && tradeMode === "OPEN"
+      };
+      if (tradeMode !== "OPEN") return context;
+      const valuation = readMarketValuationPrices();
+      if (valuation.skipReason) return { status: "pending" };
+      const lowest = valuation.prices.reduce((low, price) => compareDecimalStrings(price, low) < 0 ? price : low);
+      const effectiveMinQty = raiseQtyToMarketNotional({ qty: baseMinQty, minNotional, price: lowest, stepSize });
+      if (!effectiveMinQty) return { status: "pending" };
+      return { ...context, referencePrice: lowest, minNotionalQty: effectiveMinQty, effectiveMinQty };
     }
     function multiplierKey(mode, symbol, precision) {
       return modeSymbolPrecisionOptionStorageKey(
@@ -16555,7 +16563,7 @@
       } else if (!modeReady) {
         finalText = ui(PANEL_COPY.state.waitingTradeMode);
       } else if (rulesPending || !effectiveMinQty) {
-        const reason = getCachedRules(getCurrentSymbol()) ? "loading" : getRulesUnavailableReason(getCurrentSymbol());
+        const reason = qtyRuleContext?.reason || (getCachedRules(getCurrentSymbol()) ? "loading" : getRulesUnavailableReason(getCurrentSymbol()));
         finalText = ui(reason === "missing" ? PANEL_COPY.state.minimumQuantityMissing : reason === "invalid" ? PANEL_COPY.state.minimumQuantityInvalid : PANEL_COPY.state.minimumQuantityLoading);
       } else if (isValidMultiplier(multiplier) && finalQty) {
         formulaPrefixText = `${effectiveMinQty} × ${multiplier} =`;
@@ -16582,7 +16590,8 @@
         minEl.style.display = constraintText ? "block" : "none";
       }
       if (calculationEl) {
-        const calculationTitle = [formulaPrefixText, finalText, constraintText].filter(Boolean).join(" ");
+        const triggerNote = constraintText && qtyRuleContext?.triggerValued ? ui(PANEL_COPY.state.conditionalTriggerValuation) : "";
+        const calculationTitle = [formulaPrefixText, finalText, constraintText, triggerNote].filter(Boolean).join(" ");
         if (calculationEl.title !== calculationTitle) calculationEl.title = calculationTitle;
       }
       let multiplierHintText = PANEL_COPY.field.minimumOrderQuantity;
@@ -16835,7 +16844,7 @@
             );
           }
           const symbol = multiplierEditContext.symbol || "-";
-          const qtyRuleContext = getQtyRuleContext(symbol !== "-" ? symbol : null, multiplierEditContext.mode);
+          const qtyRuleContext = getPanelQtyRuleContext(symbol !== "-" ? symbol : null, multiplierEditContext.mode);
           refreshComputedInfo(panel, value, qtyRuleContext);
           applyInputVisualState(input, value);
         });
@@ -17196,7 +17205,7 @@
         input.value = storedMultiplier || "";
       }
       const multiplier = input ? String((isEditingMultiplier ? input.value : storedMultiplier) || "").trim() : storedMultiplier || "";
-      const qtyRuleContext = getQtyRuleContext(symbol !== "-" ? symbol : null, getActiveTradeMode());
+      const qtyRuleContext = getPanelQtyRuleContext(symbol !== "-" ? symbol : null, getActiveTradeMode());
       refreshComputedInfo(panel, multiplier, qtyRuleContext);
       if (input) {
         applyInputVisualState(input, multiplier);

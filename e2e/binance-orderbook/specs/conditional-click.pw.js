@@ -58,6 +58,30 @@ test('user places a last-price market conditional open long at the clicked bid',
   expect(errors).toEqual([]);
 });
 
+test('user sees the conditional click quantity in the panel with its trigger caveat', async ({ page }) => {
+  // Given the open form on Conditional, whose price type is not a number.
+  const { errors } = await openUserscriptScenario(page, conditionalScenario());
+
+  // When the panel renders on the Conditional form.
+  await page.evaluate(() => window.__TM_CLOSE_LONG_DEBUG__.renderPanel());
+
+  // Then it shows the market-sized quantity a click sends, 0.07 at the lowest of bid, ask and mark (the 81 best bid),
+  // and its title says a lower trigger sends more.
+  await expect(page.locator('[data-multiplier-formula-prefix]')).toHaveText('0.07 × 1 =');
+  await expect(page.locator('#jh-binance-close-qty-final')).toHaveText('0.07');
+  await expect(page.locator('#jh-binance-close-qty-min')).toHaveText('≥5U @ 81');
+  await expect(page.locator('[data-multiplier-calculation]')).toHaveAttribute('title',
+    '0.07 × 1 = 0.07 ≥5U @ 81 条件委托还按触发价核算最小金额：触发价低于盘口和标记价格时，实际数量会更大');
+
+  // When the user clicks a trigger at the 80.9 bid.
+  await clickPrice(page, 'bid', '80.9');
+
+  // Then the algo order carries the shown quantity.
+  await expect(page.locator(STATUS)).toHaveText('单击条件开多已提交 · 触发 80.9 × 0.07');
+  expect((await events(page, 'order-submitted')).map(({ requestBody }) => requestBody.quantity)).toEqual([0.07]);
+  expect(errors).toEqual([]);
+});
+
 test('user places a reduce-only market conditional close long with the mark trigger switched to the last price', async ({ page }) => {
   // Given a long position, the close form on Conditional, already 市价 but triggered by the mark price.
   const { errors } = await openUserscriptScenario(page, conditionalScenario({

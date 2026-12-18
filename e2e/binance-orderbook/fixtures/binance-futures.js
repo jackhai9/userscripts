@@ -122,7 +122,6 @@ export function renderBinanceFuturesFixture(scenario) {
     </section>
   </div>
   <section id="account-widget" class="react-grid-item"></section>
-  <script id="__APP_DATA" type="application/json">{"appState":{"loader":{"dataByRouteId":{"bd56":{"reactQueryData":{"queryMarkPrice,HYPEUSDT":{"markPrice":"81.0"}}}}}}}</script>
   <script>
     (() => {
       const scenario = ${escapeJsonForScript(scenario)};

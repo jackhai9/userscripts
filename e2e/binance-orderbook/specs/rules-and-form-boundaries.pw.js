@@ -272,9 +272,9 @@ test('user shares one pending exchange-table request across renders and clicks',
 
 for (const rules of [
   { label: 'market-specific increments', filters: FILTERS, quantity: '0.2' },
-  { label: 'the declared lot increment when market filters are absent', filters: [FILTERS[0]], quantity: '0.01' },
+  { label: 'market filters absent, which the market click refuses', filters: [FILTERS[0]], quantity: '无此合约规则', formula: '' },
 ]) {
-  test(`user sees market quantity calculated from ${rules.label}`, async ({ page }) => {
+  test(`user sees the market panel quantity with ${rules.label}`, async ({ page }) => {
     // Given the refreshed exchange table gives the other contract an explicit quantity contract and the user switches to it.
     await installScenarioClock(page);
     const scenario = createCancelScenario();
@@ -302,9 +302,9 @@ for (const rules of [
     await page.clock.runFor(100);
     await page.clock.resume();
 
-    // Then the panel uses the correct market minimum and increment while keeping the exchange rules cached.
+    // Then the panel shows what a market click would send under those rules, keeping the exchange rules cached.
     await expect(page.locator(FINAL_QUANTITY)).toHaveText(rules.quantity);
-    await expect(page.locator('[data-multiplier-formula-prefix]')).toHaveText(`${rules.quantity} × 1 =`);
+    await expect(page.locator('[data-multiplier-formula-prefix]')).toHaveText(rules.formula ?? `${rules.quantity} × 1 =`);
     expect(requests).toBe(1);
     expect(await orderSubmissions(page)).toEqual([]);
     expect(host.errors).toEqual([]);
@@ -312,10 +312,8 @@ for (const rules of [
 }
 
 for (const mark of [
-  { label: 'a numeric mark price', value: 10, quantity: '0.5', constraint: '≥5U @ 10' },
-  { label: 'a string mark price', value: '20', quantity: '0.25', constraint: '≥5U @ 20' },
-  { label: 'an unavailable mark price', value: null, quantity: '0.01', constraint: '' },
-  { label: 'a malformed application payload', malformed: true, quantity: '0.01', constraint: '' },
+  { label: 'the mark price the page shows', value: '20', quantity: '0.25', constraint: '≥5U @ 20' },
+  { label: 'no readable mark price', value: '--', quantity: '0.01', constraint: '' },
 ]) {
   test(`user recalculates the minimum from ${mark.label} when the native price input is empty`, async ({ page }) => {
     // Given cached exchange rules require five USDT and the current native price is about to be cleared.
@@ -324,17 +322,13 @@ for (const mark of [
     await expect(page.locator(FINAL_QUANTITY)).toHaveText('0.07');
     await pauseScenarioClock(page);
 
-    // When the native application publishes its mark price and clears the editable limit-price field.
-    await page.evaluate(mark => {
-      document.querySelector('#__APP_DATA').textContent = mark.malformed
-        ? '{'
-        : JSON.stringify({ appState: { loader: { dataByRouteId: { bd56: { reactQueryData: {
-          'queryMarkPrice,HYPEUSDT': { markPrice: mark.value },
-        } } } } } });
+    // When the page's mark price ticker changes and the editable limit-price field is cleared.
+    await page.evaluate(value => {
+      document.querySelector('.ticker-mark > div:last-child').textContent = value;
       const input = document.querySelector('#limitPrice-open');
       input.value = '';
       input.dispatchEvent(new Event('input', { bubbles: true }));
-    }, mark);
+    }, mark.value);
     // The five-second route watchdog renders the panel.
     await page.clock.runFor(5000);
 
