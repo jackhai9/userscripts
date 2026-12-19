@@ -58,6 +58,36 @@ test('user sees Limit, Conditional, Market and the Post Only slot as four fixed 
   expect(errors).toEqual([]);
 });
 
+test('user sees the selected order type underlined by a wider bar in Binance\'s primary yellow', async ({ page }) => {
+  // Given Binance's form, which draws a 16px --color-BtnBg bar under the selected tab.
+  const { errors } = await openUserscriptScenario(page, menuScenario());
+  await expect(page.locator(CONDITIONAL_BUTTON)).toBeVisible();
+
+  // When the user selects Market.
+  await page.locator(`${TABS} > [data-tab-key="MARKET"]`).click();
+  await expect.poll(() => visibleTabs(page)).toEqual(['限价', '条件委托', '[市价]', '只做 Maker']);
+
+  // Then the bar under Market is 24px wide in --color-PrimaryYellow, centered under the tab.
+  const bar = await page.locator(`${TABS} > [data-tab-key="MARKET"]`).evaluate((tab) => {
+    const style = getComputedStyle(tab, '::after');
+    const probe = document.createElement('span');
+    probe.style.color = 'var(--color-PrimaryYellow)';
+    document.body.append(probe);
+    const yellow = getComputedStyle(probe).color;
+    probe.remove();
+    // The bar is positioned within the tab's padding box.
+    const tabWidth = tab.clientWidth;
+    return {
+      width: style.width, opacity: style.opacity, image: style.backgroundImage,
+      primaryYellow: style.backgroundColor === yellow,
+      // Binance centers the bar through the tab's flex layout (left), the fixture through auto margins.
+      centered: Math.abs(parseFloat(style.left) + parseFloat(style.marginLeft) - (tabWidth - 24) / 2) < 0.5,
+    };
+  });
+  expect(bar).toEqual({ width: '24px', opacity: '1', image: 'none', primaryYellow: true, centered: true });
+  expect(errors).toEqual([]);
+});
+
 test('user switches to Conditional with one click and back to Post Only with one click on the slot', async ({ page }) => {
   // Given Binance's form with Post Only selected.
   const { errors } = await openUserscriptScenario(page, menuScenario());

@@ -3,7 +3,7 @@
 // @namespace    binance.orderbook.trade
 // @icon         data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2064%2064%22%3E%3Crect%20width%3D%2264%22%20height%3D%2264%22%20rx%3D%2214%22%20fill%3D%22%23f0b90b%22%2F%3E%3Ctext%20x%3D%2232%22%20y%3D%2249%22%20text-anchor%3D%22middle%22%20font-family%3D%22Arial%2C%20sans-serif%22%20font-size%3D%2242%22%20font-weight%3D%22800%22%20fill%3D%22%23111827%22%3EJ%3C%2Ftext%3E%3C%2Fsvg%3E
 // @icon64       data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2064%2064%22%3E%3Crect%20width%3D%2264%22%20height%3D%2264%22%20rx%3D%2214%22%20fill%3D%22%23f0b90b%22%2F%3E%3Ctext%20x%3D%2232%22%20y%3D%2249%22%20text-anchor%3D%22middle%22%20font-family%3D%22Arial%2C%20sans-serif%22%20font-size%3D%2242%22%20font-weight%3D%22800%22%20fill%3D%22%23111827%22%3EJ%3C%2Ftext%3E%3C%2Fsvg%3E
-// @version      2.7.324
+// @version      2.7.325
 // @author       jackhai9
 // @description  单击订单簿价格，按当前开仓/平仓 tab 自动填数量并执行下单，内置数量倍率面板
 // @match        https://www.binance.com/*/futures/*
@@ -3948,11 +3948,44 @@
     return buttons.length === 1 ? buttons[0] : null;
   }
 
+  // src/shared/binance-theme.js
+  var BINANCE_THEME = Object.freeze({
+    surface: "var(--color-BasicBg)",
+    raised: "var(--color-Vessel)",
+    text: "var(--color-PrimaryText)",
+    textMuted: "var(--color-SecondaryText)",
+    textSubtle: "var(--color-TertiaryText)",
+    line: "var(--color-Line)",
+    controlLine: "var(--color-InputLine)",
+    control: "var(--color-SecondaryBtn)",
+    rowHighlight: "var(--color-WidgetSecondaryBg)",
+    disabledSurface: "var(--color-Input)",
+    disabledText: "var(--color-DisableText)",
+    buy: "var(--color-Buy)",
+    sell: "var(--color-Sell)",
+    yellow: "var(--color-PrimaryYellow)",
+    link: "var(--color-TextLink)",
+    /** Primary yellow is too light for text on white; mixing toward the theme text keeps it readable in both themes. */
+    warningText: "color-mix(in srgb, var(--color-PrimaryYellow) 70%, var(--color-PrimaryText))",
+    warningSurface: "color-mix(in srgb, var(--color-PrimaryYellow) 15%, var(--color-BasicBg))",
+    /** Binance's modal mask, also the base for panel shadows. */
+    mask: "var(--color-Mask)",
+    shadow: "color-mix(in srgb, var(--color-Mask) 25%, transparent)",
+    /** Panels floating over the chart keep a slight translucency against either theme's chart. */
+    overlaySurface: "color-mix(in srgb, var(--color-BasicBg) 95%, transparent)"
+  });
+  function readBinanceThemeColor(element, token) {
+    const value = element.ownerDocument.defaultView.getComputedStyle(element).getPropertyValue(token).trim();
+    if (value === "") throw new Error(`Binance theme token ${token} is not defined`);
+    return value;
+  }
+
   // src/binance-orderbook-trade/dom/order-type-tabs.js
   var ORDER_TYPE_MENU_OPTION = Object.freeze({
     postOnly: "postOnly",
     conditional: "conditional"
   });
+  var ORDER_TYPE_TABS_ATTR = "data-jh-order-type-tabs";
   var ORDER_TYPE_SLOT_ATTR = "data-jh-order-type-slot";
   var ORDER_TYPE_SLOT_LABEL_ATTR = "data-jh-order-type-label";
   var ORDER_TYPE_MENU_ATTR = "data-jh-order-type-menu";
@@ -3965,6 +3998,11 @@
     const conditionalSlot = `[${ORDER_TYPE_SLOT_ATTR}="${CONDITIONAL_TAB_KEY}"]`;
     const shortLabelSlots = [CONDITIONAL_TAB_KEY, POST_ONLY_TAB_KEY].map((key) => `[${ORDER_TYPE_SLOT_ATTR}="${key}"]`);
     return `
+    [${ORDER_TYPE_TABS_ATTR}] > .bn-tab__default::after {
+      width: 24px;
+      background-image: none;
+      background-color: ${BINANCE_THEME.yellow};
+    }
     ${conditionalSlot} .bn-select-field {
       color: var(--color-SecondaryText) !important;
     }
@@ -4040,6 +4078,7 @@
     const slot = findOrderTypeMenuSlot(tabList);
     const fieldInput = slot?.querySelector(".bn-select-field-input");
     if (!marketTab || !slot || !fieldInput || !findOrderTypeTab(tabList, LIMIT_TAB_KEY)) return null;
+    setAttributeIfChanged(tabList, ORDER_TYPE_TABS_ATTR, "");
     const selectedKey = readSelectedOrderTypeKey(tabList) || "";
     for (const tab of nativeTabs(tabList)) {
       if (tab === slot) setAttributeIfChanged(tab, ORDER_TYPE_SLOT_ATTR, tabKey(slot));
@@ -5333,38 +5372,6 @@
       return;
     }
     if (element.textContent !== text) element.textContent = text;
-  }
-
-  // src/shared/binance-theme.js
-  var BINANCE_THEME = Object.freeze({
-    surface: "var(--color-BasicBg)",
-    raised: "var(--color-Vessel)",
-    text: "var(--color-PrimaryText)",
-    textMuted: "var(--color-SecondaryText)",
-    textSubtle: "var(--color-TertiaryText)",
-    line: "var(--color-Line)",
-    controlLine: "var(--color-InputLine)",
-    control: "var(--color-SecondaryBtn)",
-    rowHighlight: "var(--color-WidgetSecondaryBg)",
-    disabledSurface: "var(--color-Input)",
-    disabledText: "var(--color-DisableText)",
-    buy: "var(--color-Buy)",
-    sell: "var(--color-Sell)",
-    yellow: "var(--color-PrimaryYellow)",
-    link: "var(--color-TextLink)",
-    /** Primary yellow is too light for text on white; mixing toward the theme text keeps it readable in both themes. */
-    warningText: "color-mix(in srgb, var(--color-PrimaryYellow) 70%, var(--color-PrimaryText))",
-    warningSurface: "color-mix(in srgb, var(--color-PrimaryYellow) 15%, var(--color-BasicBg))",
-    /** Binance's modal mask, also the base for panel shadows. */
-    mask: "var(--color-Mask)",
-    shadow: "color-mix(in srgb, var(--color-Mask) 25%, transparent)",
-    /** Panels floating over the chart keep a slight translucency against either theme's chart. */
-    overlaySurface: "color-mix(in srgb, var(--color-BasicBg) 95%, transparent)"
-  });
-  function readBinanceThemeColor(element, token) {
-    const value = element.ownerDocument.defaultView.getComputedStyle(element).getPropertyValue(token).trim();
-    if (value === "") throw new Error(`Binance theme token ${token} is not defined`);
-    return value;
   }
 
   // src/shared/chart-mutation-owners.js
@@ -8681,7 +8688,8 @@
   var STYLE_ID2 = "jh-orderbook-order-dots-style";
   var PRICE_SELECTOR = "#futuresOrderbook .orderbook-progress :is(.ask-light, .bid-light).emit-price";
   var MARKED_SELECTOR = `#futuresOrderbook [${CONDITIONAL_TRIGGER_ATTRIBUTE}]`;
-  var DOT_PX = 7;
+  var DOT_PX = 5.6;
+  var DOT_OPACITY = 0.8;
   var OrderbookPriceCellError = class extends Error {
   };
   function readConditionalTriggerPrices(payload, symbol) {
@@ -8736,16 +8744,16 @@
     if (document2.getElementById(STYLE_ID2)) return;
     const style = document2.createElement("style");
     style.id = STYLE_ID2;
-    const grow = (DOT_PX - 3) / 2;
+    const shift = `calc((3px - ${DOT_PX}px) / 2)`;
     style.textContent = `
     #futuresOrderbook .orderbook-progress .progress-dot {
-      width: ${DOT_PX}px; height: ${DOT_PX}px; transform: translate(-${grow}px, -${grow}px);
-      box-shadow: 0 0 0 1px ${BINANCE_THEME.surface};
+      width: ${DOT_PX}px; height: ${DOT_PX}px; transform: translate(${shift}, ${shift});
+      box-shadow: 0 0 0 1px ${BINANCE_THEME.surface}; opacity: ${DOT_OPACITY};
     }
     ${MARKED_SELECTOR}::after {
       content: ''; position: absolute; top: calc(50% - ${DOT_PX / 2}px); margin-inline-start: 5px;
       width: ${DOT_PX}px; height: ${DOT_PX}px; border-radius: 50%; pointer-events: none;
-      background: ${BINANCE_THEME.text};
+      background: ${BINANCE_THEME.text}; opacity: ${DOT_OPACITY};
     }
   `;
     document2.head.appendChild(style);

@@ -30,10 +30,10 @@ export function renderBinanceFuturesFixture(scenario) {
     [role="tab"][aria-selected="true"] { background: #f0b90b22; border-color: #f0b90b; }
     .order-type-tabs, .available-balance, .order-entry { min-height: 38px; padding-top: 8px; }
     .order-entry button { width: 48%; height: 36px; }
-    /* Binance underlines the active order type tab with its ::after, shown by opacity (2026-12-18). */
+    /* Binance underlines the active order type tab with a 16px --color-BtnBg bar in its ::after, shown by opacity (rules read 2026-12-19). */
     .order-type-tabs .bn-tab { position: relative; display: inline-block; margin-right: 12px; }
-    .order-type-tabs .bn-tab::after { content: ''; position: absolute; bottom: -3px; left: 0; width: 16px; height: 3px; background: #f0b90b; opacity: 0; }
-    .order-type-tabs .bn-tab.active::after { opacity: 1; }
+    .bn-tab__default::after { content: ''; opacity: 0; background-image: linear-gradient(to right, transparent calc(50% - 8px), var(--color-BtnBg) calc(50% - 8px), var(--color-BtnBg) calc(50% + 8px), transparent calc(50% + 8px)); width: 16px; height: 3px; margin: 0 auto; position: absolute; left: 0; right: 0; bottom: -3px; }
+    .bn-tab__default.active::after { opacity: 1; }
     #futuresOrderbook { width: 300px; min-height: 300px; }
     .orderbook-tickSize, .row-content, .tradew-tradelist { min-height: 24px; }
     .orderbook-tickSize { position: relative; width: 120px; }
@@ -259,7 +259,7 @@ export function renderBinanceFuturesFixture(scenario) {
           return;
         }
         const tab = (key, content) => '<div role="tab" data-tab-key="' + key + '" aria-selected="'
-          + selected(state.orderType, key) + '" class="bn-tab' + (state.orderType === key ? ' active' : '') + '">' + content + '</div>';
+          + selected(state.orderType, key) + '" class="bn-tab bn-tab__default' + (state.orderType === key ? ' active' : '') + '">' + content + '</div>';
         tabs.innerHTML = '<div role="tablist" class="bn-tab-list">'
           + tab('LIMIT', '<div data-testid="limit">限价</div>')
           + tab('MARKET', '<div data-testid="market">市价</div>')
