@@ -4,6 +4,7 @@ import { createHash } from 'node:crypto';
 
 import { routeReplacementAccountStream } from './replacement-account-stream.js';
 import { renderBinanceFuturesFixture } from '../fixtures/binance-futures.js';
+import { FIXTURE_SESSION, sessionCookie } from '../fixtures/binance-session.js';
 
 const USERSCRIPT_PATH = fileURLToPath(
   new URL('../../../scripts/binance-orderbook-trade.user.js', import.meta.url),
@@ -196,6 +197,7 @@ export async function openUserscriptScenario(page, scenario, {
     });
   });
 
+  await page.context().addCookies([sessionCookie(FIXTURE_SESSION)]);
   await page.goto(`https://www.binance.com/zh-CN/futures/${scenario.currentSymbol}`);
   if (stream) await stream.connect();
   if (afterNavigation) await afterNavigation(page);

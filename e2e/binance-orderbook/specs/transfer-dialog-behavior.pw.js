@@ -1,6 +1,7 @@
 import { test, expect } from '../test.js';
 import { createAccountRebalanceApi } from '../fixtures/account-rebalance-api.js';
 import { createTransferApi, installTransferDialogHost } from '../fixtures/transfer-dialog-host.js';
+import { FIXTURE_CSRF_TOKEN } from '../fixtures/binance-session.js';
 import { REBALANCE_TARGET, allIn } from '../fixtures/usdt-allocation.js';
 import { createCancelScenario } from '../scenarios/cancel-current-symbol.js';
 import { openUserscriptScenario, readFixtureState } from '../helpers/userscript-page.js';
@@ -28,11 +29,11 @@ async function openTransferPage(page, balances, { accountBalances = REBALANCE_TA
       && (url.pathname.endsWith('get-asset-residual-deposit') || url.searchParams.has('includeOption') || sources.includes(body?.kindType?.split('_')[0]));
     let response;
     if (fromDialog) response = await transfers.handle({ pathname: url.pathname, body });
-    else if (account.supports(url.pathname)) response = account.handle({ pathname: url.pathname, method: request.method(), body, headers: request.headers() });
+    else if (account.supports(url.pathname)) response = account.handle({ pathname: url.pathname, method: request.method(), body, headers: await request.allHeaders() });
     else return route.fallback();
     return route.fulfill({ status: response.status, contentType: 'application/json', body: JSON.stringify(response.body) });
   });
-  await page.evaluate(`(${installTransferDialogHost})(window, ${JSON.stringify(dialogOptions)})`);
+  await page.evaluate(`(${installTransferDialogHost})(window, ${JSON.stringify({ ...dialogOptions, csrftoken: FIXTURE_CSRF_TOKEN })})`);
   const button = page.getByTestId('orderform-transfer-button');
   const dialog = page.locator('.transfer-warp');
   return {

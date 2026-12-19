@@ -1,3 +1,5 @@
+import { isSignedForCurrentSession } from './binance-session.js';
+
 export const ACCOUNT_PATHS = Object.freeze({
   identity: '/bapi/accounts/v1/private/account/user/base-detail',
   basicOrders: '/bapi/futures/v1/private/future/order/open-orders',
@@ -81,6 +83,8 @@ export function createAccountRebalanceApi(initialBalances, { commitTransfers = t
         }
       }
       requests.push({ pathname, method, body: structuredClone(body) });
+      // Observed 2026-12-19: a csrftoken that is not md5 of the current cr00 cookie is answered with 401.
+      if (!isSignedForCurrentSession(headers)) return { status: 401, body: { success: false } };
       const failed = failures.get(pathname)?.shift();
       if (failed) return failed;
       let payload;
