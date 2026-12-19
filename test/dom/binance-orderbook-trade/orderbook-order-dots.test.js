@@ -131,7 +131,7 @@ test('user sees no conditional dot while the order book precision is unknown', (
   assert.deepEqual(book.marked(), []);
 });
 
-test('user gets one style that enlarges Binance\'s own dot and draws the conditional dot in theme colors', () => {
+test('user gets one style that enlarges Binance\'s own dot and draws the conditional dot in theme colors at 80% strength', () => {
   // Given a page without the dot style.
   const book = openBook([], []);
 
@@ -139,10 +139,9 @@ test('user gets one style that enlarges Binance\'s own dot and draws the conditi
   ensureOrderbookOrderDotStyle(book.document);
   ensureOrderbookOrderDotStyle(book.document);
 
-  // Then one style enlarges the native dot and colors the conditional one with Binance's text token.
+  // Then one style enlarges the native dot to 5.6px and colors the conditional one with Binance's text token, both at 0.8 opacity.
   const styles = book.document.querySelectorAll('#jh-orderbook-order-dots-style');
   assert.equal(styles.length, 1);
-  assert.match(styles[0].textContent, /\.progress-dot \{\s*width: 7px; height: 7px; transform: translate\(-2px, -2px\);/);
-  assert.match(styles[0].textContent, /background: var\(--color-PrimaryText\)/);
-  assert.match(styles[0].textContent, /\[data-jh-conditional-trigger\]::after \{[^}]*margin-inline-start: 5px;[^}]*width: 7px; height: 7px;/);
+  assert.match(styles[0].textContent, /\.progress-dot \{\s*width: 5\.6px; height: 5\.6px; transform: translate\(calc\(\(3px - 5\.6px\) \/ 2\), calc\(\(3px - 5\.6px\) \/ 2\)\);[^}]*opacity: 0\.8;/);
+  assert.match(styles[0].textContent, /\[data-jh-conditional-trigger\]::after \{[^}]*margin-inline-start: 5px;[^}]*width: 5\.6px; height: 5\.6px;[^}]*background: var\(--color-PrimaryText\); opacity: 0\.8;/);
 });

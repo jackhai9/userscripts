@@ -1,3 +1,5 @@
+import { BINANCE_THEME } from '../../shared/binance-theme.js';
+
 /**
  * Binance's order form keeps Limit and Market as plain tabs plus one slot tab whose hover menu picks Post Only,
  * Conditional, Trailing Stop, TWAP or Scaled; the slot shows, and carries the tab key of, the type last picked
@@ -14,6 +16,7 @@ export const ORDER_TYPE_MENU_OPTION = Object.freeze({
   conditional: 'conditional',
 });
 
+export const ORDER_TYPE_TABS_ATTR = 'data-jh-order-type-tabs';
 export const ORDER_TYPE_SLOT_ATTR = 'data-jh-order-type-slot';
 export const ORDER_TYPE_SLOT_LABEL_ATTR = 'data-jh-order-type-label';
 export const ORDER_TYPE_MENU_ATTR = 'data-jh-order-type-menu';
@@ -32,11 +35,20 @@ const NATIVE_TAB_CLASSES = ['bn-tab', 'bn-tab__default', 'data-font-3'];
  * shows the same short label instead of Binance's "只做Maker (Post Only)", which made the row wider than the
  * 312px form so it scrolled Limit out of view (NVDAUSDT, 2026-12-18). Only the display changes: the native
  * text stays in the DOM for the Post Only checks.
+ *
+ * Binance underlines the selected tab with a 16px bar in its light button yellow `--color-BtnBg` (read 2026-12-19),
+ * too faint for the user to see which type is active. In this row only, the bar is 24px wide, which
+ * still fits the 28px Limit and Market tabs, and takes the deeper `--color-PrimaryYellow`.
  */
 export function buildOrderTypeTabsCss() {
   const conditionalSlot = `[${ORDER_TYPE_SLOT_ATTR}="${CONDITIONAL_TAB_KEY}"]`;
   const shortLabelSlots = [CONDITIONAL_TAB_KEY, POST_ONLY_TAB_KEY].map(key => `[${ORDER_TYPE_SLOT_ATTR}="${key}"]`);
   return `
+    [${ORDER_TYPE_TABS_ATTR}] > .bn-tab__default::after {
+      width: 24px;
+      background-image: none;
+      background-color: ${BINANCE_THEME.yellow};
+    }
     ${conditionalSlot} .bn-select-field {
       color: var(--color-SecondaryText) !important;
     }
@@ -138,6 +150,7 @@ export function syncOrderTypeTabs(tabList, { conditionalLabel, postOnlyLabel, on
   const fieldInput = slot?.querySelector('.bn-select-field-input');
   if (!marketTab || !slot || !fieldInput || !findOrderTypeTab(tabList, LIMIT_TAB_KEY)) return null;
 
+  setAttributeIfChanged(tabList, ORDER_TYPE_TABS_ATTR, '');
   const selectedKey = readSelectedOrderTypeKey(tabList) || '';
   for (const tab of nativeTabs(tabList)) {
     if (tab === slot) setAttributeIfChanged(tab, ORDER_TYPE_SLOT_ATTR, tabKey(slot));

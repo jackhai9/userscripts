@@ -29,7 +29,7 @@ test('user sees a text-colored dot on the level of the current symbol\'s conditi
   // When the userscript has read the conditional orders and marked the level holding 80.75.
   await expect.poll(() => markedLevels(page)).toEqual(['80.7']);
 
-  // Then only that bid level carries the dot: 7px in Binance's text color, after the price text, which keeps its place.
+  // Then only that bid level carries the dot: 5.6px in Binance's text color at 0.8 opacity, after the price text, which keeps its place.
   const dot = await page.locator(MARKED).evaluate((text) => {
     const style = getComputedStyle(text, '::after');
     const probe = document.createElement('span');
@@ -37,9 +37,11 @@ test('user sees a text-colored dot on the level of the current symbol\'s conditi
     text.append(probe);
     const color = getComputedStyle(probe).color;
     probe.remove();
-    return { width: style.width, height: style.height, position: style.position, background: style.backgroundColor === color };
+    // Layout snaps sizes to 1/64px, so 5.6px reads back as 5.59375px.
+    const size = value => Math.round(parseFloat(value) * 20) / 20;
+    return { width: size(style.width), height: size(style.height), position: style.position, background: style.backgroundColor === color, opacity: style.opacity };
   });
-  expect(dot).toEqual({ width: '7px', height: '7px', position: 'absolute', background: true });
+  expect(dot).toEqual({ width: 5.6, height: 5.6, position: 'absolute', background: true, opacity: '0.8' });
   expect(await priceRight()).toBe(rightBefore);
 
   // When the conditional order is cancelled and the Open Orders count changes.
@@ -49,7 +51,7 @@ test('user sees a text-colored dot on the level of the current symbol\'s conditi
   await expect.poll(() => markedLevels(page)).toEqual([]);
 });
 
-test('user sees Binance\'s own Basic-order dot enlarged around its place', async ({ page }) => {
+test('user sees Binance\'s own Basic-order dot enlarged around its place at 80% strength', async ({ page }) => {
   // Given Binance's own 3px dot rule, observed 2026-12-19.
   await openUserscriptScenario(page, createCancelScenario());
   await page.evaluate(() => {
@@ -66,10 +68,16 @@ test('user sees Binance\'s own Basic-order dot enlarged around its place', async
     document.querySelector('#futuresOrderbook .orderbook-progress').append(dot);
   });
 
-  // Then the userscript's style makes the dot 7px and keeps the center of Binance's 3px dot, 9.5px from the row's top and 5.5px from its left.
+  // Then the userscript's style makes the dot 5.6px at 0.8 opacity and keeps the center of Binance's 3px dot,
+  // 9.5px from the row's top and 5.5px from its left. Layout snaps sizes to 1/64px, so positions are compared to 0.05px.
   await expect.poll(() => page.locator('#futuresOrderbook .progress-dot').evaluate((dot) => {
     const box = dot.getBoundingClientRect();
     const row = dot.parentElement.getBoundingClientRect();
-    return { width: box.width, height: box.height, centerX: box.x + box.width / 2 - row.x, centerY: box.y + box.height / 2 - row.y };
-  })).toEqual({ width: 7, height: 7, centerX: 5.5, centerY: 9.5 });
+    const round = value => Math.round(value * 20) / 20;
+    return {
+      width: round(box.width), height: round(box.height),
+      centerX: round(box.x + box.width / 2 - row.x), centerY: round(box.y + box.height / 2 - row.y),
+      opacity: getComputedStyle(dot).opacity,
+    };
+  })).toEqual({ width: 5.6, height: 5.6, centerX: 5.5, centerY: 9.5, opacity: '0.8' });
 });

@@ -349,9 +349,9 @@ observed). Conditional orders get no dot.
 `dom/orderbook-order-dots.js` changes both and never changes a row's class or padding,
 so prices keep their alignment:
 
-- The native dot is enlarged to 7px around its own center with a 1px `--color-BasicBg`
+- The native dot is enlarged to 5.6px around its own center with a 1px `--color-BasicBg`
   edge. Binance still decides which rows carry it.
-- A level holding a current-symbol conditional trigger price gets a 7px
+- A level holding a current-symbol conditional trigger price gets a 5.6px
   `--color-PrimaryText` dot (black on the light theme, white on the dark one) 5px after
   its price text: the attribute `data-jh-conditional-trigger` goes on the `<span>` inside
   the price cell, whose `::after` is absolutely positioned. The user chose this place on
@@ -360,6 +360,8 @@ so prices keep their alignment:
   text. Binance's theme has no blue or purple token and `--color-TextLink` is a dark
   yellow, so the text color is the one clearly distinct from the native dot. A holding
   price cell without its span raises `orderbook-dots` / `price-cell` once.
+- Both dots draw at 0.8 opacity. 2.7.323 drew them 7px at full strength; the user found
+  that too prominent and asked for both 20% smaller and fainter (2.7.325, 2026-12-19).
 - Trigger prices come from `POST /bapi/futures/v1/private/future/order/open-algo-order`
   with `{algoType: 'CONDITIONAL'}`; `algoStatus: 'NEW'` items of the current symbol
   supply `triggerPrice`. A trailing stop without a trigger is skipped. A changed item
@@ -857,6 +859,10 @@ picking worked in both. The wait is ten seconds. Verified on 2026-12-18.
   Conditional after the user selects Limit or Market, so this follows the slot's own
   `data-tab-key`, not the selected type (2.7.315; before, the row showed Conditional twice
   after switching from Conditional to Market).
+- In this row only (the tab list carries `data-jh-order-type-tabs`), the selected-tab underline
+  is 24px wide in `--color-PrimaryYellow` instead of Binance's 16px `--color-BtnBg` bar
+  (`#FCD535`, read 2026-12-19), which the user found too faint (2.7.325). Limit and Market
+  are 28px wide, so the bar still fits under them.
 - A slot holding Post Only shows the short `只做 Maker` label (CSS only; the native
   `只做Ｍaker (Post Only)` text stays in the DOM for the Post Only checks). With the native label
   the selected slot was 125px wide and the row 285px in a 250px list, so Binance's list scrolled

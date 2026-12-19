@@ -11,7 +11,9 @@ export const CONDITIONAL_TRIGGER_ATTRIBUTE = 'data-jh-conditional-trigger';
 const STYLE_ID = 'jh-orderbook-order-dots-style';
 const PRICE_SELECTOR = '#futuresOrderbook .orderbook-progress :is(.ask-light, .bid-light).emit-price';
 const MARKED_SELECTOR = `#futuresOrderbook [${CONDITIONAL_TRIGGER_ATTRIBUTE}]`;
-const DOT_PX = 7;
+/** The user found 7px dots at full strength too prominent and asked for both 20% smaller and fainter (2026-12-19). */
+const DOT_PX = 5.6;
+const DOT_OPACITY = 0.8;
 
 /** Binance's price cell no longer wraps its text in a span, so the dot has nothing to follow. */
 export class OrderbookPriceCellError extends Error {}
@@ -93,16 +95,16 @@ export function ensureOrderbookOrderDotStyle(document) {
   if (document.getElementById(STYLE_ID)) return;
   const style = document.createElement('style');
   style.id = STYLE_ID;
-  const grow = (DOT_PX - 3) / 2;
+  const shift = `calc((3px - ${DOT_PX}px) / 2)`;
   style.textContent = `
     #futuresOrderbook .orderbook-progress .progress-dot {
-      width: ${DOT_PX}px; height: ${DOT_PX}px; transform: translate(-${grow}px, -${grow}px);
-      box-shadow: 0 0 0 1px ${BINANCE_THEME.surface};
+      width: ${DOT_PX}px; height: ${DOT_PX}px; transform: translate(${shift}, ${shift});
+      box-shadow: 0 0 0 1px ${BINANCE_THEME.surface}; opacity: ${DOT_OPACITY};
     }
     ${MARKED_SELECTOR}::after {
       content: ''; position: absolute; top: calc(50% - ${DOT_PX / 2}px); margin-inline-start: 5px;
       width: ${DOT_PX}px; height: ${DOT_PX}px; border-radius: 50%; pointer-events: none;
-      background: ${BINANCE_THEME.text};
+      background: ${BINANCE_THEME.text}; opacity: ${DOT_OPACITY};
     }
   `;
   document.head.appendChild(style);
