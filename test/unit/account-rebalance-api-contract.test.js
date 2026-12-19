@@ -1,9 +1,11 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { ACCOUNT_PATHS, createAccountRebalanceApi } from '../../e2e/binance-orderbook/fixtures/account-rebalance-api.js';
+import { FIXTURE_CSRF_TOKEN, FIXTURE_SESSION, csrfTokenFor } from '../../e2e/binance-orderbook/fixtures/binance-session.js';
 
+const SESSION = Object.freeze({ cookie: `lang=zh-cn; cr00=${FIXTURE_SESSION}`, csrftoken: FIXTURE_CSRF_TOKEN });
 /** Binance page requests carry its `lang` header; the wallet contract depends on it. */
-const BINANCE_HEADERS = Object.freeze({ csrftoken: 'fixture', lang: 'zh-CN' });
+const BINANCE_HEADERS = Object.freeze({ ...SESSION, lang: 'zh-CN' });
 
 test('user reads an explicit standard futures identity independently of positions', () => {
   // Given an account fixture with no positions and a stable account identity
@@ -152,7 +154,7 @@ test('user sees no Futures wallet when the wallet read lacks Binance lang header
   const api = createAccountRebalanceApi({ FUNDING: '50', MAIN: '40', UMFUTURE: '10' });
 
   // When the caller reads the wallets without `lang`.
-  const wallets = api.handle({ headers: { csrftoken: 'fixture' }, pathname: ACCOUNT_PATHS.wallets, method: 'GET' });
+  const wallets = api.handle({ headers: SESSION, pathname: ACCOUNT_PATHS.wallets, method: 'GET' });
 
   // Then the response still succeeds but omits the Futures wallet, as observed on Binance.
   assert.equal(wallets.body.success, true);
@@ -169,4 +171,17 @@ test('user rejects an account request whose headers were not forwarded', () => {
   // Then the missing headers are exposed instead of defaulting to either wallet shape.
   assert.throws(request, /Account fixture requires the request headers/);
   assert.deepEqual(api.snapshot().requests, []);
+});
+
+test('user signed for a previous session is refused like Binance does', () => {
+  // Given a funded account and requests whose csrftoken belongs to an earlier cr00 or is missing
+  const api = createAccountRebalanceApi({ FUNDING: '50', MAIN: '40', UMFUTURE: '10' });
+  const stale = { ...BINANCE_HEADERS, csrftoken: csrfTokenFor('previous-session') };
+  const { csrftoken: _csrftoken, ...unsigned } = BINANCE_HEADERS;
+
+  // When the caller reads positions with each
+  const responses = [stale, unsigned].map(headers => api.handle({ headers, pathname: ACCOUNT_PATHS.positions, method: 'POST', body: {} }));
+
+  // Then both are answered with 401 and no data
+  assert.deepEqual(responses, [{ status: 401, body: { success: false } }, { status: 401, body: { success: false } }]);
 });

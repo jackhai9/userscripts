@@ -3,7 +3,7 @@
 // @namespace    binance.orderbook.trade
 // @icon         data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2064%2064%22%3E%3Crect%20width%3D%2264%22%20height%3D%2264%22%20rx%3D%2214%22%20fill%3D%22%23f0b90b%22%2F%3E%3Ctext%20x%3D%2232%22%20y%3D%2249%22%20text-anchor%3D%22middle%22%20font-family%3D%22Arial%2C%20sans-serif%22%20font-size%3D%2242%22%20font-weight%3D%22800%22%20fill%3D%22%23111827%22%3EJ%3C%2Ftext%3E%3C%2Fsvg%3E
 // @icon64       data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2064%2064%22%3E%3Crect%20width%3D%2264%22%20height%3D%2264%22%20rx%3D%2214%22%20fill%3D%22%23f0b90b%22%2F%3E%3Ctext%20x%3D%2232%22%20y%3D%2249%22%20text-anchor%3D%22middle%22%20font-family%3D%22Arial%2C%20sans-serif%22%20font-size%3D%2242%22%20font-weight%3D%22800%22%20fill%3D%22%23111827%22%3EJ%3C%2Ftext%3E%3C%2Fsvg%3E
-// @version      2.7.323
+// @version      2.7.324
 // @author       jackhai9
 // @description  单击订单簿价格，按当前开仓/平仓 tab 自动填数量并执行下单，内置数量倍率面板
 // @match        https://www.binance.com/*/futures/*
@@ -346,6 +346,7 @@ import { installChartWriteFilter } from './chart-storage/install.js';
 import { installOrderSoundScope } from './order-sound/install.js';
 import { installBinanceI18nUsageBlock } from './i18n-usage/install.js';
 import { createTransferDialogAssistant } from './transfer-dialog/assistant.js';
+import { readBinanceCsrfToken } from './core/binance-csrf-token.js';
 import { findTransferIcons, TRANSFER_BUTTON_SELECTOR } from './dom/transfer-dialog.js';
 import {
   ensureOrderbookOrderDotStyle,
@@ -1936,11 +1937,14 @@ const hasCancellationAccountStream = installOrderSoundScope(
     return findTradeButton(BINANCE_PAGE_TEXT.tradeAction.OPEN_SHORT, 'OPEN');
   }
 
-  // ── bapi header 缓存 ──
-  // Binance 前端通过内部模块在调用 fetch 时注入鉴权 header（csrftoken、bnc-uuid 等），
-  // 这些值不在 cookie/localStorage 里，JS 无法直接读取。
-  // 策略：拦截 window.fetch，从 Binance 自身发出的 bapi 请求里缓存 header，
-  // 后续 adjustLeverageApi 复用这些 header。
+  /**
+   * Direct Binance API calls copy the client headers (bnc-uuid, device-info, lang, …) from Binance's own
+   * `/bapi/` fetches. The `csrftoken` header is not copied: it is the MD5 of the `cr00` session cookie, which
+   * Binance reissues when the session refreshes, and a long-open page can go long stretches without a native
+   * private request, so a copied value goes stale and the script's calls return 401 (observed 2026-12-19).
+   * `getBncHeaders` derives it from the current cookie at each call instead. A native request carrying
+   * csrftoken still marks the headers ready.
+   */
   let cachedBncHeaders = null;
   let bapiFetchSeenCount = 0;
   let bncHeaderExtractError = null;
@@ -1949,7 +1953,7 @@ const hasCancellationAccountStream = installOrderSoundScope(
     resolveBncHeadersReady = resolve;
   });
   const HEADER_KEYS_TO_CACHE = [
-    'csrftoken', 'bnc-uuid', 'device-info', 'fvideo-id',
+    'bnc-uuid', 'device-info', 'fvideo-id',
     'clienttype', 'x-passthrough-token', 'lang',
   ];
 
@@ -1979,12 +1983,43 @@ const hasCancellationAccountStream = installOrderSoundScope(
     }
     if (!headers) return null;
 
+    const csrftoken = readHeaderValue(headers, 'csrftoken');
+    if (!csrftoken) return null;
     const snapshot = {};
     for (const key of HEADER_KEYS_TO_CACHE) {
       const val = readHeaderValue(headers, key);
       if (val != null && val !== '') snapshot[key] = val;
     }
-    return snapshot.csrftoken ? snapshot : null;
+    return { csrftoken, headers: snapshot };
+  }
+
+  /**
+   * The header derivation is checked against every native private request. Only a mismatched token that the
+   * server still accepts proves the rule changed: around a session reissue Binance can sign a request with the
+   * previous `cr00` while the cookie already holds the new one, and the server answers that with 401.
+   * Reported once; the detail never carries a token or cookie value.
+   */
+  let csrfDerivationBreakReported = false;
+
+  function checkNativeCsrfTokenDerivation(requestUrl, nativeCsrfToken, request) {
+    const { pathname } = new URL(requestUrl, window.location.href);
+    if (!pathname.includes('/private/')) return;
+    let derivation;
+    try {
+      derivation = readBinanceCsrfToken(document.cookie) === nativeCsrfToken ? null : 'csrftoken is not md5(cr00)';
+    } catch (error) {
+      // A missing or ambiguous cr00 on a page whose private request succeeds is the break being checked for.
+      derivation = error.message;
+    }
+    if (derivation === null) return;
+    request.then((response) => {
+      if (!response.ok || csrfDerivationBreakReported) return;
+      csrfDerivationBreakReported = true;
+      reportDependencyBreak('request-headers')({
+        reason: 'csrf-derivation',
+        detail: `${pathname} was accepted although ${derivation}`,
+      });
+    }, () => {});
   }
 
   function getFetchRequestUrl(args) {
@@ -2343,9 +2378,13 @@ const hasCancellationAccountStream = installOrderSoundScope(
   (function installFetchInterceptor() {
     const originalFetch = window.fetch;
     window.fetch = function (...args) {
+      let nativeCsrfToken = null;
       try {
-        const snapshot = extractHeadersFromFetchArgs(args);
-        if (snapshot) cacheBncHeaders(snapshot);
+        const extracted = extractHeadersFromFetchArgs(args);
+        if (extracted) {
+          cacheBncHeaders(extracted.headers);
+          nativeCsrfToken = extracted.csrftoken;
+        }
       } catch (error) {
         // Never interfere with Binance's own request; syncRequestHeadersContract reports what stays missing.
         bncHeaderExtractError = error;
@@ -2396,6 +2435,7 @@ const hasCancellationAccountStream = installOrderSoundScope(
         const late = claimAbandonedLadderSubmission(requestBody);
         if (late) trackLadderSubmitResponse(request, late, requestUrl);
       }
+      if (nativeCsrfToken !== null) checkNativeCsrfTokenDerivation(requestUrl, nativeCsrfToken, request);
       return request;
     };
   })();
@@ -2405,6 +2445,7 @@ const hasCancellationAccountStream = installOrderSoundScope(
     return {
       'content-type': 'application/json',
       ...base,
+      csrftoken: readBinanceCsrfToken(document.cookie),
       'x-trace-id': crypto.randomUUID?.() || `${Date.now()}-${Math.random().toString(36).slice(2)}`,
       'x-ui-request-trace': crypto.randomUUID?.() || `${Date.now()}-${Math.random().toString(36).slice(2)}`,
     };

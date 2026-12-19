@@ -309,6 +309,7 @@ const DEPENDENCY_AREAS = Object.freeze({
     ),
     reasons: Object.freeze({
       'bapi-fetch': localizedText('币安自身接口请求', "Binance's own API requests"),
+      'csrf-derivation': localizedText('csrftoken 与 cr00 会话 cookie 的对应关系', 'how csrftoken derives from the cr00 session cookie'),
     }),
   }),
   'order-form-height': Object.freeze({

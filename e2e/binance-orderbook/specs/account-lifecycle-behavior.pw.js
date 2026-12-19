@@ -3,6 +3,7 @@ import { ACCOUNT_PATHS } from '../fixtures/account-rebalance-api.js';
 import { CURRENT_SYMBOL, OTHER_SYMBOL, ORDER_SETS } from '../scenarios/cancel-current-symbol.js';
 import { LEVERAGE_PATH, THIRD_SYMBOL, openAccountLifecycleHost } from '../helpers/account-lifecycle-host.js';
 import { readFixtureState } from '../helpers/userscript-page.js';
+import { FIXTURE_CSRF_TOKEN } from '../fixtures/binance-session.js';
 import { scaledTarget, shiftedFromTarget } from '../fixtures/usdt-allocation.js';
 
 const ACTION = '[data-usdt-rebalance]';
@@ -43,18 +44,19 @@ test('user receives independently declared account API data after native counter
   const sequence = host.holdPositionResponse();
   await host.setNativePositions([CURRENT_POSITION]);
 
-  // When a native account request is captured before a later server-side position update.
-  const response = page.evaluate(async pathname => {
-    const result = await fetch(pathname, { method: 'POST', body: JSON.stringify({}) });
+  // When a native account request, signed for the session like Binance's own, is captured before a later
+  // server-side position update; its headers are the first the script sees, so the script's own reads follow.
+  const response = page.evaluate(async ({ pathname, csrftoken }) => {
+    const result = await fetch(pathname, { method: 'POST', headers: { csrftoken }, body: JSON.stringify({}) });
     return result.json();
-  }, ACCOUNT_PATHS.positions);
+  }, { pathname: ACCOUNT_PATHS.positions, csrftoken: FIXTURE_CSRF_TOKEN });
   await expect.poll(host.pendingPositionResponses).toEqual([sequence]);
   host.api.setPositions([API_OTHER_POSITION]);
 
   // Then the DOM mutation cannot rewrite the already captured HTTP response.
   await expect(page.locator(POSITION_TAB)).toHaveText('仓位(1)');
   expect((await host.snapshot()).bootstrapHeld).toBe(true);
-  expect((await host.snapshot()).requests.map(request => request.settled)).toEqual([false]);
+  expect((await host.snapshot()).requests[0]).toMatchObject({ pathname: ACCOUNT_PATHS.positions, settled: false });
 
   // When the captured response is deliberately released.
   await host.releasePositionResponse(sequence);

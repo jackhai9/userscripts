@@ -1,5 +1,6 @@
 import { renderBinanceThemeStyle } from './binance-theme.js';
 import { BINANCE_NATIVE_LAYERS } from './binance-layers.js';
+import { FIXTURE_CSRF_TOKEN } from './binance-session.js';
 
 function escapeJsonForScript(value) {
   return JSON.stringify(value).replace(/</g, '\\u003c');
@@ -1218,7 +1219,7 @@ export function renderBinanceFuturesFixture(scenario) {
       renderTradeMode();
       renderAccountWidget();
       const sendBootstrap = () => window.fetch('/bapi/fixture-bootstrap', {
-        headers: { csrftoken: 'fixture', lang: 'zh-CN' },
+        headers: { csrftoken: ${JSON.stringify(FIXTURE_CSRF_TOKEN)}, lang: 'zh-CN' },
       });
       window.__BINANCE_FIXTURE__.sendBootstrap = sendBootstrap;
       if (!scenario.host.holdBootstrap) sendBootstrap();

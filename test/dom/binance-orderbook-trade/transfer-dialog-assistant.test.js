@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 
 import { loadFixtureDom } from '../../helpers/dom.js';
 import { createTransferApi, installTransferDialogHost } from '../../../e2e/binance-orderbook/fixtures/transfer-dialog-host.js';
+import { FIXTURE_CSRF_TOKEN } from '../../../e2e/binance-orderbook/fixtures/binance-session.js';
 import { createTransferDialogAssistant } from '../../../src/binance-orderbook-trade/transfer-dialog/assistant.js';
 import { TRANSFER_MIN_SOURCE_USDT, TRANSFER_PREFILL_SPLITS } from '../../../src/binance-orderbook-trade/config.js';
 
@@ -44,7 +45,7 @@ function openPage(options = {}) {
   window.fetch = (url, init = {}) => assistant.request({
     url, method: init.method ?? 'GET', body: init.body, send: () => deliver(url, init),
   });
-  const { loadCoins } = installTransferDialogHost(window, host);
+  const { loadCoins } = installTransferDialogHost(window, { ...host, csrftoken: FIXTURE_CSRF_TOKEN });
   const query = (selector) => window.document.querySelector(`.transfer-warp ${selector}`);
   return {
     api, assistant, breaks, errors, loadCoins, window,

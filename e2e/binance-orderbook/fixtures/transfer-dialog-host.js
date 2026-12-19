@@ -20,7 +20,9 @@
  * not activated; that happened 4-6 ms after the response (observed live on 2026-12-17).
  * `sources: 'inactive'` models options that never become selectable.
  */
-export function installTransferDialogHost(view, { labels = 'zh', to = 'FUTURE', structure = 'current', coins = 'loaded', sources = 'activated', afterTransfer = 'stay', confirm: confirmMode = 'current' } = {}) {
+export function installTransferDialogHost(view, { csrftoken, labels = 'zh', to = 'FUTURE', structure = 'current', coins = 'loaded', sources = 'activated', afterTransfer = 'stay', confirm: confirmMode = 'current' }) {
+  // Injected as a string into the page, so the session's token comes in from Node.
+  if (typeof csrftoken !== 'string') throw new Error('The transfer dialog host requires the session csrftoken');
   const { document } = view;
   const NAMES = {
     zh: { SAVING: '理财账户', MAIN: '现货', CARD: '资金账户', TOPTION: '期权账户', FUTURE: 'U本位合约账户' },
@@ -29,7 +31,7 @@ export function installTransferDialogHost(view, { labels = 'zh', to = 'FUTURE', 
   const WALLETS = '/bapi/asset/v2/private/asset-service/wallet/balance?quoteAsset=USDT&needBalanceDetail=true&needEuFuture=true&includeOption=true';
   const LIMIT = '/bapi/futures/v1/private/future/user-data/get-asset-residual-deposit';
   const TRANSFER = '/bapi/asset/v1/private/asset-service/wallet/transfer';
-  const headers = { 'content-type': 'application/json', csrftoken: 'fixture-token', 'bnc-uuid': 'fixture-uuid', lang: 'zh-CN' };
+  const headers = { 'content-type': 'application/json', csrftoken, 'bnc-uuid': 'fixture-uuid', lang: 'zh-CN' };
   let wallets = null;
   let coinsLoaded = coins === 'loaded';
   const COIN = '<div class="transfer-coin_choice"><img alt="" class="transfer-coin_choice__icon"><span class="typography-subtitle1">USDT</span><span>USDT</span></div>';

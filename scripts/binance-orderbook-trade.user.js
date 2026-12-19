@@ -3,7 +3,7 @@
 // @namespace    binance.orderbook.trade
 // @icon         data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2064%2064%22%3E%3Crect%20width%3D%2264%22%20height%3D%2264%22%20rx%3D%2214%22%20fill%3D%22%23f0b90b%22%2F%3E%3Ctext%20x%3D%2232%22%20y%3D%2249%22%20text-anchor%3D%22middle%22%20font-family%3D%22Arial%2C%20sans-serif%22%20font-size%3D%2242%22%20font-weight%3D%22800%22%20fill%3D%22%23111827%22%3EJ%3C%2Ftext%3E%3C%2Fsvg%3E
 // @icon64       data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2064%2064%22%3E%3Crect%20width%3D%2264%22%20height%3D%2264%22%20rx%3D%2214%22%20fill%3D%22%23f0b90b%22%2F%3E%3Ctext%20x%3D%2232%22%20y%3D%2249%22%20text-anchor%3D%22middle%22%20font-family%3D%22Arial%2C%20sans-serif%22%20font-size%3D%2242%22%20font-weight%3D%22800%22%20fill%3D%22%23111827%22%3EJ%3C%2Ftext%3E%3C%2Fsvg%3E
-// @version      2.7.323
+// @version      2.7.324
 // @author       jackhai9
 // @description  单击订单簿价格，按当前开仓/平仓 tab 自动填数量并执行下单，内置数量倍率面板
 // @match        https://www.binance.com/*/futures/*
@@ -512,7 +512,8 @@
         "automatic leverage reset, position checks, automatic account rebalance and other direct Binance API calls are unavailable"
       ),
       reasons: Object.freeze({
-        "bapi-fetch": localizedText("币安自身接口请求", "Binance's own API requests")
+        "bapi-fetch": localizedText("币安自身接口请求", "Binance's own API requests"),
+        "csrf-derivation": localizedText("csrftoken 与 cr00 会话 cookie 的对应关系", "how csrftoken derives from the cr00 session cookie")
       })
     }),
     "order-form-height": Object.freeze({
@@ -8475,6 +8476,206 @@
     };
   }
 
+  // src/binance-orderbook-trade/core/binance-csrf-token.js
+  var SESSION_COOKIE = "cr00";
+  var SHIFTS = [
+    7,
+    12,
+    17,
+    22,
+    7,
+    12,
+    17,
+    22,
+    7,
+    12,
+    17,
+    22,
+    7,
+    12,
+    17,
+    22,
+    5,
+    9,
+    14,
+    20,
+    5,
+    9,
+    14,
+    20,
+    5,
+    9,
+    14,
+    20,
+    5,
+    9,
+    14,
+    20,
+    4,
+    11,
+    16,
+    23,
+    4,
+    11,
+    16,
+    23,
+    4,
+    11,
+    16,
+    23,
+    4,
+    11,
+    16,
+    23,
+    6,
+    10,
+    15,
+    21,
+    6,
+    10,
+    15,
+    21,
+    6,
+    10,
+    15,
+    21,
+    6,
+    10,
+    15,
+    21
+  ];
+  var SINES = [
+    3614090360,
+    3905402710,
+    606105819,
+    3250441966,
+    4118548399,
+    1200080426,
+    2821735955,
+    4249261313,
+    1770035416,
+    2336552879,
+    4294925233,
+    2304563134,
+    1804603682,
+    4254626195,
+    2792965006,
+    1236535329,
+    4129170786,
+    3225465664,
+    643717713,
+    3921069994,
+    3593408605,
+    38016083,
+    3634488961,
+    3889429448,
+    568446438,
+    3275163606,
+    4107603335,
+    1163531501,
+    2850285829,
+    4243563512,
+    1735328473,
+    2368359562,
+    4294588738,
+    2272392833,
+    1839030562,
+    4259657740,
+    2763975236,
+    1272893353,
+    4139469664,
+    3200236656,
+    681279174,
+    3936430074,
+    3572445317,
+    76029189,
+    3654602809,
+    3873151461,
+    530742520,
+    3299628645,
+    4096336452,
+    1126891415,
+    2878612391,
+    4237533241,
+    1700485571,
+    2399980690,
+    4293915773,
+    2240044497,
+    1873313359,
+    4264355552,
+    2734768916,
+    1309151649,
+    4149444226,
+    3174756917,
+    718787259,
+    3951481745
+  ];
+  function md5Hex(text) {
+    const bytes = new TextEncoder().encode(text);
+    const paddedLength = (bytes.length + 8 >> 6) + 1 << 6;
+    const message = new Uint8Array(paddedLength);
+    message.set(bytes);
+    message[bytes.length] = 128;
+    const view = new DataView(message.buffer);
+    const bitLength = bytes.length * 8;
+    view.setUint32(paddedLength - 8, bitLength >>> 0, true);
+    view.setUint32(paddedLength - 4, Math.floor(bitLength / 2 ** 32), true);
+    let a0 = 1732584193;
+    let b0 = 4023233417;
+    let c0 = 2562383102;
+    let d0 = 271733878;
+    const words = new Uint32Array(16);
+    for (let offset = 0; offset < paddedLength; offset += 64) {
+      for (let i = 0; i < 16; i += 1) words[i] = view.getUint32(offset + i * 4, true);
+      let a = a0;
+      let b = b0;
+      let c = c0;
+      let d = d0;
+      for (let i = 0; i < 64; i += 1) {
+        let f;
+        let g;
+        if (i < 16) {
+          f = b & c | ~b & d;
+          g = i;
+        } else if (i < 32) {
+          f = d & b | ~d & c;
+          g = (5 * i + 1) % 16;
+        } else if (i < 48) {
+          f = b ^ c ^ d;
+          g = (3 * i + 5) % 16;
+        } else {
+          f = c ^ (b | ~d);
+          g = 7 * i % 16;
+        }
+        const sum = a + f + SINES[i] + words[g] >>> 0;
+        a = d;
+        d = c;
+        c = b;
+        b = b + (sum << SHIFTS[i] | sum >>> 32 - SHIFTS[i]) >>> 0;
+      }
+      a0 = a0 + a >>> 0;
+      b0 = b0 + b >>> 0;
+      c0 = c0 + c >>> 0;
+      d0 = d0 + d >>> 0;
+    }
+    const digest = new DataView(new ArrayBuffer(16));
+    [a0, b0, c0, d0].forEach((word, i) => digest.setUint32(i * 4, word, true));
+    return Array.from(new Uint8Array(digest.buffer), (byte) => byte.toString(16).padStart(2, "0")).join("");
+  }
+  function readBinanceSessionCookie(cookieString) {
+    const values = cookieString.split(";").flatMap((pair) => {
+      const separator = pair.indexOf("=");
+      return separator !== -1 && pair.slice(0, separator).trim() === SESSION_COOKIE ? [pair.slice(separator + 1).trim()] : [];
+    });
+    if (values.length > 1) throw new Error(`币安会话 cookie cr00 出现 ${values.length} 个，无法确定当前会话`);
+    return values[0] ?? null;
+  }
+  function readBinanceCsrfToken(cookieString) {
+    const session = readBinanceSessionCookie(cookieString);
+    if (session === null) throw new Error("币安未登录：缺少 cr00 cookie");
+    return md5Hex(session);
+  }
+
   // src/binance-orderbook-trade/dom/orderbook-order-dots.js
   var CONDITIONAL_TRIGGER_ATTRIBUTE = "data-jh-conditional-trigger";
   var STYLE_ID2 = "jh-orderbook-order-dots-style";
@@ -9915,7 +10116,6 @@
       resolveBncHeadersReady = resolve;
     });
     const HEADER_KEYS_TO_CACHE = [
-      "csrftoken",
       "bnc-uuid",
       "device-info",
       "fvideo-id",
@@ -9939,12 +10139,35 @@
         headers = args[0].headers;
       }
       if (!headers) return null;
+      const csrftoken = readHeaderValue(headers, "csrftoken");
+      if (!csrftoken) return null;
       const snapshot = {};
       for (const key of HEADER_KEYS_TO_CACHE) {
         const val = readHeaderValue(headers, key);
         if (val != null && val !== "") snapshot[key] = val;
       }
-      return snapshot.csrftoken ? snapshot : null;
+      return { csrftoken, headers: snapshot };
+    }
+    let csrfDerivationBreakReported = false;
+    function checkNativeCsrfTokenDerivation(requestUrl, nativeCsrfToken, request) {
+      const { pathname } = new URL(requestUrl, window.location.href);
+      if (!pathname.includes("/private/")) return;
+      let derivation;
+      try {
+        derivation = readBinanceCsrfToken(document.cookie) === nativeCsrfToken ? null : "csrftoken is not md5(cr00)";
+      } catch (error) {
+        derivation = error.message;
+      }
+      if (derivation === null) return;
+      request.then((response) => {
+        if (!response.ok || csrfDerivationBreakReported) return;
+        csrfDerivationBreakReported = true;
+        reportDependencyBreak("request-headers")({
+          reason: "csrf-derivation",
+          detail: `${pathname} was accepted although ${derivation}`
+        });
+      }, () => {
+      });
     }
     function getFetchRequestUrl(args) {
       return typeof args[0] === "string" ? args[0] : args[0] instanceof Request ? args[0].url : args[0]?.url || "";
@@ -10229,9 +10452,13 @@
     (function installFetchInterceptor() {
       const originalFetch = window.fetch;
       window.fetch = function(...args) {
+        let nativeCsrfToken = null;
         try {
-          const snapshot = extractHeadersFromFetchArgs(args);
-          if (snapshot) cacheBncHeaders(snapshot);
+          const extracted = extractHeadersFromFetchArgs(args);
+          if (extracted) {
+            cacheBncHeaders(extracted.headers);
+            nativeCsrfToken = extracted.csrftoken;
+          }
         } catch (error) {
           bncHeaderExtractError = error;
         }
@@ -10278,6 +10505,7 @@
           const late = claimAbandonedLadderSubmission(requestBody);
           if (late) trackLadderSubmitResponse(request, late, requestUrl);
         }
+        if (nativeCsrfToken !== null) checkNativeCsrfTokenDerivation(requestUrl, nativeCsrfToken, request);
         return request;
       };
     })();
@@ -10286,6 +10514,7 @@
       return {
         "content-type": "application/json",
         ...base,
+        csrftoken: readBinanceCsrfToken(document.cookie),
         "x-trace-id": crypto.randomUUID?.() || `${Date.now()}-${Math.random().toString(36).slice(2)}`,
         "x-ui-request-trace": crypto.randomUUID?.() || `${Date.now()}-${Math.random().toString(36).slice(2)}`
       };

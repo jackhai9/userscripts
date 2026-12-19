@@ -2,6 +2,7 @@ import { test, expect } from '../test.js';
 import { createCancelScenario } from '../scenarios/cancel-current-symbol.js';
 import { openUserscriptScenario, readFixtureState } from '../helpers/userscript-page.js';
 import { installScenarioClock, pauseScenarioClock } from '../helpers/scenario-clock.js';
+import { csrfTokenFor } from '../fixtures/binance-session.js';
 
 const PANEL = '#jh-binance-close-qty-multiplier-panel';
 const ALERT = '#jh-binance-dependency-alert';
@@ -97,6 +98,46 @@ for (const { name, sendBootstrapAfterMs, expected } of [
 
     // Then the header break is reported only when no headers arrived.
     expect(await readAlertLines(page, '币安请求头')).toEqual(expected);
+    expect(errors).toEqual([]);
+  });
+}
+
+const NATIVE_PRIVATE_PATH = '/bapi/futures/v1/private/future/fixture/native-read';
+
+for (const { name, signedOut, status, expected } of [
+  {
+    name: 'is alerted once when Binance accepts a csrftoken that is not derived from cr00',
+    signedOut: false,
+    status: 200,
+    expected: ['币安请求头失效（csrftoken 与 cr00 会话 cookie 的对应关系）：自动杠杆重置、持仓检查和自动账户再平衡等直接调用币安接口的功能不可用。细节：'
+      + NATIVE_PRIVATE_PATH + ' was accepted although csrftoken is not md5(cr00)'],
+  },
+  {
+    name: 'is alerted once when Binance accepts a private request on a page without cr00',
+    signedOut: true,
+    status: 200,
+    expected: ['币安请求头失效（csrftoken 与 cr00 会话 cookie 的对应关系）：自动杠杆重置、持仓检查和自动账户再平衡等直接调用币安接口的功能不可用。细节：'
+      + NATIVE_PRIVATE_PATH + ' was accepted although 币安未登录：缺少 cr00 cookie'],
+  },
+  { name: 'sees no alert when a request signed for the previous session is refused', signedOut: false, status: 401, expected: [] },
+]) {
+  test(`user ${name}`, async ({ page }) => {
+    // Given a signed-in trading page whose Binance private endpoint answers with the scenario's status.
+    const { errors } = await openUserscriptScenario(page, createCancelScenario());
+    await page.route('https://www.binance.com' + NATIVE_PRIVATE_PATH, route => route.fulfill({
+      status, contentType: 'application/json', body: JSON.stringify({ success: status === 200 }),
+    }));
+    if (signedOut) await page.context().clearCookies({ name: 'cr00' });
+
+    // When Binance sends two private requests signed for an earlier session.
+    const statuses = await page.evaluate(async ({ path, csrftoken }) => {
+      const send = () => fetch(path, { method: 'POST', headers: { csrftoken, lang: 'zh-CN' }, body: '{}' }).then(response => response.status);
+      return [await send(), await send()];
+    }, { path: NATIVE_PRIVATE_PATH, csrftoken: csrfTokenFor('previous-session') });
+
+    // Then Binance's own requests pass through, and only an accepted mismatch is reported, once.
+    expect(statuses).toEqual([status, status]);
+    await expect.poll(() => readAlertLines(page, '币安请求头')).toEqual(expected);
     expect(errors).toEqual([]);
   });
 }

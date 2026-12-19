@@ -295,8 +295,49 @@ panel's dependency alert once, while the read itself still fails closed:
 - `request-headers` / `bapi-fetch`: no Binance `/bapi/` request carrying `csrftoken`
   for 60 s while trade buttons render (signed in). Leverage reset, position checks and
   automatic rebalance depend on those headers.
+- `request-headers` / `csrf-derivation`: a native `/bapi/…/private/…` request whose
+  `csrftoken` is not md5 of the current `cr00` cookie (or whose page has no single
+  `cr00`) and that the server still answers with 2xx. See *Session csrftoken (2.7.324)*.
 
 Each 60-second wait restarts when the page is hidden or leaves the trading route.
+
+### Session csrftoken (2.7.324)
+
+The script's own Binance calls (position read, account rebalance, leverage reset,
+conditional-order read) copy Binance's client headers (`bnc-uuid`, `device-info`,
+`fvideo-id`, `clienttype`, `x-passthrough-token`, `lang`) from Binance's own `/bapi/`
+fetches, but derive `csrftoken` themselves at each call
+(`src/binance-orderbook-trade/core/binance-csrf-token.js`).
+
+Observed on 2026-12-19:
+
+- `csrftoken` is the hex MD5 of the `cr00` cookie. Of 34 cookies only `cr00` matched.
+  `cr00` is not httpOnly, lives 120 h and is reissued when the session refreshes. The
+  other session cookies (`p20t`, `d1og`, `f30l`, `r2o1`, `r20t`) are httpOnly and travel
+  with `credentials: 'include'`.
+- The same read-only position POST answered 200 with md5(current `cr00`) and 401 with
+  a stale or missing token. Missing or junk `fvideo-id`/`device-info` still answered 200.
+- A long-open trading tab sent no native private request for over a minute. Until
+  2.7.323 the script reused the token copied from the last native request, so after a
+  reissue its calls failed with 401 (a ladder stopped at 「持仓接口异常：HTTP 401」)
+  until the page reloaded.
+- A wallet-balance read (asset service) with a stale token answered 401, and right after
+  it the session cookies `cr00`, `d1og`, `f30l` and `r2o1` were gone for at least two
+  minutes, then came back reissued with a fresh 120 h expiry. `document.cookie` on every
+  open futures tab then held exactly one `cr00`. Never probe Binance with an invalid
+  token; prove the failure path in fixtures.
+
+Rules:
+
+- Two `cr00` cookies fail by name instead of picking one. No `cr00` fails the script's
+  call with 「币安未登录：缺少 cr00 cookie」 before any request.
+- Each native private request's token is compared with md5(`cr00`). Around a reissue
+  Binance can sign a request with the previous cookie and get 401, so only a mismatch
+  the server accepts raises `request-headers` / `csrf-derivation`, once. The alert
+  detail names the path and never carries a token or cookie value.
+- The account fixture (`e2e/binance-orderbook/fixtures/account-rebalance-api.js`)
+  answers 401 unless `csrftoken` is the Node-computed MD5 of the request's `cr00`
+  cookie, so callers pass Playwright `allHeaders()`.
 
 ### Order book own-order dots (2.7.323)
 

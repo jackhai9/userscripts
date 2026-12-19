@@ -4,6 +4,7 @@ import { createCancelScenario } from '../scenarios/cancel-current-symbol.js';
 import { openUserscriptScenario, readFixtureState } from '../helpers/userscript-page.js';
 import { installScenarioClock, pauseScenarioClock } from '../helpers/scenario-clock.js';
 import { installSimulatedVisibility, setSimulatedVisibility } from '../helpers/simulated-visibility.js';
+import { sessionCookie } from '../fixtures/binance-session.js';
 import {
   REBALANCE_RATIO, REBALANCE_TARGET, REBALANCE_TOTAL, allIn, transferBody,
 } from '../fixtures/usdt-allocation.js';
@@ -24,7 +25,7 @@ async function openRebalance(page, balances, options) {
     const pathname = new URL(request.url()).pathname;
     if (!api.supports(pathname)) return route.fallback();
     const body = request.postData() === null ? undefined : request.postDataJSON();
-    const response = api.handle({ pathname, method: request.method(), body, headers: request.headers() });
+    const response = api.handle({ pathname, method: request.method(), body, headers: await request.allHeaders() });
     await route.fulfill({ status: response.status, contentType: 'application/json', body: JSON.stringify(response.body) });
   });
   // Manual scenarios start after this empty episode has already been consumed.
@@ -162,7 +163,7 @@ test('user sees the Futures wallet missing when Binance omits it from the balanc
   const { api, errors, action, status } = await openRebalance(page, FUNDED);
   await page.route('https://www.binance.com' + ACCOUNT_PATHS.wallets + '**', async route => {
     const request = route.request();
-    const { lang: _lang, ...headers } = request.headers();
+    const { lang: _lang, ...headers } = await request.allHeaders();
     const response = api.handle({ pathname: ACCOUNT_PATHS.wallets, method: request.method(), headers });
     await route.fulfill({ status: response.status, contentType: 'application/json', body: JSON.stringify(response.body) });
   });
@@ -323,5 +324,35 @@ test('user sees one completed account transfer when the next transfer fails afte
     FUNDING: String(REBALANCE_TOTAL - Number(REBALANCE_TARGET.MAIN)), MAIN: REBALANCE_TARGET.MAIN, UMFUTURE: '0',
   });
   expect(api.snapshot().pendingTransfers).toBe(0);
+  expect(errors).toEqual([]);
+});
+
+test('user still completes an account check after Binance reissues the session cookie', async ({ page }) => {
+  // Given the page took its headers from Binance's request under the first session, and Binance then
+  // reissued cr00 without sending another request of its own.
+  const { api, errors, action, status } = await openRebalance(page, REBALANCE_TARGET);
+  await page.context().addCookies([sessionCookie('reissued-session')]);
+
+  // When the user requests an account rebalance.
+  await action.evaluate(button => button.click());
+
+  // Then every account read is signed for the reissued session and the plan completes.
+  await expect(status).toHaveText(`USDT 已按 ${REBALANCE_RATIO} 分配`);
+  expect(api.snapshot().requests.map(request => request.pathname)).toContain(ACCOUNT_PATHS.wallets);
+  expect(errors).toEqual([]);
+});
+
+test('user who is signed out is told so and no account request is sent', async ({ page }) => {
+  // Given the page saw Binance's headers, then the session cookie was removed.
+  const { api, errors, action, status } = await openRebalance(page, FUNDED);
+  const before = api.snapshot().requests.length;
+  await page.context().clearCookies({ name: 'cr00' });
+
+  // When the user requests an account rebalance.
+  await action.evaluate(button => button.click());
+
+  // Then the missing session is named and nothing reaches the account API.
+  await expect(status).toHaveText('账户再平衡失败 · 币安未登录：缺少 cr00 cookie');
+  expect(api.snapshot().requests.length).toBe(before);
   expect(errors).toEqual([]);
 });
