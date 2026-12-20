@@ -3,7 +3,7 @@
 // @namespace    binance.orderbook.trade
 // @icon         data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2064%2064%22%3E%3Crect%20width%3D%2264%22%20height%3D%2264%22%20rx%3D%2214%22%20fill%3D%22%23f0b90b%22%2F%3E%3Ctext%20x%3D%2232%22%20y%3D%2249%22%20text-anchor%3D%22middle%22%20font-family%3D%22Arial%2C%20sans-serif%22%20font-size%3D%2242%22%20font-weight%3D%22800%22%20fill%3D%22%23111827%22%3EJ%3C%2Ftext%3E%3C%2Fsvg%3E
 // @icon64       data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2064%2064%22%3E%3Crect%20width%3D%2264%22%20height%3D%2264%22%20rx%3D%2214%22%20fill%3D%22%23f0b90b%22%2F%3E%3Ctext%20x%3D%2232%22%20y%3D%2249%22%20text-anchor%3D%22middle%22%20font-family%3D%22Arial%2C%20sans-serif%22%20font-size%3D%2242%22%20font-weight%3D%22800%22%20fill%3D%22%23111827%22%3EJ%3C%2Ftext%3E%3C%2Fsvg%3E
-// @version      2.7.327
+// @version      2.7.328
 // @author       jackhai9
 // @description  单击订单簿价格，按当前开仓/平仓 tab 自动填数量并执行下单，内置数量倍率面板
 // @match        https://www.binance.com/*/futures/*
@@ -583,7 +583,18 @@ const hasCancellationAccountStream = installOrderSoundScope(
   const USDT_REBALANCE_FLAT_STABLE_MS = 2000;
   /** Retry delay after the qualification check's position request times out; matches the retry copy. */
   const USDT_REBALANCE_TIMEOUT_RETRY_MS = 3000;
+  /** Request timeout of every rebalance read and of the transfer itself, which all run under the account lock. */
   const USDT_REBALANCE_REQUEST_TIMEOUT_MS = 5000;
+  /** How long balances may take to show a confirmed transfer; a confirmation window, not a request timeout. */
+  const USDT_REBALANCE_BALANCE_CONFIRM_MS = 5000;
+  /**
+   * Request timeout of the account reads that trading depends on: position checks (close confirmation,
+   * reduce-only recovery, the leverage check) and conditional trigger prices. On 2026-12-20 Binance's own
+   * reads took 12 to 15 s on a slow network and the former 5 s let them fail in series; a position read
+   * failing inside reduce-only recovery ends the round. Rebalance reads keep 5 s: they hold the account lock
+   * that every trading click needs, and a slow read must not carry a rebalance on to a transfer.
+   */
+  const ACCOUNT_READ_TIMEOUT_MS = 15_000;
   const USDT_REBALANCE_BALANCE_POLL_MS = 1000;
   const POSITION_CHECK_RETRY_MS = 3000;
   const AUTOMATIC_USDT_REBALANCE_EPISODE_PREFIX = 'userscripts:automatic-usdt-rebalance:v2:';
@@ -8329,6 +8340,9 @@ const hasCancellationAccountStream = installOrderSoundScope(
         });
         return { ordersCleared };
       },
+      onPositionIncreased: (from, to) => {
+        err(`${actionType} 只减仓恢复期间持仓增加 ${from} → ${to}，按新数量继续`);
+      },
     });
     if (result.status === 'position_closed') throw createClosePositionCompletedError();
     return result;
@@ -8660,10 +8674,11 @@ const hasCancellationAccountStream = installOrderSoundScope(
     return Boolean(cachedBncHeaders && isCurrentObservedSymbol(symbol));
   }
 
-  async function fetchCurrentPositionsPayload() {
+  async function fetchCurrentPositionsPayload({ timeoutMs }) {
+    if (!Number.isFinite(timeoutMs) || timeoutMs <= 0) throw new Error('Position read needs a timeout');
     if (!cachedBncHeaders) throw new Error('币安请求头尚未就绪');
     const controller = new AbortController();
-    const timer = window.setTimeout(() => controller.abort(), 5000);
+    const timer = window.setTimeout(() => controller.abort(), timeoutMs);
     try {
       const resp = await fetch(`${window.location.origin}${BINANCE_USER_POSITION_BAPI_PATH}`, {
         method: 'POST',
@@ -8684,14 +8699,12 @@ const hasCancellationAccountStream = installOrderSoundScope(
     }
   }
 
-  async function fetchUsdtRebalanceBapi(path, options = {}) {
+  async function fetchUsdtRebalanceBapi(path, options) {
+    if (!Number.isFinite(options.timeoutMs) || options.timeoutMs <= 0) throw new Error(`${path} needs a timeout`);
     if (!cachedBncHeaders) throw new Error('币安请求头尚未就绪');
     const method = options.method || 'GET';
     const controller = new AbortController();
-    const timer = window.setTimeout(
-      () => controller.abort(),
-      USDT_REBALANCE_REQUEST_TIMEOUT_MS,
-    );
+    const timer = window.setTimeout(() => controller.abort(), options.timeoutMs);
     try {
       const request = {
         method,
@@ -8715,12 +8728,13 @@ const hasCancellationAccountStream = installOrderSoundScope(
     if (!cachedBncHeaders?.lang) throw new Error('币安请求头缺少 lang，钱包余额不会返回 U本位合约账户');
     const [walletPayload, futuresPayload] = await Promise.all([
       fetchUsdtRebalanceBapi(BINANCE_WALLET_BALANCE_BAPI_PATH, {
-        label: '钱包余额接口',
+        label: '钱包余额接口', timeoutMs: USDT_REBALANCE_REQUEST_TIMEOUT_MS,
       }),
       fetchUsdtRebalanceBapi(BINANCE_FUTURES_MAX_WITHDRAW_BAPI_PATH, {
         method: 'POST',
         body: { assetName: 'USDT' },
         label: 'U本位可划转余额接口',
+        timeoutMs: USDT_REBALANCE_REQUEST_TIMEOUT_MS,
       }),
     ]);
     return withFuturesTransferableBalance(
@@ -8757,7 +8771,7 @@ const hasCancellationAccountStream = installOrderSoundScope(
 
   async function readUsdtRebalanceAccountKey() {
     const payload = await fetchUsdtRebalanceBapi('/bapi/accounts/v1/private/account/user/base-detail', {
-      method: 'POST', body: {}, label: 'Account identity',
+      method: 'POST', body: {}, label: 'Account identity', timeoutMs: USDT_REBALANCE_REQUEST_TIMEOUT_MS,
     });
     if (payload?.code !== '000000' || typeof payload.data?.userId !== 'string'
       || payload.data.userId.length === 0
@@ -8783,12 +8797,13 @@ const hasCancellationAccountStream = installOrderSoundScope(
 
   async function readAuthoritativeUsdtRebalanceFlatState() {
     const [positions, basic, conditional] = await Promise.all([
-      fetchCurrentPositionsPayload(),
+      fetchCurrentPositionsPayload({ timeoutMs: USDT_REBALANCE_REQUEST_TIMEOUT_MS }),
       fetchUsdtRebalanceBapi('/bapi/futures/v1/private/future/order/open-orders', {
-        method: 'POST', body: {}, label: 'All basic orders',
+        method: 'POST', body: {}, label: 'All basic orders', timeoutMs: USDT_REBALANCE_REQUEST_TIMEOUT_MS,
       }),
       fetchUsdtRebalanceBapi('/bapi/futures/v1/private/future/order/open-algo-order', {
         method: 'POST', body: { algoType: 'CONDITIONAL' }, label: 'All conditional orders',
+        timeoutMs: USDT_REBALANCE_REQUEST_TIMEOUT_MS,
       }),
     ]);
     const basicCount = assertCompleteOpenOrders(basic);
@@ -9000,13 +9015,14 @@ const hasCancellationAccountStream = installOrderSoundScope(
         kindType: transfer.kindType,
       },
       label: 'USDT 划转接口',
+      timeoutMs: USDT_REBALANCE_REQUEST_TIMEOUT_MS,
     });
     if (payload?.success !== true) throw new Error(payload?.message || 'USDT 划转失败');
     return payload;
   }
 
   async function waitForUsdtRebalanceBalances(expectedBalances) {
-    const deadline = Date.now() + USDT_REBALANCE_REQUEST_TIMEOUT_MS;
+    const deadline = Date.now() + USDT_REBALANCE_BALANCE_CONFIRM_MS;
     while (true) {
       const actualBalances = await readCurrentUsdtRebalanceBalances();
       if (areUsdtBalancesEqual(actualBalances, expectedBalances)) return actualBalances;
@@ -9067,7 +9083,7 @@ const hasCancellationAccountStream = installOrderSoundScope(
   }
 
   async function fetchCurrentSymbolPositionState(symbol) {
-    const payload = await fetchCurrentPositionsPayload();
+    const payload = await fetchCurrentPositionsPayload({ timeoutMs: ACCOUNT_READ_TIMEOUT_MS });
     return {
       ...resolveSymbolPositionStatus(payload, symbol),
       source: 'user_position_api',
@@ -9075,7 +9091,7 @@ const hasCancellationAccountStream = installOrderSoundScope(
   }
 
   async function fetchCurrentSymbolPositionSideState(symbol, side) {
-    const payload = await fetchCurrentPositionsPayload();
+    const payload = await fetchCurrentPositionsPayload({ timeoutMs: ACCOUNT_READ_TIMEOUT_MS });
     return {
       ...resolveSymbolPositionSideStatus(payload, symbol, side),
       source: 'user_position_api',
@@ -9346,7 +9362,9 @@ const hasCancellationAccountStream = installOrderSoundScope(
     const headersReady = await waitForBncHeaders(symbol);
     if (epoch !== usdtRebalanceEligibilityEpoch) return false;
     if (!headersReady) throw createUsdtRebalanceNotSettledError('币安请求头尚未就绪');
-    const positionState = resolveAllFuturesPositionStatus(await fetchCurrentPositionsPayload());
+    const positionState = resolveAllFuturesPositionStatus(await fetchCurrentPositionsPayload({
+      timeoutMs: USDT_REBALANCE_REQUEST_TIMEOUT_MS,
+    }));
     if (epoch !== usdtRebalanceEligibilityEpoch) return false;
     // The native counter can reach zero before the position API does, and no later counter change would recheck it.
     if (positionState.status !== 'flat') throw createUsdtRebalanceNotSettledError('仓位接口仍返回持仓');
@@ -11914,7 +11932,7 @@ const hasCancellationAccountStream = installOrderSoundScope(
     let payload;
     try {
       payload = await fetchUsdtRebalanceBapi('/bapi/futures/v1/private/future/order/open-algo-order', {
-        method: 'POST', body: { algoType: 'CONDITIONAL' }, label: 'Conditional orders',
+        method: 'POST', body: { algoType: 'CONDITIONAL' }, label: 'Conditional orders', timeoutMs: ACCOUNT_READ_TIMEOUT_MS,
       });
     } catch (error) {
       err('条件委托触发价读取失败:', error);

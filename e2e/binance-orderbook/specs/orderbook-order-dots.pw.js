@@ -70,6 +70,24 @@ test('user sees the conditional dot come back after the first reads of a slow pa
   expect(conditionalOrderReads()).toBe(3);
 });
 
+test('user sees the conditional dot from a read that Binance answers after 8 seconds', async ({ page }) => {
+  // Given a current-symbol conditional trigger at 80.75 and a first conditional order read held by the host.
+  const orders = [order('conditional-current', CURRENT_SYMBOL, 'conditional', '80.75')];
+  await installScenarioClock(page);
+  const { conditionalOrderReads, releaseConditionalOrderRead } = await openUserscriptScenario(page, createCancelScenario({
+    orders, ui: { orderbookPrecision: '0.1' }, host: { heldConditionalOrderReads: 1 },
+  }));
+  await advanceClockUntil(page, async () => conditionalOrderReads() === 1, 'the first read is sent');
+
+  // When Binance answers it 8 s later, as its own reads took 12 to 15 s on 2026-12-20.
+  await page.clock.runFor(8_000);
+  releaseConditionalOrderRead();
+
+  // Then the read is still awaited, the level holding 80.75 carries the dot, and no retry was needed.
+  await expect.poll(() => markedLevels(page)).toEqual(['80.7']);
+  expect(conditionalOrderReads()).toBe(1);
+});
+
 test('user sees Binance\'s own Basic-order dot enlarged around its place at 80% strength', async ({ page }) => {
   // Given Binance's own 3px dot rule, observed 2026-12-19.
   await openUserscriptScenario(page, createCancelScenario());

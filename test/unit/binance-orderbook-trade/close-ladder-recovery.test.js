@@ -14,7 +14,9 @@ function rejection() {
   });
 }
 
-function scenario({ quantities, failures = [rejection()], replaceResult = { ok: true }, onWait = () => {} }) {
+function scenario({
+  quantities, failures = [rejection()], replaceResult = { ok: true }, onWait = () => {}, domQty = '100',
+}) {
   const events = [];
   const replacementPlans = [];
   let readIndex = 0;
@@ -24,7 +26,7 @@ function scenario({ quantities, failures = [rejection()], replaceResult = { ok: 
     signal: signal.signal,
     assertContext: () => {},
     buildPlan: async (positionQty) => {
-      const baseQty = positionQty === null ? '100' : capCloseLadderBaseQty('100', positionQty);
+      const baseQty = positionQty === null ? domQty : capCloseLadderBaseQty(domQty, positionQty);
       events.push(['build', baseQty]);
       return { spec: { mode: 'CLOSE' }, baseQty };
     },
@@ -48,6 +50,9 @@ function scenario({ quantities, failures = [rejection()], replaceResult = { ok: 
     waitForRecovery: async () => {
       events.push(['wait']);
       return { ordersCleared: onWait(signal) === 'orders_cleared' };
+    },
+    onPositionIncreased: (from, to) => {
+      events.push(['increase', from, to]);
     },
   };
   return { options, events, replacementPlans };
@@ -206,16 +211,79 @@ test('user can replace close orders again only after a confirmed position decrea
   ]);
 });
 
-test('user stops close recovery when the confirmed position increases', async () => {
-  // Given a reduce-only rejection followed by a position increase during the wait.
-  const { options, events } = scenario({ quantities: ['100', '101'] });
+test('user keeps closing the larger position when opening orders fill during the recovery wait', async () => {
+  // Given a reduce-only rejection and the user's opening orders growing the position from 100 to 101.
+  const { options, events } = scenario({ quantities: ['100', '101'], domQty: '200' });
+
   // When the close round rechecks the authoritative quantity.
+  const result = await runCloseLadderWithPositionRecovery(options);
+
+  // Then it reports the growth and submits a plan for 101 without cancelling anything.
+  assert.equal(result.done, 3);
+  assert.deepEqual(events.filter(([type]) => type === 'increase'), [['increase', '100', '101']]);
+  assert.deepEqual(events.filter(([type]) => type === 'build'), [['build', '200'], ['build', '101']]);
+  assert.equal(events.filter(([type]) => type === 'replace').length, 0);
+  assert.equal(events.filter(([type]) => type === 'execute').length, 2);
+});
+
+test('user gets one more replacement after the position grows and stops when it then stays unchanged', async () => {
+  // Given a spent replacement at 100, growth to 110, and three more rejections at an unchanged 110.
+  const { options, events } = scenario({
+    quantities: ['100', '100', '100', '110', '110', '110', '110', '110', '110', '110'],
+    failures: [rejection(), rejection(), rejection(), rejection()],
+    domQty: '200',
+  });
+
+  // When recovery runs until the position stops changing.
   const completion = runCloseLadderWithPositionRecovery(options);
 
-  // Then the round rejects without another cancellation or submission.
-  await assert.rejects(completion, /90802022/);
-  assert.equal(events.filter(([type]) => type === 'replace').length, 0);
-  assert.equal(events.filter(([type]) => type === 'execute').length, 1);
+  // Then growth rebuilds once without cancelling, grants one replacement at 110, and stops after it.
+  await assert.rejects(completion, (error) => {
+    assert.match(formatLocalizedText(error.localizedText, 'en'), /position has not decreased/);
+    return true;
+  });
+  assert.deepEqual(events.filter(([type]) => type === 'increase'), [['increase', '100', '110']]);
+  assert.equal(events.filter(([type]) => type === 'replace').length, 2);
+  assert.equal(events.filter(([type]) => type === 'execute').length, 4);
+});
+
+test('user stops recovery when position reads alternate between two quantities', async () => {
+  // Given a replacement at 100 and later reads switching between 95 and the earlier 100.
+  const { options, events } = scenario({
+    quantities: ['100', '100', '95', '95', '100'],
+    failures: [rejection(), rejection()],
+  });
+
+  // When the second rejection rereads the earlier, higher quantity.
+  const completion = runCloseLadderWithPositionRecovery(options);
+
+  // Then the return to 100 is not growth and the no-progress rule ends the round.
+  await assert.rejects(completion, (error) => {
+    assert.match(formatLocalizedText(error.localizedText, 'en'), /position has not decreased/);
+    return true;
+  });
+  assert.equal(events.filter(([type]) => type === 'increase').length, 0);
+  assert.equal(events.filter(([type]) => type === 'replace').length, 1);
+  assert.equal(events.filter(([type]) => type === 'execute').length, 2);
+});
+
+test('user spends a replacement when the position rebounds below its earlier high', async () => {
+  // Given a decrease from 100 to 80, then a second rejection with the position back at 90.
+  const { options, events } = scenario({
+    quantities: ['100', '80', '90', '90', '90'],
+    failures: [rejection(), rejection()],
+  });
+
+  // When the second rejection rechecks the position.
+  const result = await runCloseLadderWithPositionRecovery(options);
+
+  // Then 90 is not growth: recovery replaces once at 90 and the next submission completes.
+  assert.equal(result.done, 3);
+  assert.equal(events.filter(([type]) => type === 'increase').length, 0);
+  assert.deepEqual(events.filter(([type]) => type === 'build'), [
+    ['build', '100'], ['build', '80'], ['build', '90'], ['build', '90'],
+  ]);
+  assert.equal(events.filter(([type]) => type === 'replace').length, 1);
 });
 
 test('user stops close recovery when scoped cancellation is unconfirmed', async () => {
@@ -396,22 +464,20 @@ test('user stops reduce-only recovery when the position adapter returns an unrea
   assert.equal(events.filter(([type]) => type === 'wait').length, 0);
 });
 
-test('user stops recovery if the position increases after replacement', async () => {
-  // Given unchanged position evidence authorizing one replacement followed by a larger position.
-  const { options, events } = scenario({ quantities: ['100', '100', '101'] });
+test('user keeps closing the larger position when it grows after a replacement', async () => {
+  // Given unchanged position evidence authorizing one replacement followed by growth to 101.
+  const { options, events } = scenario({ quantities: ['100', '100', '101'], domQty: '200' });
 
   // When the post-replacement position is revalidated.
-  const completion = runCloseLadderWithPositionRecovery(options);
+  const result = await runCloseLadderWithPositionRecovery(options);
 
-  // Then the increased position never becomes a new plan or an additional submission.
-  await assert.rejects(completion, (error) => {
-    assert.match(formatLocalizedText(error.localizedText, 'en'), /Position increased/);
-    assert.match(error.message, /90802022/);
-    return true;
-  });
-  assert.equal(events.filter(([type]) => type === 'execute').length, 1);
+  // Then the next submission is planned for 101.
+  assert.equal(result.done, 3);
+  assert.deepEqual(events.filter(([type]) => type === 'increase'), [['increase', '100', '101']]);
   assert.equal(events.filter(([type]) => type === 'replace').length, 1);
-  assert.deepEqual(events.filter(([type]) => type === 'build'), [['build', '100'], ['build', '100']]);
+  assert.deepEqual(events.filter(([type]) => type === 'build'), [
+    ['build', '200'], ['build', '100'], ['build', '101'],
+  ]);
 });
 
 function contextChange(kind) {
