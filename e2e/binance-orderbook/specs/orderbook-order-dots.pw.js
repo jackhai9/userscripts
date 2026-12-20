@@ -2,6 +2,7 @@ import { test, expect } from '../test.js';
 
 import { CURRENT_SYMBOL, OTHER_SYMBOL, createCancelScenario } from '../scenarios/cancel-current-symbol.js';
 import { openUserscriptScenario } from '../helpers/userscript-page.js';
+import { advanceClockUntil, installScenarioClock } from '../helpers/scenario-clock.js';
 
 const MARKED = '#futuresOrderbook [data-jh-conditional-trigger]';
 
@@ -49,6 +50,24 @@ test('user sees a text-colored dot on the level of the current symbol\'s conditi
 
   // Then the dot goes away.
   await expect.poll(() => markedLevels(page)).toEqual([]);
+});
+
+test('user sees the conditional dot come back after the first reads of a slow page load got no answer', async ({ page }) => {
+  // Given a current-symbol conditional trigger at 80.75 and a page load whose first two conditional order reads fail.
+  const orders = [order('conditional-current', CURRENT_SYMBOL, 'conditional', '80.75')];
+  await installScenarioClock(page);
+  const { conditionalOrderReads } = await openUserscriptScenario(page, createCancelScenario({
+    orders, ui: { orderbookPrecision: '0.1' }, host: { conditionalOrderReadFailures: 2 },
+  }));
+  await advanceClockUntil(page, async () => conditionalOrderReads() === 1, 'the first read is answered');
+  expect(await markedLevels(page)).toEqual([]);
+
+  // When time passes without any Open Orders count change.
+  await advanceClockUntil(page, async () => (await markedLevels(page)).length > 0, 'the dot comes back', { timeout: 20_000 });
+
+  // Then the level holding 80.75 carries the dot again, after one retry at 10 s and one at 20 s.
+  expect(await markedLevels(page)).toEqual(['80.7']);
+  expect(conditionalOrderReads()).toBe(3);
 });
 
 test('user sees Binance\'s own Basic-order dot enlarged around its place at 80% strength', async ({ page }) => {

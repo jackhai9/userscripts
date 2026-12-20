@@ -3,7 +3,7 @@
 // @namespace    binance.orderbook.trade
 // @icon         data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2064%2064%22%3E%3Crect%20width%3D%2264%22%20height%3D%2264%22%20rx%3D%2214%22%20fill%3D%22%23f0b90b%22%2F%3E%3Ctext%20x%3D%2232%22%20y%3D%2249%22%20text-anchor%3D%22middle%22%20font-family%3D%22Arial%2C%20sans-serif%22%20font-size%3D%2242%22%20font-weight%3D%22800%22%20fill%3D%22%23111827%22%3EJ%3C%2Ftext%3E%3C%2Fsvg%3E
 // @icon64       data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2064%2064%22%3E%3Crect%20width%3D%2264%22%20height%3D%2264%22%20rx%3D%2214%22%20fill%3D%22%23f0b90b%22%2F%3E%3Ctext%20x%3D%2232%22%20y%3D%2249%22%20text-anchor%3D%22middle%22%20font-family%3D%22Arial%2C%20sans-serif%22%20font-size%3D%2242%22%20font-weight%3D%22800%22%20fill%3D%22%23111827%22%3EJ%3C%2Ftext%3E%3C%2Fsvg%3E
-// @version      2.7.326
+// @version      2.7.327
 // @author       jackhai9
 // @description  单击订单簿价格，按当前开仓/平仓 tab 自动填数量并执行下单，内置数量倍率面板
 // @match        https://www.binance.com/*/futures/*
@@ -36,6 +36,11 @@
     // Ticker labels observed on zh-CN and en futures pages on 2026-11-11.
     markPrice: freezeLabels(["标记价格", "Mark"]),
     submitBusy: freezeLabels(["提交中", "Placing", "Loading"]),
+    /**
+     * Exact text of the sign-in links and buttons on a futures page rendered signed out (zh-CN observed on
+     * 2026-12-19 and 2026-12-20; the English label is assumed from Binance's header).
+     */
+    signIn: freezeLabels(["登录", "Log In"]),
     /**
      * The transfer icon beside the order form's available balance has only this `aria-label` (zh-CN observed on
      * 2026-12-19; the English label is assumed from the order form's own "Transfer" button).
@@ -8723,6 +8728,31 @@
     return md5Hex(session);
   }
 
+  // src/binance-orderbook-trade/core/signed-out-recovery.js
+  var SIGNED_OUT_RELOAD_STORAGE_KEY = "jh-signed-out-reload-at";
+  function parseSignedOutReloadRecord(raw) {
+    if (raw === null) return null;
+    const reloadedAt = Number(raw);
+    if (!Number.isSafeInteger(reloadedAt) || reloadedAt <= 0 || String(reloadedAt) !== raw) {
+      throw new Error(`未登录自动刷新记录无效：${raw}`);
+    }
+    return reloadedAt;
+  }
+  function decideSignedOutRecovery({ now, signedOutSince, graceMs, reloadedAt }) {
+    if (signedOutSince === null || now - signedOutSince < graceMs) return "wait";
+    return reloadedAt === null ? "reload" : "exhausted";
+  }
+
+  // src/binance-orderbook-trade/dom/signed-out-render.js
+  var MODE_TABS_ID = "position-direction";
+  function isSignedInRender(root) {
+    return root.getElementById(MODE_TABS_ID) !== null;
+  }
+  function isSignedOutRender(root, { signInLabels, isVisible, exclude }) {
+    if (isSignedInRender(root)) return false;
+    return Array.from(root.querySelectorAll("a, button")).some((element) => signInLabels.includes(element.textContent.trim()) && !exclude?.contains(element) && isVisible(element));
+  }
+
   // src/binance-orderbook-trade/dom/orderbook-order-dots.js
   var CONDITIONAL_TRIGGER_ATTRIBUTE = "data-jh-conditional-trigger";
   var STYLE_ID2 = "jh-orderbook-order-dots-style";
@@ -9032,6 +9062,7 @@
     const DEFAULT_OPEN_LEVERAGE = 2;
     const BNC_HEADERS_READY_TIMEOUT_MS = 5e3;
     const CONDITIONAL_TRIGGER_DEBOUNCE_MS = 500;
+    const CONDITIONAL_TRIGGER_RETRY_DELAYS_MS = Object.freeze([1e4, 2e4, 4e4, 6e4]);
     const AUTO_OPEN_LEVERAGE_DEDUPE_MS = 1200;
     const DOM_LOOKUP_CACHE_MS = 250;
     const INPUT_BORDER_COLOR = "var(--color-InputLine)";
@@ -9662,6 +9693,7 @@
       ["未读取到全账户当前委托数量", "Could not read the account-wide open-order count"],
       ["全账户仍有当前委托", "Open orders still exist in the account"],
       ["Binance 登录态已失效", "Binance session has expired"],
+      ["未登录自动刷新记录写入失败，不自动刷新", "Could not store the signed-out reload record; not reloading"],
       ["Binance 请求超时", "Binance request timed out"],
       ["已停止", "Stopped"],
       ["未知阶梯模式", "Unknown ladder mode"],
@@ -17568,6 +17600,7 @@
     }
     function pauseForNonTradingPage() {
       stopOrderbookDots();
+      signedOutRenderSince = null;
       accountOrdersTabMissingSince = null;
       tradeQuantityTestIdsMissingSince = null;
       depthProfileGeometryMissingSince = null;
@@ -18455,6 +18488,8 @@
     let conditionalTriggerFetch = null;
     let conditionalTriggerRefetch = false;
     let conditionalTriggerBreakReported = false;
+    let conditionalTriggerReadFailures = 0;
+    let conditionalTriggerRetryTimer = null;
     let orderbookDotObserver = null;
     let orderbookDotObserverRoot = null;
     let orderbookDotFrame = null;
@@ -18472,16 +18507,30 @@
       }
       if (document.hidden || !isFuturesTradingPage() || !cachedBncHeaders) return;
       const symbol = getCurrentSymbol();
+      window.clearTimeout(conditionalTriggerRetryTimer);
+      conditionalTriggerRetryTimer = null;
       conditionalTriggerFetch = readConditionalTriggers(symbol);
+      let prices;
       try {
-        setConditionalTriggers(symbol, await conditionalTriggerFetch);
+        prices = await conditionalTriggerFetch;
       } finally {
         conditionalTriggerFetch = null;
       }
+      conditionalTriggerReadFailures = prices === null ? conditionalTriggerReadFailures + 1 : 0;
+      setConditionalTriggers(symbol, prices ?? []);
       if (conditionalTriggerRefetch) {
         conditionalTriggerRefetch = false;
         scheduleConditionalTriggerRefresh();
       }
+    }
+    function scheduleConditionalTriggerRetry() {
+      if (conditionalTriggerReadFailures === 0 || conditionalTriggerRetryTimer !== null || conditionalTriggerFetch) return;
+      const delays = CONDITIONAL_TRIGGER_RETRY_DELAYS_MS;
+      const delay2 = delays[Math.min(conditionalTriggerReadFailures, delays.length) - 1];
+      conditionalTriggerRetryTimer = window.setTimeout(() => {
+        conditionalTriggerRetryTimer = null;
+        void refreshConditionalTriggers();
+      }, delay2);
     }
     async function readConditionalTriggers(symbol) {
       let payload;
@@ -18493,7 +18542,7 @@
         });
       } catch (error) {
         err("条件委托触发价读取失败:", error);
-        return [];
+        return null;
       }
       try {
         return readConditionalTriggerPrices(payload, symbol);
@@ -18528,6 +18577,7 @@
         return;
       }
       ensureOrderbookOrderDotStyle(document);
+      scheduleConditionalTriggerRetry();
       markOrderbookDots();
       const root = document.getElementById("futuresOrderbook");
       if (currentConditionalTriggerPrices().length === 0 || !root) {
@@ -18557,6 +18607,8 @@
       stopOrderbookDotObserver();
       window.clearTimeout(conditionalTriggerTimer);
       conditionalTriggerTimer = null;
+      window.clearTimeout(conditionalTriggerRetryTimer);
+      conditionalTriggerRetryTimer = null;
     }
     let accountOrdersListShapeReported = false;
     let accountOrderRowShapeReported = false;
@@ -18619,6 +18671,56 @@
       stopDepthProfileSession();
       if (!preserveTradeUiMutationWait) clearTradeUiMutationWait();
     }
+    const SIGNED_OUT_RENDER_GRACE_MS = 2e4;
+    let signedOutRenderSince = null;
+    let signedOutRecoveryExhaustedLogged = false;
+    const signedOutReloadAtStartup = parseSignedOutReloadRecord(sessionStorage.getItem(SIGNED_OUT_RELOAD_STORAGE_KEY));
+    if (signedOutReloadAtStartup !== null) {
+      err("上次加载显示未登录，已于", new Date(signedOutReloadAtStartup).toISOString(), "自动刷新一次");
+    }
+    function hasRunningTradingTask() {
+      return Boolean(ladderTask || continuousLadderTask || singleOrderTask || cancelCurrentSymbolOpenOrdersTask || usdtRebalanceTask);
+    }
+    function syncSignedOutRecovery() {
+      if (isSignedInRender(document)) {
+        signedOutRenderSince = null;
+        signedOutRecoveryExhaustedLogged = false;
+        sessionStorage.removeItem(SIGNED_OUT_RELOAD_STORAGE_KEY);
+        return;
+      }
+      const signedOut = isSignedOutRender(document, {
+        signInLabels: BINANCE_PAGE_TEXT.signIn,
+        isVisible: isVisibleElement,
+        exclude: document.getElementById(PANEL_ID)
+      });
+      if (!signedOut || !readBinanceSessionCookie(document.cookie) || hasRunningTradingTask()) {
+        signedOutRenderSince = null;
+        return;
+      }
+      const now = performance.now();
+      signedOutRenderSince ?? (signedOutRenderSince = now);
+      const decision = decideSignedOutRecovery({
+        now,
+        signedOutSince: signedOutRenderSince,
+        graceMs: SIGNED_OUT_RENDER_GRACE_MS,
+        reloadedAt: parseSignedOutReloadRecord(sessionStorage.getItem(SIGNED_OUT_RELOAD_STORAGE_KEY))
+      });
+      if (decision === "wait") return;
+      if (decision === "exhausted") {
+        if (!signedOutRecoveryExhaustedLogged) {
+          signedOutRecoveryExhaustedLogged = true;
+          err("自动刷新一次后页面仍显示未登录，不再自动刷新");
+        }
+        return;
+      }
+      const record = String(Date.now());
+      sessionStorage.setItem(SIGNED_OUT_RELOAD_STORAGE_KEY, record);
+      if (sessionStorage.getItem(SIGNED_OUT_RELOAD_STORAGE_KEY) !== record) {
+        throw new Error("未登录自动刷新记录写入失败，不自动刷新");
+      }
+      err(`页面显示未登录但会话 cookie 仍在，已持续 ${SIGNED_OUT_RENDER_GRACE_MS / 1e3} s，自动刷新一次`);
+      location.reload();
+    }
     function syncRouteState() {
       if (document.hidden) return;
       const nextUiLocale = resolveUiLocaleFromPathname(location.pathname);
@@ -18638,6 +18740,7 @@
       }
       const wasTrading = routeWasTrading;
       routeWasTrading = true;
+      syncSignedOutRecovery();
       if (!wasTrading) {
         lastObservedSymbol = getCurrentSymbol();
         clearSymbolOwnedRuntimeState(lastObservedSymbol);
@@ -18708,6 +18811,7 @@
         depthProfileGeometryMissingSince = null;
         requestHeadersMissingSince = null;
         transferIconMissingSince = null;
+        signedOutRenderSince = null;
         stopOrderbookDots();
         orderFormBoxMissingSince = null;
         return;

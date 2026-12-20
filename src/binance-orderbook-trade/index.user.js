@@ -3,7 +3,7 @@
 // @namespace    binance.orderbook.trade
 // @icon         data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2064%2064%22%3E%3Crect%20width%3D%2264%22%20height%3D%2264%22%20rx%3D%2214%22%20fill%3D%22%23f0b90b%22%2F%3E%3Ctext%20x%3D%2232%22%20y%3D%2249%22%20text-anchor%3D%22middle%22%20font-family%3D%22Arial%2C%20sans-serif%22%20font-size%3D%2242%22%20font-weight%3D%22800%22%20fill%3D%22%23111827%22%3EJ%3C%2Ftext%3E%3C%2Fsvg%3E
 // @icon64       data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2064%2064%22%3E%3Crect%20width%3D%2264%22%20height%3D%2264%22%20rx%3D%2214%22%20fill%3D%22%23f0b90b%22%2F%3E%3Ctext%20x%3D%2232%22%20y%3D%2249%22%20text-anchor%3D%22middle%22%20font-family%3D%22Arial%2C%20sans-serif%22%20font-size%3D%2242%22%20font-weight%3D%22800%22%20fill%3D%22%23111827%22%3EJ%3C%2Ftext%3E%3C%2Fsvg%3E
-// @version      2.7.326
+// @version      2.7.327
 // @author       jackhai9
 // @description  单击订单簿价格，按当前开仓/平仓 tab 自动填数量并执行下单，内置数量倍率面板
 // @match        https://www.binance.com/*/futures/*
@@ -347,7 +347,13 @@ import { installChartWriteFilter } from './chart-storage/install.js';
 import { installOrderSoundScope } from './order-sound/install.js';
 import { installBinanceI18nUsageBlock } from './i18n-usage/install.js';
 import { createTransferDialogAssistant } from './transfer-dialog/assistant.js';
-import { readBinanceCsrfToken } from './core/binance-csrf-token.js';
+import { readBinanceCsrfToken, readBinanceSessionCookie } from './core/binance-csrf-token.js';
+import {
+  SIGNED_OUT_RELOAD_STORAGE_KEY,
+  decideSignedOutRecovery,
+  parseSignedOutReloadRecord,
+} from './core/signed-out-recovery.js';
+import { isSignedInRender, isSignedOutRender } from './dom/signed-out-render.js';
 import { findTransferIcons, TRANSFER_BUTTON_SELECTOR } from './dom/transfer-dialog.js';
 import {
   ensureOrderbookOrderDotStyle,
@@ -624,6 +630,13 @@ const hasCancellationAccountStream = installOrderSoundScope(
   const BNC_HEADERS_READY_TIMEOUT_MS = 5000;
   /** A ladder changes the count once per order; one read follows the burst. */
   const CONDITIONAL_TRIGGER_DEBOUNCE_MS = 500;
+  /**
+   * A read that got no answer in time is repeated after these delays, then every last one until it succeeds.
+   * The first account reads of a page load regularly timed out at 5 s while Binance's own load still held
+   * the network (both Macs, 2026-12-18 to 2026-12-20; NVDAUSDT lost its conditional dots that way), and
+   * waiting for the next Open Orders count change could leave the dots missing for good.
+   */
+  const CONDITIONAL_TRIGGER_RETRY_DELAYS_MS = Object.freeze([10_000, 20_000, 40_000, 60_000]);
   const AUTO_OPEN_LEVERAGE_DEDUPE_MS = 1200;
   const DOM_LOOKUP_CACHE_MS = 250;
   const INPUT_BORDER_COLOR = 'var(--color-InputLine)';
@@ -1375,6 +1388,7 @@ const hasCancellationAccountStream = installOrderSoundScope(
     ['未读取到全账户当前委托数量', 'Could not read the account-wide open-order count'],
     ['全账户仍有当前委托', 'Open orders still exist in the account'],
     ['Binance 登录态已失效', 'Binance session has expired'],
+    ['未登录自动刷新记录写入失败，不自动刷新', 'Could not store the signed-out reload record; not reloading'],
     ['Binance 请求超时', 'Binance request timed out'],
     ['已停止', 'Stopped'],
     ['未知阶梯模式', 'Unknown ladder mode'],
@@ -10749,6 +10763,7 @@ const hasCancellationAccountStream = installOrderSoundScope(
 
   function pauseForNonTradingPage() {
     stopOrderbookDots();
+    signedOutRenderSince = null;
     accountOrdersTabMissingSince = null;
     tradeQuantityTestIdsMissingSince = null;
     depthProfileGeometryMissingSince = null;
@@ -11832,14 +11847,18 @@ const hasCancellationAccountStream = installOrderSoundScope(
   /**
    * Order book dots: Binance's own Basic-order dot is enlarged by CSS, and the rows holding the current
    * symbol's conditional trigger prices get a second dot. The triggers come from Binance's open-algo-order
-   * list, read again when the Open Orders count changes and on a symbol change. Like the other account reads it
-   * does not poll, so a trigger price edited in place shows at its old level until the count next changes.
+   * list, read again when the Open Orders count changes, on a symbol change, and after a read that got no answer
+   * (`CONDITIONAL_TRIGGER_RETRY_DELAYS_MS`). A successful read is not polled, so a trigger price edited in place
+   * shows at its old level until the count next changes.
    */
   let conditionalTriggers = { symbol: null, prices: [] };
   let conditionalTriggerTimer = null;
   let conditionalTriggerFetch = null;
   let conditionalTriggerRefetch = false;
   let conditionalTriggerBreakReported = false;
+  /** Consecutive reads that got no answer; a pending retry runs only while the page is visible. */
+  let conditionalTriggerReadFailures = 0;
+  let conditionalTriggerRetryTimer = null;
   let orderbookDotObserver = null;
   let orderbookDotObserverRoot = null;
   let orderbookDotFrame = null;
@@ -11859,19 +11878,38 @@ const hasCancellationAccountStream = installOrderSoundScope(
     }
     if (document.hidden || !isFuturesTradingPage() || !cachedBncHeaders) return;
     const symbol = getCurrentSymbol();
+    window.clearTimeout(conditionalTriggerRetryTimer);
+    conditionalTriggerRetryTimer = null;
     conditionalTriggerFetch = readConditionalTriggers(symbol);
+    let prices;
     try {
-      setConditionalTriggers(symbol, await conditionalTriggerFetch);
+      prices = await conditionalTriggerFetch;
     } finally {
       conditionalTriggerFetch = null;
     }
+    conditionalTriggerReadFailures = prices === null ? conditionalTriggerReadFailures + 1 : 0;
+    setConditionalTriggers(symbol, prices ?? []);
     if (conditionalTriggerRefetch) {
       conditionalTriggerRefetch = false;
       scheduleConditionalTriggerRefresh();
     }
   }
 
-  /** A failed read shows no conditional dots rather than old ones; the next count change reads again. */
+  /** Arms the retry of a failed read; `syncOrderbookDots` re-arms one that page hiding cancelled. */
+  function scheduleConditionalTriggerRetry() {
+    if (conditionalTriggerReadFailures === 0 || conditionalTriggerRetryTimer !== null || conditionalTriggerFetch) return;
+    const delays = CONDITIONAL_TRIGGER_RETRY_DELAYS_MS;
+    const delay = delays[Math.min(conditionalTriggerReadFailures, delays.length) - 1];
+    conditionalTriggerRetryTimer = window.setTimeout(() => {
+      conditionalTriggerRetryTimer = null;
+      void refreshConditionalTriggers();
+    }, delay);
+  }
+
+  /**
+   * A read that got no answer shows no conditional dots rather than old ones and returns null, so it is
+   * retried; a payload in an unknown shape is a dependency break, reported once and not retried.
+   */
   async function readConditionalTriggers(symbol) {
     let payload;
     try {
@@ -11880,7 +11918,7 @@ const hasCancellationAccountStream = installOrderSoundScope(
       });
     } catch (error) {
       err('条件委托触发价读取失败:', error);
-      return [];
+      return null;
     }
     try {
       return readConditionalTriggerPrices(payload, symbol);
@@ -11921,6 +11959,7 @@ const hasCancellationAccountStream = installOrderSoundScope(
       return;
     }
     ensureOrderbookOrderDotStyle(document);
+    scheduleConditionalTriggerRetry();
     markOrderbookDots();
     const root = document.getElementById('futuresOrderbook');
     if (currentConditionalTriggerPrices().length === 0 || !root) {
@@ -11952,6 +11991,8 @@ const hasCancellationAccountStream = installOrderSoundScope(
     stopOrderbookDotObserver();
     window.clearTimeout(conditionalTriggerTimer);
     conditionalTriggerTimer = null;
+    window.clearTimeout(conditionalTriggerRetryTimer);
+    conditionalTriggerRetryTimer = null;
   }
 
   let accountOrdersListShapeReported = false;
@@ -12030,6 +12071,72 @@ const hasCancellationAccountStream = installOrderSoundScope(
     if (!preserveTradeUiMutationWait) clearTradeUiMutationWait();
   }
 
+  /**
+   * A visible trading page rendered signed out this long while its session cookie is present reloads once
+   * (see core/signed-out-recovery.js). Binance's own load shows no sign-in links for longer than about 2 s.
+   */
+  const SIGNED_OUT_RENDER_GRACE_MS = 20_000;
+  /** `performance.now()` when the signed-out render was first seen; cleared on hide and off the trading route. */
+  let signedOutRenderSince = null;
+  let signedOutRecoveryExhaustedLogged = false;
+
+  const signedOutReloadAtStartup = parseSignedOutReloadRecord(sessionStorage.getItem(SIGNED_OUT_RELOAD_STORAGE_KEY));
+  if (signedOutReloadAtStartup !== null) {
+    err('上次加载显示未登录，已于', new Date(signedOutReloadAtStartup).toISOString(), '自动刷新一次');
+  }
+
+  /**
+   * Only the script's own trading actions block the reload. The others it can interrupt are harmless: chart
+   * order recovery resumes from sessionStorage, the leverage and rebalance checks run again on the next load,
+   * and a signed-out page has no transfer dialog or account rows for them to act on.
+   */
+  function hasRunningTradingTask() {
+    return Boolean(ladderTask || continuousLadderTask || singleOrderTask
+      || cancelCurrentSymbolOpenOrdersTask || usdtRebalanceTask);
+  }
+
+  function syncSignedOutRecovery() {
+    if (isSignedInRender(document)) {
+      signedOutRenderSince = null;
+      signedOutRecoveryExhaustedLogged = false;
+      sessionStorage.removeItem(SIGNED_OUT_RELOAD_STORAGE_KEY);
+      return;
+    }
+    const signedOut = isSignedOutRender(document, {
+      signInLabels: BINANCE_PAGE_TEXT.signIn,
+      isVisible: isVisibleElement,
+      exclude: document.getElementById(PANEL_ID),
+    });
+    // The cookie is read only on a signed-out render; an ambiguous cr00 throws there, visibly.
+    if (!signedOut || !readBinanceSessionCookie(document.cookie) || hasRunningTradingTask()) {
+      signedOutRenderSince = null;
+      return;
+    }
+    const now = performance.now();
+    signedOutRenderSince ??= now;
+    const decision = decideSignedOutRecovery({
+      now,
+      signedOutSince: signedOutRenderSince,
+      graceMs: SIGNED_OUT_RENDER_GRACE_MS,
+      reloadedAt: parseSignedOutReloadRecord(sessionStorage.getItem(SIGNED_OUT_RELOAD_STORAGE_KEY)),
+    });
+    if (decision === 'wait') return;
+    if (decision === 'exhausted') {
+      if (!signedOutRecoveryExhaustedLogged) {
+        signedOutRecoveryExhaustedLogged = true;
+        err('自动刷新一次后页面仍显示未登录，不再自动刷新');
+      }
+      return;
+    }
+    const record = String(Date.now());
+    sessionStorage.setItem(SIGNED_OUT_RELOAD_STORAGE_KEY, record);
+    if (sessionStorage.getItem(SIGNED_OUT_RELOAD_STORAGE_KEY) !== record) {
+      throw new Error('未登录自动刷新记录写入失败，不自动刷新');
+    }
+    err(`页面显示未登录但会话 cookie 仍在，已持续 ${SIGNED_OUT_RENDER_GRACE_MS / 1000} s，自动刷新一次`);
+    location.reload();
+  }
+
   function syncRouteState() {
     if (document.hidden) return;
     const nextUiLocale = resolveUiLocaleFromPathname(location.pathname);
@@ -12050,6 +12157,7 @@ const hasCancellationAccountStream = installOrderSoundScope(
 
     const wasTrading = routeWasTrading;
     routeWasTrading = true;
+    syncSignedOutRecovery();
     if (!wasTrading) {
       lastObservedSymbol = getCurrentSymbol();
       clearSymbolOwnedRuntimeState(lastObservedSymbol);
@@ -12126,6 +12234,7 @@ const hasCancellationAccountStream = installOrderSoundScope(
       depthProfileGeometryMissingSince = null;
       requestHeadersMissingSince = null;
       transferIconMissingSince = null;
+      signedOutRenderSince = null;
       stopOrderbookDots();
       orderFormBoxMissingSince = null;
       return;

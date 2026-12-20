@@ -60,6 +60,7 @@ function openNativeHost(t, scenario) {
       switchSymbol: (symbol) => dom.window.__BINANCE_FIXTURE__.switchSymbol(symbol),
       setPositions: (positions) => dom.window.__BINANCE_FIXTURE__.setPositions(positions),
       setOrders: (orders) => dom.window.__BINANCE_FIXTURE__.setOrders(orders),
+      signIn: () => dom.window.__BINANCE_FIXTURE__.signIn(),
     },
     async respond(payload) {
       submission.resolve(new Response(JSON.stringify(payload), {
@@ -70,6 +71,23 @@ function openNativeHost(t, scenario) {
     },
   };
 }
+
+test('user sees the fake render signed out without mode tabs and signed in again only once', (t) => {
+  // Given the fake host rendered signed out.
+  const { document, fixture } = openNativeHost(t, createCancelScenario({ ui: { signedOut: true } }));
+  const signInLinks = () => Array.from(document.querySelectorAll('a'), (link) => link.textContent).filter((text) => text === '登录');
+  assert.equal(document.querySelector('#position-direction'), null);
+  assert.deepEqual(signInLinks(), ['登录']);
+
+  // When Binance re-renders the page signed in.
+  fixture.signIn();
+
+  // Then the mode tabs are back, the sign-in link is gone, and a second sign-in is refused.
+  assert.equal(document.querySelectorAll('#position-direction [role="tab"]').length, 2);
+  assert.deepEqual(signInLinks(), []);
+  assert.deepEqual(fixture.snapshot().events.at(-1).type, 'signed-in');
+  assert.throws(() => fixture.signIn(), /already signed in/);
+});
 
 test('user can detect an unfiltered cancellation because the fake removes other-symbol basic orders', (t) => {
   // Given mixed basic and conditional orders with the symbol filter disabled.
