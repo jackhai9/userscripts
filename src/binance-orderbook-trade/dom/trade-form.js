@@ -521,6 +521,9 @@ export function findTradePanelInsertionPoint(root) {
   };
 }
 
+/** Marks the trade header holding the panel; the compact order form rules query its width. */
+export const TRADE_HEADER_ATTR = 'data-jh-trade-header';
+
 /** Puts the panel in the native trade header, in normal flow, so it scrolls with the form. */
 export function placeTradePanel(panel, insertionPoint) {
   const { parent, before } = insertionPoint || {};
@@ -528,6 +531,7 @@ export function placeTradePanel(panel, insertionPoint) {
   if (panel.parentElement !== parent || panel.nextElementSibling !== before) {
     parent.insertBefore(panel, before);
   }
+  if (!parent.hasAttribute(TRADE_HEADER_ATTR)) parent.setAttribute(TRADE_HEADER_ATTR, '');
   return true;
 }
 

@@ -17,6 +17,7 @@ import {
   parseLeverageButtonText,
   placeTradePanel,
   readTradeAvailableBalance,
+  TRADE_HEADER_ATTR,
   waitForTradeActionButtonFrameState,
   waitForTradeFormFrameState,
   waitForTradeFormMutationState,
@@ -184,6 +185,25 @@ test('user keeps a correctly placed panel without another DOM insertion', () => 
   assert.equal(placed, true);
   assert.equal(panel.nextElementSibling, insertionPoint.before);
   assert.deepEqual(mutations, []);
+});
+
+test('user gets the trade header marked once as the container the compact form rules query', () => {
+  // Given the verified trade header without the panel
+  const { window } = loadFixtureDom(fixture);
+  const insertionPoint = findTradePanelInsertionPoint(window.document);
+  const panel = window.document.createElement('div');
+  const observer = new window.MutationObserver(() => {});
+  observer.observe(insertionPoint.parent, { attributes: true });
+
+  // When the panel is placed and then placed again by a later render
+  placeTradePanel(panel, insertionPoint);
+  placeTradePanel(panel, insertionPoint);
+  const attributeChanges = observer.takeRecords().map(record => record.attributeName);
+  observer.disconnect();
+
+  // Then the header carries the marker, set by the first placement only
+  assert.equal(insertionPoint.parent.getAttribute(TRADE_HEADER_ATTR), '');
+  assert.deepEqual(attributeChanges, [TRADE_HEADER_ATTR]);
 });
 
 test('user rejects a stale panel insertion point and missing panel inputs', () => {

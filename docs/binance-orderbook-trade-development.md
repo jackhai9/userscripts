@@ -67,6 +67,20 @@ rather than a second panel being built. A focused multiplier input loses focus
 when that happens. These observers do not change trading tasks or chart
 initialization.
 
+### Compact order form
+
+The trade header holding the panel is marked `data-jh-trade-header` on placement and is an inline-size CSS
+container (`dom/compact-order-form.js`). Its width comes from the form column, not from its content, so the
+containment changes nothing (checked on both layouts on 2026-12-20). Below 275px of header content, CSS alone
+compacts the form: the order-type tab gap drops from Binance's 16px to 6px, the panel's side padding from 10px to
+6px (the ladder divider follows), the ladder title gap from 6px to 4px, and the taker options from 34px buttons
+with 4px gaps to at least 28px with 2px gaps. On 2026-12-20 the header content was 280px on this Mac's FlexLayout
+page, which stays uncompacted, and 247px on the Intel Mac's grid page. There, the four tabs needed 250px of a 223px
+row, so Binance scrolled Limit out of view while Post Only was selected, the taker options overflowed 24.6px over
+the end of the ladder title, and the formula row cut both of its texts 1px short. 2.7.326 fixed all three (live
+preview on Intel the same day). Not addressed: on that 875pt-high window the order form still scrolls inside its
+626px box, which it does without the panel too.
+
 ### FlexLayout order form height
 
 On the FlexLayout page the order form sits outside FlexLayout in a sidebar box

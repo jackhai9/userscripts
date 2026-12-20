@@ -3,7 +3,7 @@
 // @namespace    binance.orderbook.trade
 // @icon         data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2064%2064%22%3E%3Crect%20width%3D%2264%22%20height%3D%2264%22%20rx%3D%2214%22%20fill%3D%22%23f0b90b%22%2F%3E%3Ctext%20x%3D%2232%22%20y%3D%2249%22%20text-anchor%3D%22middle%22%20font-family%3D%22Arial%2C%20sans-serif%22%20font-size%3D%2242%22%20font-weight%3D%22800%22%20fill%3D%22%23111827%22%3EJ%3C%2Ftext%3E%3C%2Fsvg%3E
 // @icon64       data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2064%2064%22%3E%3Crect%20width%3D%2264%22%20height%3D%2264%22%20rx%3D%2214%22%20fill%3D%22%23f0b90b%22%2F%3E%3Ctext%20x%3D%2232%22%20y%3D%2249%22%20text-anchor%3D%22middle%22%20font-family%3D%22Arial%2C%20sans-serif%22%20font-size%3D%2242%22%20font-weight%3D%22800%22%20fill%3D%22%23111827%22%3EJ%3C%2Ftext%3E%3C%2Fsvg%3E
-// @version      2.7.325
+// @version      2.7.326
 // @author       jackhai9
 // @description  单击订单簿价格，按当前开仓/平仓 tab 自动填数量并执行下单，内置数量倍率面板
 // @match        https://www.binance.com/*/futures/*
@@ -3666,12 +3666,14 @@
       before: modeAndOrderTypeRow
     };
   }
+  var TRADE_HEADER_ATTR = "data-jh-trade-header";
   function placeTradePanel(panel, insertionPoint) {
     const { parent, before } = insertionPoint || {};
     if (!panel || !parent || !before || before.parentElement !== parent) return false;
     if (panel.parentElement !== parent || panel.nextElementSibling !== before) {
       parent.insertBefore(panel, before);
     }
+    if (!parent.hasAttribute(TRADE_HEADER_ATTR)) parent.setAttribute(TRADE_HEADER_ATTR, "");
     return true;
   }
   var FLEX_LAYOUT_SELECTOR = ".flexlayout__layout";
@@ -4109,6 +4111,44 @@
   }
   function setAttributeIfChanged(element, name, value) {
     if (element.getAttribute(name) !== value) element.setAttribute(name, value);
+  }
+
+  // src/binance-orderbook-trade/dom/compact-order-form.js
+  var LADDER_HEADER_ATTR = "data-ladder-header";
+  var COMPACT_BELOW_PX = 275;
+  var CONTAINER_NAME = "jh-trade-header";
+  function buildCompactOrderFormCss({ panelId, takerOptionsId }) {
+    const panel = `#${panelId}`;
+    return `
+    [${TRADE_HEADER_ATTR}] {
+      container: ${CONTAINER_NAME} / inline-size;
+    }
+    @container ${CONTAINER_NAME} (width < ${COMPACT_BELOW_PX}px) {
+      [${ORDER_TYPE_TABS_ATTR}] {
+        gap: 6px !important;
+      }
+      ${panel} {
+        padding-left: 6px !important;
+        padding-right: 6px !important;
+      }
+      ${panel} [data-panel-group="ladder"] {
+        margin-left: -6px !important;
+        margin-right: -6px !important;
+        padding-left: 6px !important;
+        padding-right: 6px !important;
+      }
+      ${panel} [${LADDER_HEADER_ATTR}] {
+        gap: 4px !important;
+      }
+      #${takerOptionsId} {
+        gap: 2px !important;
+      }
+      #${takerOptionsId} > button {
+        min-width: 28px !important;
+        padding: 0 3px !important;
+      }
+    }
+  `;
   }
 
   // src/binance-orderbook-trade/dom/conditional-form.js
@@ -9208,6 +9248,14 @@
         }
       }
     `;
+      (document.head || document.documentElement).appendChild(style);
+    })();
+    (function injectCompactOrderFormStyle() {
+      const styleId = "jh-compact-order-form-style";
+      if (document.getElementById(styleId)) return;
+      const style = document.createElement("style");
+      style.id = styleId;
+      style.textContent = buildCompactOrderFormCss({ panelId: PANEL_ID, takerOptionsId: LADDER_TAKER_OPTIONS_ID });
       (document.head || document.documentElement).appendChild(style);
     })();
     (function injectOrderTypeTabsStyle() {
@@ -17144,7 +17192,7 @@
         "</div>",
         "</div>",
         `<div data-panel-group="ladder" style="margin:12px -10px 0;padding:11px 10px 0;border-top:2px solid ${PANEL_DIVIDER_COLOR};">`,
-        '<div style="display:flex;align-items:center;gap:6px;height:20px;">',
+        `<div ${LADDER_HEADER_ATTR} style="display:flex;align-items:center;gap:6px;height:20px;">`,
         `<span id="${LADDER_TITLE_ID}" title="${ui(PANEL_COPY.tooltip.ladder)}" style="flex:0 0 auto;color:${PRIMARY_EMPHASIS_COLOR};font-size:14px;font-weight:${PRIMARY_EMPHASIS_FONT_WEIGHT};line-height:20px;white-space:nowrap;cursor:help;">${ui(PANEL_COPY.section.ladder)}</span>`,
         `<span id="${LADDER_TAKER_OPTIONS_ID}" role="group" aria-label="${ui(PANEL_COPY.section.ladder)}" style="display:flex;gap:4px;flex:1 1 auto;min-width:0;justify-content:flex-end;"></span>`,
         "</div>",
