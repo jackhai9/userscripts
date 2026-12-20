@@ -3,7 +3,7 @@
 // @namespace    binance.orderbook.trade
 // @icon         data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2064%2064%22%3E%3Crect%20width%3D%2264%22%20height%3D%2264%22%20rx%3D%2214%22%20fill%3D%22%23f0b90b%22%2F%3E%3Ctext%20x%3D%2232%22%20y%3D%2249%22%20text-anchor%3D%22middle%22%20font-family%3D%22Arial%2C%20sans-serif%22%20font-size%3D%2242%22%20font-weight%3D%22800%22%20fill%3D%22%23111827%22%3EJ%3C%2Ftext%3E%3C%2Fsvg%3E
 // @icon64       data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2064%2064%22%3E%3Crect%20width%3D%2264%22%20height%3D%2264%22%20rx%3D%2214%22%20fill%3D%22%23f0b90b%22%2F%3E%3Ctext%20x%3D%2232%22%20y%3D%2249%22%20text-anchor%3D%22middle%22%20font-family%3D%22Arial%2C%20sans-serif%22%20font-size%3D%2242%22%20font-weight%3D%22800%22%20fill%3D%22%23111827%22%3EJ%3C%2Ftext%3E%3C%2Fsvg%3E
-// @version      2.7.328
+// @version      2.7.329
 // @author       jackhai9
 // @description  单击订单簿价格，按当前开仓/平仓 tab 自动填数量并执行下单，内置数量倍率面板
 // @match        https://www.binance.com/*/futures/*
@@ -204,6 +204,7 @@ import {
   findAccountOrdersTabByIdentity as findAccountOrdersTabByIdentityDom,
   findAccountPositionTab as findAccountPositionTabDom,
   findOpenOrdersBasicSubTab as findOpenOrdersBasicSubTabDom,
+  findOpenOrdersConditionalSubTab as findOpenOrdersConditionalSubTabDom,
   findOpenOrdersSubTabByIdentity as findOpenOrdersSubTabByIdentityDom,
   findOpenOrdersTab as findOpenOrdersTabDom,
   findSelectedAccountOrdersTab as findSelectedAccountOrdersTabDom,
@@ -345,6 +346,13 @@ import { buildLegendChartUrl, removeLegendLink, syncLegendLink } from './dom/leg
 import { createPanelPlacementObserver } from './dom/panel-placement-observer.js';
 import { installChartWriteFilter } from './chart-storage/install.js';
 import { installOrderSoundScope } from './order-sound/install.js';
+import {
+  CONDITIONAL_CANCEL_PATH,
+  classifyConditionalRow,
+  createConditionalCancelGuard,
+  isConditionalCancelConfirmed,
+  readCancellableConditionalOrders,
+} from './core/conditional-cancel.js';
 import { installBinanceI18nUsageBlock } from './i18n-usage/install.js';
 import { createTransferDialogAssistant } from './transfer-dialog/assistant.js';
 import { readBinanceCsrfToken, readBinanceSessionCookie } from './core/binance-csrf-token.js';
@@ -2058,8 +2066,10 @@ const hasCancellationAccountStream = installOrderSoundScope(
   }
 
   function getFetchRequestUrl(args) {
-    return typeof args[0] === 'string' ? args[0]
-      : (args[0] instanceof Request ? args[0].url : args[0]?.url || '');
+    if (typeof args[0] === 'string') return args[0];
+    if (args[0] instanceof Request) return args[0].url;
+    if (args[0] instanceof URL) return args[0].href;
+    return args[0]?.url || '';
   }
 
   /** The two native order endpoints: Basic orders and conditional (algo) orders. */
@@ -2365,6 +2375,12 @@ const hasCancellationAccountStream = installOrderSoundScope(
   const BLOCKED_ORDER_RETENTION_MS = 60_000;
   /** Exact bodies refused by the order check; each stays refused briefly in case the page retries it. */
   const blockedOrderBodies = new Map();
+  /**
+   * The Option/Alt cancel batch's guard over Binance's `cancel-algoOrder` requests (see core/conditional-cancel.js).
+   * A batch that ended with a click whose request was never seen keeps refusing for BLOCKED_ORDER_RETENTION_MS,
+   * so a late request from that click (for example a dialog the user confirms afterwards) cannot bypass it.
+   */
+  let activeConditionalCancelBatch = null;
 
   /** Request options of the script's own account calls, which the dialog assistant must not treat as Binance's. */
   const scriptAccountRequests = new WeakSet();
@@ -2454,10 +2470,30 @@ const hasCancellationAccountStream = installOrderSoundScope(
           capture.clientOrderId = check.clientOrderId;
         }
       }
+      // Matched by path only: the same path on another origin must not pass unguarded.
+      const conditionalCancelBatch = activeConditionalCancelBatch
+        && new URL(requestUrl, window.location.href).pathname === CONDITIONAL_CANCEL_PATH
+        ? activeConditionalCancelBatch : null;
+      let admittedAlgoId = null;
+      if (conditionalCancelBatch) {
+        if (conditionalCancelBatch.expiresAt !== null && conditionalCancelBatch.expiresAt <= Date.now()) {
+          activeConditionalCancelBatch = null;
+        } else {
+          // Every method on the path is guarded; only the observed POST can be admitted.
+          admittedAlgoId = getFetchRequestMethod(args) === 'POST'
+            ? conditionalCancelBatch.guard.admit(requestBody)
+            : conditionalCancelBatch.guard.refuse(`method ${getFetchRequestMethod(args)}`);
+          if (admittedAlgoId === null) {
+            conditionalCancelBatch.onRefused();
+            return Promise.reject(new TypeError('Conditional cancel blocked'));
+          }
+        }
+      }
       const send = () => originalFetch.apply(this, args);
       const request = scriptAccountRequests.has(args[1]) ? send() : transferDialogAssistant.request({
         url: requestUrl, method: getFetchRequestMethod(args), body: requestBody, send,
       });
+      if (admittedAlgoId !== null) conditionalCancelBatch.onAdmitted(admittedAlgoId, request);
       if (activeCancelReceipts && getFetchRequestMethod(args) === 'POST') {
         const url = new URL(requestUrl, window.location.href);
         if (url.origin === window.location.origin && url.pathname === '/bapi/futures/v1/private/future/order/cancel-order') {
@@ -7723,6 +7759,273 @@ const hasCancellationAccountStream = installOrderSoundScope(
     }
   }
 
+  function findOpenOrdersConditionalSubTab(root) {
+    return findOpenOrdersConditionalSubTabDom(root, { isVisibleElement });
+  }
+
+  function isOpenOrdersConditionalSubTabSelected(root) {
+    return findOpenOrdersConditionalSubTab(root)?.getAttribute('aria-selected') === 'true';
+  }
+
+  /** The Conditional counterpart of hasNativeCancelScope: this symbol, Conditional selected, filter on, no dialog. */
+  function hasConditionalCancelScope(symbol) {
+    if (!isCurrentObservedSymbol(symbol) || getVisibleDialogs().length) return false;
+    const root = getActiveOpenOrdersScope();
+    return Boolean(root && isOpenOrdersConditionalSubTabSelected(root)
+      && getCheckboxCheckedState(findHideOtherSymbolCheckbox(root)) === true);
+  }
+
+  /** This symbol's Conditional rows that show a quantity; a row that reads as neither kind stops the batch. */
+  function readConditionalQuantityRows(symbol) {
+    const baseAsset = formatStatusBaseAsset(symbol);
+    const rows = [];
+    for (const row of readOpenOrderRowElements(getActiveOpenOrdersScope())) {
+      const cells = findOpenOrderRowCells(row).map(getNormalizedText);
+      if (!isOpenOrderRowCurrentSymbol(cells[1], symbol)) continue;
+      const kind = classifyConditionalRow(cells, baseAsset, BINANCE_PAGE_TEXT.accountOrders.closePositionQuantity);
+      if (kind === null) {
+        throw Object.assign(new Error(`Unreadable Conditional row: ${cells.join(' | ')}`), {
+          statusText: localizedText('无法识别条件委托行，已停止撤单', 'A Conditional row could not be read; cancellation stopped'),
+        });
+      }
+      if (kind === 'quantity') rows.push(row);
+    }
+    return rows;
+  }
+
+  async function activateOpenOrdersConditionalSubTab(root) {
+    const previousSubTabIdentity = getOpenOrdersSubTabIdentity(findSelectedOpenOrdersSubTab(root));
+    const conditionalTab = findOpenOrdersConditionalSubTab(root);
+    if (!conditionalTab) return { ready: false, previousSubTabIdentity };
+    if (conditionalTab.getAttribute('aria-selected') === 'true') return { ready: true, previousSubTabIdentity };
+    conditionalTab.click();
+    const selected = await waitForAccountOrdersState(() => {
+      const scope = getActiveOpenOrdersScope();
+      return scope && isOpenOrdersConditionalSubTabSelected(scope) ? scope : null;
+    }, 2200);
+    return { ready: Boolean(selected), previousSubTabIdentity };
+  }
+
+  /**
+   * One batch of native row cancels: each click must produce exactly one admitted request (see the fetch hook),
+   * and only one click is outstanding at a time, so a request is attributed to the click that caused it.
+   */
+  function createConditionalCancelBatch(allowedAlgoIds) {
+    let click = null;
+    let interference = null;
+    const batch = {
+      guard: createConditionalCancelGuard(allowedAlgoIds),
+      expiresAt: null,
+      onRefused() {
+        const reason = batch.guard.refusals.at(-1);
+        if (click && !click.hasStarted) {
+          click.hasStarted = true;
+          click.resolve({ admitted: false, reason });
+        } else {
+          interference ??= reason;
+        }
+      },
+      onAdmitted(algoId, request) {
+        // Registered inside the fetch hook, before Binance's own handlers can consume the body.
+        const receipt = request.then(
+          (response) => response.clone().json().then(
+            (payload) => ({ status: response.status, payload }),
+            (error) => ({ status: response.status, payload: null, error: `unreadable response ${error?.name}` }),
+          ),
+          (error) => ({ status: null, payload: null, error: `no response ${error?.name}` }),
+        );
+        if (click && !click.hasStarted) {
+          click.hasStarted = true;
+          click.resolve({ admitted: true, algoId, receipt });
+        } else {
+          // Another cancel of an allowed order (the user's own) cannot be attributed to a click.
+          interference ??= `algoId ${algoId} was sent without this batch's click`;
+        }
+      },
+      expectClick() {
+        const { promise, resolve } = Promise.withResolvers();
+        click = { hasStarted: false, started: promise, resolve };
+        return click;
+      },
+      endClick() {
+        click = null;
+      },
+      get interference() {
+        return interference;
+      },
+    };
+    return batch;
+  }
+
+  /**
+   * Option/Alt + 撤单 after the Basic workflow: cancels this symbol's conditional orders that carry a quantity
+   * and keeps closePosition ones (the user's decision, 2026-12-20). Clicks Binance's own row control, observed
+   * to cancel without a dialog; any dialog is left to the user. Stops at the first unconfirmed step.
+   */
+  async function runCancelCurrentSymbolConditionalOrders(symbol) {
+    const stop = (statusText, status = 'conditional_failed') => ({ ok: false, status, message: statusText });
+    const { cancellable, keptCount } = readCancellableConditionalOrders(
+      await fetchUsdtRebalanceBapi('/bapi/futures/v1/private/future/order/open-algo-order', {
+        method: 'POST', body: { algoType: 'CONDITIONAL' }, label: 'Conditional orders', timeoutMs: ACCOUNT_READ_TIMEOUT_MS,
+      }),
+      symbol,
+    );
+    if (!cancellable.length) return { ok: true, status: 'no_conditional', cancelledCount: 0, keptCount };
+    if (!isCurrentObservedSymbol(symbol)) {
+      return stop(localizedText('读取条件委托时交易对已变化', 'Symbol changed while reading conditional orders'));
+    }
+
+    cancelCurrentSymbolOpenOrdersBlocksLadderActions = true;
+    scheduleRenderPanel();
+    const previousAccountOrdersTabIdentity = getAccountOrdersTabIdentity(findSelectedAccountOrdersTab());
+    let previousSubTabIdentity = null;
+    let symbolFilterOriginalChecked = null;
+    const batch = createConditionalCancelBatch(cancellable.map(order => order.algoId));
+    let unresolvedClick = false;
+    const confirmedAlgoIds = [];
+    activeConditionalCancelBatch = batch;
+    try {
+      if (!await activateOpenOrdersTab()) return stop(localizedText('未能打开当前委托', 'Could not open Open Orders'));
+      let scope = await waitForActiveOpenOrdersScope();
+      if (!scope) return stop(localizedText('未找到当前委托面板', 'Open Orders panel not found'));
+      const subTab = await activateOpenOrdersConditionalSubTab(scope);
+      previousSubTabIdentity = subTab.previousSubTabIdentity;
+      if (!subTab.ready) return stop(localizedText('未找到当前委托条件委托', 'Conditional Open Orders tab not found'));
+      scope = await waitForActiveOpenOrdersScope();
+      const symbolFilter = scope ? await ensureOpenOrdersLimitedToCurrentSymbol(scope, symbol) : { ok: false, originalChecked: null };
+      symbolFilterOriginalChecked = symbolFilter.originalChecked;
+      if (!symbolFilter.ok) return stop(localizedText('未确认仅显示当前交易对挂单', 'Could not confirm that only this symbol is shown'));
+
+      const listed = await waitForAccountOrdersState(() => (
+        hasConditionalCancelScope(symbol) && readConditionalQuantityRows(symbol).length === cancellable.length
+      ), 2200);
+      if (!listed) {
+        return stop(localizedText(
+          '条件委托列表与接口数据不一致，已停止撤单',
+          'The Conditional list does not match Binance\'s data; cancellation stopped',
+        ));
+      }
+
+      for (let index = 0; index < cancellable.length; index += 1) {
+        if (!hasConditionalCancelScope(symbol) || batch.interference) {
+          return stop(localizedText(
+            `条件委托撤单期间页面范围或请求已变化，已停止${batch.interference ? `（${batch.interference}）` : ''}`,
+            `Conditional cancellation stopped: the page scope or its requests changed${batch.interference ? ` (${batch.interference})` : ''}`,
+          ));
+        }
+        const rows = readConditionalQuantityRows(symbol);
+        const target = rows.length ? findOpenOrderRowCancelButton(rows[0]) : null;
+        if (!target) {
+          return stop(localizedText('未找到条件委托的撤销按钮，已停止', 'A Conditional row\'s cancel control was not found; stopped'));
+        }
+        const ticket = batch.expectClick();
+        unresolvedClick = true;
+        let dialogShown = false;
+        if (!clickDomTarget(target)) {
+          batch.endClick();
+          unresolvedClick = false;
+          return stop(localizedText('条件委托撤销按钮点击失败，已停止', 'Clicking a Conditional row\'s cancel control failed; stopped'));
+        }
+        await waitForNativeCancelDispatch(ticket, () => {
+          dialogShown = true;
+          setLadderStatus(localizedText('条件委托撤单确认弹窗已打开', 'Conditional cancellation dialog opened'));
+        }, null);
+        batch.endClick();
+        if (!ticket.hasStarted && dialogShown) {
+          // The user closed a dialog without confirming; nothing was sent, and nothing changed on Binance's side.
+          return stop(localizedText('条件委托撤单弹窗已关闭，未撤单，已停止', 'The conditional cancellation dialog closed without cancelling; stopped'));
+        }
+        if (!ticket.hasStarted) {
+          reportDependencyBreak('conditional-cancel')({
+            reason: 'no-request',
+            detail: `A Conditional row's ${BINANCE_PAGE_TEXT.accountOrders.rowCancel[0]} click sent no fetch to ${CONDITIONAL_CANCEL_PATH}`,
+          });
+          return stop(localizedText('条件委托撤销点击后未发出撤单请求，已停止', 'A Conditional cancel click sent no request; stopped'));
+        }
+        unresolvedClick = false;
+        const outcome = await ticket.started;
+        if (!outcome.admitted) {
+          return stop(localizedText(
+            `条件委托撤单请求不在可撤范围内，已停止（${outcome.reason}）`,
+            `A Conditional cancel request was outside the allowed orders; stopped (${outcome.reason})`,
+          ));
+        }
+        let timer;
+        const response = await Promise.race([
+          outcome.receipt,
+          new Promise(resolve => { timer = setTimeout(() => resolve(null), LADDER_SUBMIT_RESPONSE_TIMEOUT_MS); }),
+        ]).finally(() => clearTimeout(timer));
+        if (!response || !isConditionalCancelConfirmed(response.status, response.payload, outcome.algoId)) {
+          const detail = response === null ? 'response timeout'
+            : response.error ? response.error
+              : `HTTP ${response.status} code ${response.payload?.code} ${response.payload?.message ?? response.payload?.data?.msg ?? ''}`.trim();
+          return stop(localizedText(`条件委托撤单未确认，已停止（${detail}）`, `A Conditional cancellation was not confirmed; stopped (${detail})`));
+        }
+        confirmedAlgoIds.push(outcome.algoId);
+        const remaining = cancellable.length - confirmedAlgoIds.length;
+        setLadderStatus(localizedText(
+          `正在撤条件委托 ${confirmedAlgoIds.length}/${cancellable.length}`,
+          `Cancelling conditional orders ${confirmedAlgoIds.length}/${cancellable.length}`,
+        ));
+        const rowLeft = await waitForAccountOrdersState(() => (
+          hasConditionalCancelScope(symbol) && readConditionalQuantityRows(symbol).length <= remaining ? true : null
+        ), 2200);
+        if (!rowLeft) {
+          return stop(localizedText('已撤条件委托仍在列表中，已停止', 'A cancelled conditional order is still listed; stopped'));
+        }
+      }
+
+      // Binance's own list is the authority for what is still open.
+      let listedAfter = null;
+      const deadline = Date.now() + 3000;
+      while (true) {
+        const payload = await fetchUsdtRebalanceBapi('/bapi/futures/v1/private/future/order/open-algo-order', {
+          method: 'POST', body: { algoType: 'CONDITIONAL' }, label: 'Conditional orders', timeoutMs: ACCOUNT_READ_TIMEOUT_MS,
+        });
+        const open = new Set(readCancellableConditionalOrders(payload, symbol).cancellable.map(order => order.algoId));
+        listedAfter = confirmedAlgoIds.filter(algoId => open.has(algoId));
+        if (!listedAfter.length || Date.now() >= deadline) break;
+        await delay(500);
+      }
+      if (listedAfter.length) {
+        return stop(localizedText(
+          `已撤条件委托仍在接口列表中：${listedAfter.join(', ')}`,
+          `Cancelled conditional orders are still listed by Binance: ${listedAfter.join(', ')}`,
+        ));
+      }
+      return { ok: true, status: 'conditional_cleared', cancelledCount: confirmedAlgoIds.length, keptCount };
+    } catch (error) {
+      // Only the designed stop of an unreadable row becomes a status; anything else is a fault.
+      if (error?.statusText) return stop(error.statusText);
+      throw error;
+    } finally {
+      // A refused request may be retried by the page, like a blocked order body; keep refusing for a while.
+      if (unresolvedClick || batch.guard.refusals.length) {
+        batch.expiresAt = Date.now() + BLOCKED_ORDER_RETENTION_MS;
+      } else if (activeConditionalCancelBatch === batch) {
+        activeConditionalCancelBatch = null;
+      }
+      if (isCurrentObservedSymbol(symbol)) {
+        let restored = true;
+        const scope = await waitForActiveOpenOrdersScope();
+        let conditionalStillSelected = Boolean(scope) && isOpenOrdersConditionalSubTabSelected(scope);
+        if (scope && symbolFilterOriginalChecked === false) {
+          restored = await restoreOpenOrdersSymbolFilter(scope, symbolFilterOriginalChecked, symbol);
+        }
+        const scopeAfterFilterRestore = getActiveOpenOrdersScope();
+        conditionalStillSelected = conditionalStillSelected && Boolean(scopeAfterFilterRestore)
+          && isOpenOrdersConditionalSubTabSelected(scopeAfterFilterRestore);
+        if (previousSubTabIdentity && conditionalStillSelected) {
+          restored = (await restoreOpenOrdersSubTab(previousSubTabIdentity, symbol)) && restored;
+        }
+        restored = (await restoreAccountOrdersTab(previousAccountOrdersTabIdentity, symbol)) && restored;
+        if (!restored) {
+          err('Option 撤条件委托后未能恢复当前委托的页面状态');
+        }
+      }
+    }
+  }
+
   async function cancelCurrentSymbolOpenOrders(options = null) {
     // The cancellation stays scoped to the contract clicked under, which the later lock grant re-checks.
     const symbol = getCurrentSymbol();
@@ -7794,19 +8097,60 @@ const hasCancellationAccountStream = installOrderSoundScope(
     return runCancelTask(symbol, options);
   }
 
+  /**
+   * Basic first, then, for Option/Alt, the quantity conditional orders. The result keeps the Basic status, which
+   * a paused ladder reads to release its makers; a conditional failure makes it not ok with its own message.
+   */
+  async function runCancelCurrentSymbolOrders(symbol, request) {
+    const basic = await runCancelCurrentSymbolOpenOrders(symbol, request);
+    if (!request.includeConditional || !['cleared', 'no_orders'].includes(basic.status)) return basic;
+    let conditional;
+    try {
+      conditional = await runCancelCurrentSymbolConditionalOrders(symbol);
+    } catch (error) {
+      // The Basic result is already final, and a paused ladder needs it, so the conditional fault is reported
+      // here instead of replacing it; the details stay in DevTools.
+      err('Option 撤条件委托失败:', error);
+      const reason = error?.name === 'AbortError' ? 'Binance 请求超时' : (error?.message || String(error));
+      conditional = {
+        ok: false,
+        message: combineLocalizedText([
+          localizedText('撤条件委托失败', 'Conditional cancellation failed'), localizeKnownUiStatus(reason),
+        ], '：'),
+      };
+    }
+    if (!conditional.ok) {
+      setLadderStatus(conditional.message);
+      return { ...basic, ok: false, message: conditional.message, conditional };
+    }
+    if (conditional.cancelledCount === 0 && basic.status === 'no_orders') return { ...basic, conditional };
+    const parts = [localizedText('撤单已完成', 'Cancellation completed')];
+    if (conditional.cancelledCount) {
+      parts.push(localizedText(
+        `条件委托已撤 ${conditional.cancelledCount} 笔`, `${conditional.cancelledCount} conditional cancelled`,
+      ));
+    }
+    if (conditional.keptCount) {
+      parts.push(localizedText(`保留全部平仓 ${conditional.keptCount} 笔`, `${conditional.keptCount} close-position kept`));
+    }
+    setLadderStatus(combineLocalizedText(parts, ' · '));
+    return { ...basic, conditional };
+  }
+
   async function runCancelTask(symbol, options) {
     clearCancelNoOrdersFeedback();
     cancelCurrentSymbolOpenOrdersBlocksLadderActions = false;
     invalidateUsdtRebalanceEligibility();
+    const request = { ...options, includeConditional: options?.includeConditional === true };
     const submissions = waitForLadderSubmissionsInFlight();
     const task = submissions
-      ? submissions.then(() => runCancelCurrentSymbolOpenOrders(symbol, options))
-      : runCancelCurrentSymbolOpenOrders(symbol, options);
+      ? submissions.then(() => runCancelCurrentSymbolOrders(symbol, request))
+      : runCancelCurrentSymbolOrders(symbol, request);
     cancelCurrentSymbolOpenOrdersTask = task;
     scheduleRenderPanel();
     try {
       const result = await task;
-      if (result?.status === 'no_orders') showCancelNoOrdersFeedback();
+      if (result?.status === 'no_orders' && result.ok && !result.conditional?.cancelledCount) showCancelNoOrdersFeedback();
       return result;
     } finally {
       if (cancelCurrentSymbolOpenOrdersTask === task) {
@@ -10011,7 +10355,7 @@ const hasCancellationAccountStream = installOrderSoundScope(
         `<div id="${ORDERBOOK_PRECISION_RECOMMENDATION_ID}" data-panel-group="precision"></div>`,
         '<div style="display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:4px;margin-top:12px;">',
         ...controlSections.actionButtons,
-        `<button type="button" data-ladder-cancel-symbol="true" style="min-width:0;height:${LADDER_CONTROL_BUTTON_HEIGHT}px;border:1px solid ${CONTROL_BORDER_COLOR};border-radius:6px;font-size:${LADDER_CONTROL_BUTTON_FONT_SIZE}px;line-height:${LADDER_CONTROL_BUTTON_HEIGHT - 2}px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;${NEUTRAL_CONTROL_STYLE}">${ui(PANEL_COPY.action.cancel)}</button>`,
+        `<button type="button" data-ladder-cancel-symbol="true" title="${ui(PANEL_COPY.tooltip.cancelConditional)}" style="min-width:0;height:${LADDER_CONTROL_BUTTON_HEIGHT}px;border:1px solid ${CONTROL_BORDER_COLOR};border-radius:6px;font-size:${LADDER_CONTROL_BUTTON_FONT_SIZE}px;line-height:${LADDER_CONTROL_BUTTON_HEIGHT - 2}px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;${NEUTRAL_CONTROL_STYLE}">${ui(PANEL_COPY.action.cancel)}</button>`,
         '</div>',
       ].join('');
       if (ladderPanelBodySignature !== bodyHtml) {
@@ -10569,7 +10913,8 @@ const hasCancellationAccountStream = installOrderSoundScope(
       const cancelSymbolBtn = target.closest('[data-ladder-cancel-symbol]');
       if (cancelSymbolBtn) {
         if (cancelSymbolBtn.disabled || cancelSymbolBtn.getAttribute('aria-disabled') === 'true') return;
-        cancelCurrentSymbolOpenOrders({ autoConfirm: event.isTrusted });
+        // A conditional cancel has no dialog, so only a real Option/Alt click may ask for it.
+        cancelCurrentSymbolOpenOrders({ autoConfirm: event.isTrusted, includeConditional: event.altKey && event.isTrusted });
         return;
       }
       const rebalanceBtn = target.closest('[data-usdt-rebalance]');

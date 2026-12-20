@@ -177,7 +177,7 @@ maps generated artifacts back to their source. The denominator and target live
 in `scripts/test-coverage/config.mjs`.
 
 The default complete run enforces **90% across all production sources** and
-**90% for each of the seven critical modules**. The temporary 66.5% migration
+**90% for each of the eight critical modules**. The temporary 66.5% migration
 floor is no longer active. The executable threshold and file list live in
 [`branch-policy.json`](../scripts/test-coverage/branch-policy.json).
 

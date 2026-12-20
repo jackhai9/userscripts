@@ -103,6 +103,8 @@ export const BINANCE_PAGE_TEXT = Object.freeze({
     ]),
     hideOtherSymbols: freezeLabels(['隐藏其他合约', 'Hide Other Symbols']),
     rowCancel: freezeLabels(['撤销挂单', 'Cancel Order']),
+    /** A Conditional row's quantity cell for a closePosition order; zh observed 2026-12-20, en assumed. */
+    closePositionQuantity: freezeLabels(['全部平仓', 'Close Position']),
     perpetual: freezeLabels(['永续', 'Perp']),
   }),
 });

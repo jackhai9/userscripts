@@ -637,13 +637,29 @@ export function renderBinanceFuturesFixture(scenario) {
         const allOrders = visibleOrders();
         const orders = loadedOrderCount === null ? allOrders : allOrders.slice(0, loadedOrderCount);
         if (!orders.length) return '<div data-empty-orders>暂无当前委托。</div>';
-        return orders.map((item) => '<div class="open-order-row" data-order-id="' + item.id + '">' +
+        return orders.map((item) => item.kind === 'conditional' ? renderConditionalRow(item) : '<div class="open-order-row" data-order-id="' + item.id + '">' +
           '<span>2026-09-12 10:27:51</span>' +
           '<span>' + item.symbol + ' 永续</span> <span>限价</span> <span>' + item.side + '</span> ' +
           '<span>' + item.price + '</span> <span>' + item.quantity + '</span> ' +
           '<span>0</span> <span>只做Maker</span> <span>--</span> <span>--</span> <span>--</span>' +
           '<span><svg aria-label="撤销挂单" width="16" height="16" viewBox="0 0 16 16"><path d="M4 4L12 12M4 12L12 4" stroke="currentColor"/></svg></span>' +
           '</div>').join('');
+      }
+
+      /**
+       * Binance's Conditional row as seen on RESOLVUSDT (2026-12-20): 13 cells, the quantity cell reads
+       * 全部平仓 for a closePosition order, and the actions cell holds 修改订单 and 撤销挂单.
+       */
+      function renderConditionalRow(item) {
+        const quantityText = item.quantityText ?? (item.closePosition ? '全部平仓' : item.quantity + ' ' + item.symbol.replace(/USDT$/, ''));
+        const icon = (label) => '<span><svg aria-label="' + label + '" width="16" height="16" viewBox="0 0 16 16"><path d="M4 4L12 12M4 12L12 4" stroke="currentColor"/></svg></span>';
+        return '<div class="open-order-row" data-order-id="' + item.id + '" data-conditional-row>' +
+          '<span>2026-09-12 10:27:51</span>' +
+          '<span>' + item.symbol + ' 永续</span> <span>市价止损</span> <span>' + item.side + '</span> ' +
+          '<span>市价</span> <span>' + quantityText + '</span> ' +
+          '<span>--</span> <span>是</span> <span>否</span> <span>最新价格 &gt;= ' + item.price + '</span> <span>--</span> <span>--</span>' +
+          '<span>' + icon('修改订单') + icon('撤销挂单') + '</span>' +
+          '</div>';
       }
 
       function renderAccountWidget() {
@@ -849,6 +865,14 @@ export function renderBinanceFuturesFixture(scenario) {
         content.querySelectorAll('.open-order-row').forEach((row) => {
           row.querySelector('svg[aria-label="撤销挂单"]').addEventListener('click', () => {
             const orderId = row.dataset.orderId;
+            if (row.hasAttribute('data-conditional-row')) {
+              // 'unchanged' models a click that sends nothing; Conditional rows never opened a dialog live.
+              const conditionalMode = scenario.host.rowCancelModesById[orderId] ?? 'clear';
+              if (conditionalMode === 'dialog') throw new Error('Conditional rows have no observed cancellation dialog');
+              if (conditionalMode === 'clear') requestConditionalRowCancellation(orderId);
+              else record('conditional-row-cancel-requested', { orderId, sent: false });
+              return;
+            }
             record('row-cancel-requested', { orderId });
             const mode = scenario.host.rowCancelModesById[orderId] ?? scenario.host.rowCancelMode;
             if (mode === 'unchanged') return;
@@ -879,6 +903,27 @@ export function renderBinanceFuturesFixture(scenario) {
             if (scenario.host.openableQuantityUpdatesOnReceipt) releaseOpenableQuantity();
             clearNativeOrder(id);
           }
+        });
+      }
+
+      /** Binance's row control posts the list's own row model, which starts as observed on 2026-12-20. */
+      function requestConditionalRowCancellation(id) {
+        const order = state.orders.find(item => item.id === id);
+        record('conditional-row-cancel-requested', { orderId: id });
+        fetch('/bapi/futures/v1/private/future/order/cancel-algoOrder', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            algoId: order.algoId, clientAlgoId: 'web_algo_coin_' + order.algoId, algoType: 'CONDITIONAL',
+            orderType: 'STOP_MARKET', symbol: order.symbol, side: 'BUY', positionSide: 'SHORT',
+            quantity: order.closePosition ? '0' : order.quantity, algoStatus: 'NEW', triggerPrice: order.price,
+          }),
+        }).then(async response => {
+          const payload = await response.json();
+          record('conditional-row-cancel-response', { orderId: id, httpStatus: response.status, payload });
+          if (response.status === 200 && payload.success === true && payload.data?.algoId === order.algoId) clearNativeOrder(id);
+        }, error => {
+          record('conditional-row-cancel-failed', { orderId: id, message: error.message });
         });
       }
 
