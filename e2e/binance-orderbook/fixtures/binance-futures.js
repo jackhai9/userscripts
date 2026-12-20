@@ -31,7 +31,11 @@ export function renderBinanceFuturesFixture(scenario) {
     .order-type-tabs, .available-balance, .order-entry { min-height: 38px; padding-top: 8px; }
     .order-entry button { width: 48%; height: 36px; }
     /* Binance underlines the active order type tab with a 16px --color-BtnBg bar in its ::after, shown by opacity (rules read 2026-12-19). */
-    .order-type-tabs .bn-tab { position: relative; display: inline-block; margin-right: 12px; }
+    /* Live order type row (2026-12-20): a scrolling flex list with 16px gaps beside a 24px info icon, tabs as wide as their 14px text, the slot with a 14px arrow. */
+    .order-type-tabs .bn-tab-list { display: flex; gap: 16px; margin-right: 24px; overflow-x: auto; }
+    .order-type-tabs .bn-tab { position: relative; display: flex; flex: none; min-width: 0; padding: 0; border: 0; font-size: 14px; line-height: 30px; white-space: nowrap; }
+    .order-type-tabs .bn-select-field { display: flex; align-items: center; }
+    .order-type-tabs .bn-select-field::after { content: ''; flex: none; width: 14px; height: 14px; }
     .bn-tab__default::after { content: ''; opacity: 0; background-image: linear-gradient(to right, transparent calc(50% - 8px), var(--color-BtnBg) calc(50% - 8px), var(--color-BtnBg) calc(50% + 8px), transparent calc(50% + 8px)); width: 16px; height: 3px; margin: 0 auto; position: absolute; left: 0; right: 0; bottom: -3px; }
     .bn-tab__default.active::after { opacity: 1; }
     #futuresOrderbook { width: 300px; min-height: 300px; }
