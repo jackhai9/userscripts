@@ -121,6 +121,7 @@ export function createCancelScenario(overrides = {}) {
       hiddenMarkTicker: false,
       // The first this many conditional order reads answer HTTP 503, like reads that time out on a slow load.
       conditionalOrderReadFailures: 0,
+      heldConditionalOrderReads: 0,
       ...overrides.host,
     },
   };

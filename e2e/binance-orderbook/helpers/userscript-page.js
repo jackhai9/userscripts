@@ -67,6 +67,7 @@ export async function openUserscriptScenario(page, scenario, {
   evidenceByPage.set(page, { scenario, userscript, errors });
   let placeOrderRequestCount = 0;
   let conditionalOrderReadCount = 0;
+  const heldConditionalOrderReads = [];
   let documentLoadCount = 0;
   const pendingSubmitResponses = new Map();
   const pendingCancelResponses = new Map();
@@ -139,6 +140,11 @@ export async function openUserscriptScenario(page, scenario, {
       if (conditionalOrderReadCount <= scenario.host.conditionalOrderReadFailures) {
         await route.fulfill({ status: 503, contentType: 'application/json', body: '{}' });
         return;
+      }
+      if (conditionalOrderReadCount <= scenario.host.heldConditionalOrderReads) {
+        const release = Promise.withResolvers();
+        heldConditionalOrderReads.push(release);
+        await release.promise;
       }
       // Binance's open conditional orders, in the fields observed on 2026-12-19; a fixture order's price is its trigger.
       const { orders } = await page.evaluate(() => window.__BINANCE_FIXTURE__.snapshot());
@@ -247,6 +253,12 @@ export async function openUserscriptScenario(page, scenario, {
     },
     pendingSubmitSequences: () => [...pendingSubmitResponses.keys()],
     conditionalOrderReads: () => conditionalOrderReadCount,
+    /** Answers the oldest conditional order read held by `host.heldConditionalOrderReads`. */
+    releaseConditionalOrderRead() {
+      const pending = heldConditionalOrderReads.shift();
+      if (!pending) throw new Error('No held conditional order read');
+      pending.resolve();
+    },
     documentLoads: () => documentLoadCount,
     publishTerminalUpdate: stream?.publish,
     pendingCancelOrderIds: () => [...pendingCancelResponses.keys()],

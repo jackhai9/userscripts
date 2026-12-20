@@ -413,9 +413,10 @@ so prices keep their alignment:
 - A read that gets no answer (timeout, network error, HTTP error) shows no conditional
   dots and is repeated after 10, 20 and 40 s, then every 60 s until one succeeds, only
   while the page is visible (2.7.327). The first account reads of a page load regularly
-  hit the 5 s timeout while Binance's own load held the network (both Macs, 2026-12-18
+  hit the then 5 s timeout while Binance's own load held the network (both Macs, 2026-12-18
   to 2026-12-20); NVDAUSDT then showed no conditional dots after a reload until the
-  Open Orders count changed.
+  Open Orders count changed. The read waits up to 15 s since 2.7.328 (see
+  [Account read timeouts](#account-read-timeouts)).
 
 Strategy27/29/31 transient annotations use the shared SVG overlay and never
 enter the native drawing/save pipeline. Native order lines and manual drawings
@@ -717,8 +718,19 @@ response reports `success=false`, its parsed code is `90802022`, and no successf
 or additional response was captured. Toast text alone never authorizes recovery.
 The first rejection establishes an authoritative same-symbol, same-side position
 quantity baseline. Recovery waits the existing three-second readiness cooldown
-and reads that quantity again. Confirmed flat ends normally; an increased
-position stops the round. A strict decrease permits rebuilding without cancelling.
+and reads that quantity again. Confirmed flat ends normally. A strict decrease
+permits rebuilding without cancelling.
+
+A quantity above every quantity the round has read is closed too, as the next
+ordinary round would close it (2.7.328). Reduce-only orders cannot open a
+position, so such growth comes from the user's own opening orders filling. It
+rebuilds the plan with the larger quantity without cancelling, logs
+`只减仓恢复期间持仓增加 <from> → <to>`, and grants one more replacement at that
+quantity. A read that only returns to an earlier, higher level is not growth,
+so alternating position reads still end in the no-progress stop below. Until
+2.7.327 any increase stopped the round: on 2026-12-20 a RESOLVUSDT continuous
+close-short stopped at round 104/105 with `目标方向持仓增加` while the price
+rose through the user's open-short ladder.
 
 An unchanged quantity permits one confirmed replacement through the existing
 current-symbol, same-close-direction Basic-order workflow. Before selecting
@@ -730,7 +742,7 @@ automatic level reduction apply to this fresh plan. Rejection after that
 replacement triggers another cooldown and position read, not another immediate
 replacement. If the position still has not decreased, recovery ends with the
 native error and a no-progress explanation. Further replacements require a strict
-decrease in authoritative position quantity. Submissions and cancellations do not
+decrease in authoritative position quantity or growth above its highest read. Submissions and cancellations do not
 count as position progress. The guard lasts for the whole active round.
 
 Planning for cancellation does not reset submission progress. Initialize the
@@ -1578,6 +1590,25 @@ Precision jobs and the existing tick-size observer handle only this named contra
 Closed-dropdown precision interaction, Tampermonkey source activation, live test
 scope, and state-based browser evidence are specified in
 `docs/binance-orderbook-trade-ui-automation.md`.
+
+### Account read timeouts
+
+Every private request names its own timeout; none has a default.
+
+- Reads that trading depends on wait up to 15 s (`ACCOUNT_READ_TIMEOUT_MS`,
+  2.7.328): the per-symbol position reads (close confirmation, continuous close
+  readiness, reduce-only recovery, the automatic leverage reset) and the
+  conditional trigger read for the order book dots. On 2026-12-20 Binance's own
+  reads took 12 to 15 s on a slow network, and the former 5 s let them fail in
+  series; a position read failing inside reduce-only recovery ends the round.
+- Account rebalance requests keep 5 s (`USDT_REBALANCE_REQUEST_TIMEOUT_MS`):
+  balances, account identity, the all-symbol position and order reads and the
+  transfer itself. The rebalance holds the exclusive account lock, which refuses
+  every trading click meanwhile, and a read that succeeds slowly would carry the
+  rebalance on to a transfer whose own timeout leaves its result unknown. A slow
+  network therefore stops a rebalance before it transfers.
+- The post-transfer balance confirmation window is a separate 5 s
+  (`USDT_REBALANCE_BALANCE_CONFIRM_MS`), and leverage changes keep 5 s.
 
 ## Native Transfer Dialog Assistant
 
