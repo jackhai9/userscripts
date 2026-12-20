@@ -142,6 +142,7 @@ export function renderBinanceFuturesFixture(scenario) {
         openOrdersSubTab: scenario.ui.openOrdersSubTab,
         hideOtherSymbols: scenario.ui.hideOtherSymbols,
         showOrders: scenario.ui.showOrders,
+        signedOut: scenario.ui.signedOut,
         tradeMode: scenario.ui.tradeMode,
         orderbookPrecision: scenario.ui.orderbookPrecision,
         leverage: scenario.ui.leverage,
@@ -285,6 +286,7 @@ export function renderBinanceFuturesFixture(scenario) {
       }
 
       function renderOrderTypeTabs() {
+        if (state.signedOut) return;
         const tabs = document.querySelector('.order-type-tabs');
         if (scenario.host.orderTypeMenu) {
           renderOrderTypeMenuTabs(tabs);
@@ -383,6 +385,7 @@ export function renderBinanceFuturesFixture(scenario) {
       }
 
       function renderTradeMode() {
+        if (state.signedOut) return;
         closeConditionalSelect();
         const direction = document.querySelector('#position-direction');
         direction.innerHTML =
@@ -1190,6 +1193,15 @@ export function renderBinanceFuturesFixture(scenario) {
           }
           record('native-orders-updated', { count: state.orders.length });
         },
+        /** Binance re-renders the header signed in, as after a late auth answer. */
+        signIn() {
+          if (!state.signedOut) throw new Error('The fixture page is already signed in');
+          state.signedOut = false;
+          signInPrompt.replaceWith(tradeModeRow);
+          renderOrderTypeTabs();
+          renderTradeMode();
+          record('signed-in', {});
+        },
         switchSymbol(symbol) {
           if (typeof symbol !== 'string' || !symbol) throw new Error('A symbol is required');
           scenario.currentSymbol = symbol;
@@ -1219,6 +1231,12 @@ export function renderBinanceFuturesFixture(scenario) {
       document.querySelector('.tick-content').textContent = state.orderbookPrecision;
       document.querySelector('.quick-controls button:nth-child(2)').textContent = state.leverage + 'x';
       precisionControl = bindPrecisionControl(document.querySelector('#futuresOrderbook .orderbook-tickSize'));
+      // A signed-out render (live 2026-12-19/20) has sign-in links where the mode and order-type rows are.
+      const tradeModeRow = document.querySelector('.trade-mode-row');
+      const signInPrompt = document.createElement('div');
+      signInPrompt.className = 'sign-in-prompt';
+      signInPrompt.innerHTML = '<a href="/zh-CN/login">登录</a> 或 <a href="/zh-CN/register">注册</a>';
+      if (state.signedOut) tradeModeRow.replaceWith(signInPrompt);
       renderOrderTypeTabs();
       renderTradeMode();
       renderAccountWidget();

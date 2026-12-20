@@ -81,6 +81,29 @@ the end of the ladder title, and the formula row cut both of its texts 1px short
 preview on Intel the same day). Not addressed: on that 875pt-high window the order form still scrolls inside its
 626px box, which it does without the panel too.
 
+### Signed-out render recovery
+
+After a slow load Binance can render a futures page signed out although the session is
+valid. On 2026-12-20 NVDAUSDT took 65 s to load, Binance's own `authcenter/auth` answered
+200 only after 37 s, and the page kept showing sign-in links and no `#position-direction`
+until a manual reload; the session cookies were present (also NVDAUSDT and XPINUSDT on
+2026-12-19). Since 2.7.327 a visible trading page reloads itself once when, for 20 s
+(`SIGNED_OUT_RENDER_GRACE_MS`, checked on each 5 s route sync), it has no
+`#position-direction`, shows a visible `a`/`button` whose whole text is a
+`BINANCE_PAGE_TEXT.signIn` label (zh-CN `登录` observed; en `Log In` assumed), holds a
+`cr00` cookie, and runs no ladder, single order, cancellation or rebalance task.
+
+- The reload time goes to `sessionStorage['jh-signed-out-reload-at']` (read back before
+  reloading) and is removed only when the page renders signed in again. A page still
+  signed out after its reload stays as it is and logs that once, so a real logout that
+  left `cr00` behind costs one reload, not a loop. The next load logs the earlier reload.
+- The timer restarts on page hiding and off the trading route. A hidden tab never reloads.
+- One-way mode has no `#position-direction` either, but no sign-in link, so it never
+  triggers. If Binance renames the sign-in link, recovery silently stops triggering: the
+  panel, which would carry a dependency alert, is parked on a signed-out page.
+- If the network is still slow, the reloaded page can render signed out again and is
+  then left to the user.
+
 ### FlexLayout order form height
 
 On the FlexLayout page the order form sits outside FlexLayout in a sidebar box
@@ -384,9 +407,15 @@ so prices keep their alignment:
   `P` holds `(P − step, P]`, a bid row `[P, P + step)`. Without a readable precision
   no conditional dot is drawn.
 - The list is read after the request headers become ready, when the Open Orders count
-  changes (debounced 500 ms) and on a symbol change. It is not polled, so a trigger
-  edited in place keeps its old level until the count next changes. A row observer
-  re-marks levels on each order book render only while the symbol has a trigger.
+  changes (debounced 500 ms) and on a symbol change. A successful read is not polled, so
+  a trigger edited in place keeps its old level until the count next changes. A row
+  observer re-marks levels on each order book render only while the symbol has a trigger.
+- A read that gets no answer (timeout, network error, HTTP error) shows no conditional
+  dots and is repeated after 10, 20 and 40 s, then every 60 s until one succeeds, only
+  while the page is visible (2.7.327). The first account reads of a page load regularly
+  hit the 5 s timeout while Binance's own load held the network (both Macs, 2026-12-18
+  to 2026-12-20); NVDAUSDT then showed no conditional dots after a reload until the
+  Open Orders count changed.
 
 Strategy27/29/31 transient annotations use the shared SVG overlay and never
 enter the native drawing/save pipeline. Native order lines and manual drawings

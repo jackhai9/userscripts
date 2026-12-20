@@ -18,6 +18,11 @@ export const BINANCE_PAGE_TEXT = Object.freeze({
   markPrice: freezeLabels(['标记价格', 'Mark']),
   submitBusy: freezeLabels(['提交中', 'Placing', 'Loading']),
   /**
+   * Exact text of the sign-in links and buttons on a futures page rendered signed out (zh-CN observed on
+   * 2026-12-19 and 2026-12-20; the English label is assumed from Binance's header).
+   */
+  signIn: freezeLabels(['登录', 'Log In']),
+  /**
    * The transfer icon beside the order form's available balance has only this `aria-label` (zh-CN observed on
    * 2026-12-19; the English label is assumed from the order form's own "Transfer" button).
    */

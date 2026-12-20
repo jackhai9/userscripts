@@ -49,6 +49,8 @@ export function createCancelScenario(overrides = {}) {
       orderbookPrecision: '0.1',
       leverage: 2,
       openableQuantity: '10',
+      // true renders the page signed out: sign-in links instead of the mode and order-type rows.
+      signedOut: false,
       ...overrides.ui,
     },
     host: {
@@ -117,6 +119,8 @@ export function createCancelScenario(overrides = {}) {
       markLabel: '标记价格',
       duplicateMarkTicker: false,
       hiddenMarkTicker: false,
+      // The first this many conditional order reads answer HTTP 503, like reads that time out on a slow load.
+      conditionalOrderReadFailures: 0,
       ...overrides.host,
     },
   };

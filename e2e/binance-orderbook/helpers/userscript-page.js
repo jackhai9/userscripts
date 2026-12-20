@@ -5,6 +5,7 @@ import { createHash } from 'node:crypto';
 import { routeReplacementAccountStream } from './replacement-account-stream.js';
 import { renderBinanceFuturesFixture } from '../fixtures/binance-futures.js';
 import { FIXTURE_SESSION, sessionCookie } from '../fixtures/binance-session.js';
+import { checkpointBrowserCoverage } from '../../../scripts/test-coverage/collect-browser.mjs';
 
 const USERSCRIPT_PATH = fileURLToPath(
   new URL('../../../scripts/binance-orderbook-trade.user.js', import.meta.url),
@@ -53,6 +54,7 @@ export function readScenarioEvidence(page) {
 
 export async function openUserscriptScenario(page, scenario, {
   beforeOrderbook = '', afterOrderbook = '', afterNavigation, holdRowCancelResponses = false, replacementStream = false, holdTerminalUpdates = false,
+  session = true,
 } = {}) {
   const stream = replacementStream ? await routeReplacementAccountStream(page) : null;
   const errors = [];
@@ -64,6 +66,8 @@ export async function openUserscriptScenario(page, scenario, {
   };
   evidenceByPage.set(page, { scenario, userscript, errors });
   let placeOrderRequestCount = 0;
+  let conditionalOrderReadCount = 0;
+  let documentLoadCount = 0;
   const pendingSubmitResponses = new Map();
   const pendingCancelResponses = new Map();
   await page.route('https://www.binance.com/**', async (route) => {
@@ -131,6 +135,11 @@ export async function openUserscriptScenario(page, scenario, {
       return;
     }
     if (url.pathname === '/bapi/futures/v1/private/future/order/open-algo-order') {
+      conditionalOrderReadCount += 1;
+      if (conditionalOrderReadCount <= scenario.host.conditionalOrderReadFailures) {
+        await route.fulfill({ status: 503, contentType: 'application/json', body: '{}' });
+        return;
+      }
       // Binance's open conditional orders, in the fields observed on 2026-12-19; a fixture order's price is its trigger.
       const { orders } = await page.evaluate(() => window.__BINANCE_FIXTURE__.snapshot());
       await route.fulfill({
@@ -174,6 +183,13 @@ export async function openUserscriptScenario(page, scenario, {
       });
       return;
     }
+    if (route.request().isNavigationRequest() && route.request().frame() === page.mainFrame()) {
+      documentLoadCount += 1;
+      // A reload the page starts itself: keep the outgoing document's coverage, as reloadPageWithCoverage does.
+      if (documentLoadCount > 1 && process.env.USERSCRIPTS_BROWSER_COVERAGE_DIRECTORY) {
+        await checkpointBrowserCoverage(page, 'before-page-reload');
+      }
+    }
     await route.fulfill({
       status: 200,
       contentType: 'text/html',
@@ -197,12 +213,17 @@ export async function openUserscriptScenario(page, scenario, {
     });
   });
 
-  await page.context().addCookies([sessionCookie(FIXTURE_SESSION)]);
+  if (session) await page.context().addCookies([sessionCookie(FIXTURE_SESSION)]);
   await page.goto(`https://www.binance.com/zh-CN/futures/${scenario.currentSymbol}`);
   if (stream) await stream.connect();
   if (afterNavigation) await afterNavigation(page);
-  await page.locator('#jh-binance-close-qty-multiplier-panel').waitFor({ state: 'visible' });
-  await page.locator('#jh-binance-ladder-body').waitFor({ state: 'visible' });
+  if (scenario.ui.signedOut) {
+    // A signed-out page has no trade header, so the panel stays parked; wait for the script itself.
+    await page.waitForFunction(() => Boolean(window.__TM_CLOSE_LONG_DEBUG__));
+  } else {
+    await page.locator('#jh-binance-close-qty-multiplier-panel').waitFor({ state: 'visible' });
+    await page.locator('#jh-binance-ladder-body').waitFor({ state: 'visible' });
+  }
   await page.evaluate(() => new Promise((resolve) => {
     requestAnimationFrame(() => requestAnimationFrame(resolve));
   }));
@@ -225,6 +246,8 @@ export async function openUserscriptScenario(page, scenario, {
       await pending.delivered.promise;
     },
     pendingSubmitSequences: () => [...pendingSubmitResponses.keys()],
+    conditionalOrderReads: () => conditionalOrderReadCount,
+    documentLoads: () => documentLoadCount,
     publishTerminalUpdate: stream?.publish,
     pendingCancelOrderIds: () => [...pendingCancelResponses.keys()],
     releaseCancelResponse(orderId, receipt) {
