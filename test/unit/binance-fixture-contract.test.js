@@ -24,11 +24,17 @@ function openNativeHost(t, scenario) {
   const rowCancellation = Promise.withResolvers();
   const cancelRequests = [];
   const orderRequests = [];
+  const conditionalCancellation = Promise.withResolvers();
+  const conditionalCancelRequests = [];
   const dom = new JSDOM(renderBinanceFuturesFixture(scenario), {
     url: 'https://www.binance.com/zh-CN/futures/' + CURRENT_SYMBOL,
     runScripts: 'dangerously',
     beforeParse(window) {
       window.fetch = (path, init) => {
+        if (path === '/bapi/futures/v1/private/future/order/cancel-algoOrder') {
+          conditionalCancelRequests.push({ method: init.method, body: JSON.parse(init.body) });
+          return conditionalCancellation.promise;
+        }
         if (path === '/bapi/futures/v1/private/future/order/cancel-order') {
           cancelRequests.push({ path, method: init.method, body: JSON.parse(init.body) });
           return rowCancellation.promise;
@@ -50,6 +56,11 @@ function openNativeHost(t, scenario) {
   return {
     cancelRequests,
     orderRequests,
+    conditionalCancelRequests,
+    async respondToConditionalCancel(payload) {
+      conditionalCancellation.resolve(Response.json(payload));
+      await setImmediate();
+    },
     async respondToCancel(payload) {
       rowCancellation.resolve(Response.json(payload));
       await setImmediate();
@@ -626,6 +637,36 @@ for (const host of [
     assert.throws(construct, /Native row/);
   });
 }
+
+test('user sees Binance\'s Conditional rows and a row cancel that posts its algo ID and clears only on success', async (t) => {
+  // Given the Conditional sub-tab with a quantity order, a close-position order and a quantity order whose click sends nothing.
+  const host = openNativeHost(t, createCancelScenario({
+    orders: [
+      { id: 'cond-a', symbol: CURRENT_SYMBOL, kind: 'conditional', side: '平多', price: '70.0', quantity: '0.02', algoId: 101, closePosition: false },
+      { id: 'cond-tpsl', symbol: CURRENT_SYMBOL, kind: 'conditional', side: '平多', price: '60.0', quantity: '0.02', algoId: 103, closePosition: true },
+      { id: 'cond-silent', symbol: CURRENT_SYMBOL, kind: 'conditional', side: '平多', price: '75.0', quantity: '0.02', algoId: 104, closePosition: false },
+    ],
+    ui: { accountTab: 'openOrders', openOrdersSubTab: 'conditional' },
+    host: { rowCancelModesById: { 'cond-silent': 'unchanged' } },
+  }));
+  const row = id => host.document.querySelector('[data-order-id="' + id + '"]');
+  const cells = id => Array.from(row(id).children, cell => cell.textContent);
+  const clickCancel = id => row(id).querySelector('svg[aria-label="撤销挂单"]')
+    .dispatchEvent(new host.document.defaultView.MouseEvent('click', { bubbles: true }));
+  assert.equal(cells('cond-a').length, 13);
+  assert.equal(cells('cond-a')[5], '0.02 HYPE');
+  assert.equal(cells('cond-tpsl')[5], '全部平仓');
+
+  // When both quantity rows are clicked and Binance confirms the request that was sent.
+  clickCancel('cond-silent');
+  clickCancel('cond-a');
+  await host.respondToConditionalCancel({ code: '000000', success: true, data: { algoId: 101, code: '200', msg: 'success' } });
+  t.mock.timers.tick(0);
+
+  // Then one request names algo 101, and only that row is gone.
+  assert.deepEqual(host.conditionalCancelRequests.map(({ method, body }) => [method, body.algoId, body.symbol]), [['POST', 101, CURRENT_SYMBOL]]);
+  assert.deepEqual(host.fixture.snapshot().orders.map(({ id }) => id), ['cond-tpsl', 'cond-silent']);
+});
 
 test('user receives native account count publications without losing the observed tab identities', (t) => {
   // Given the account has no positions or orders and the close form has zero available quantities.

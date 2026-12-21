@@ -143,6 +143,10 @@ export const PANEL_COPY = Object.freeze({
       'Option/Alt + 单击：连续交易',
       'Option/Alt + click: continuous trading',
     ),
+    cancelConditional: localizedText(
+      'Option/Alt + 单击：同时撤带数量的条件委托（保留全部平仓）',
+      'Option/Alt + click: also cancel conditional orders with a quantity (close-position orders stay)',
+    ),
   }),
 });
 
@@ -195,6 +199,16 @@ const DEPENDENCY_AREAS = Object.freeze({
     reasons: Object.freeze({
       'dialog-not-observed': localizedText('未观察到符合约定的弹窗', 'expected dialog not observed'),
       'dialog-structure': localizedText('弹窗操作结构不符', 'dialog action structure mismatch'),
+    }),
+  }),
+  'conditional-cancel': Object.freeze({
+    label: localizedText('条件委托撤单', 'Conditional order cancellation'),
+    consequence: localizedText(
+      'Option/Alt + 撤单无法撤条件委托；点击条件委托行的撤销按钮后未观察到撤单请求，请核对币安当前委托的条件委托',
+      'Option/Alt + Cancel cannot cancel conditional orders: a Conditional row\'s cancel click sent no observed request; check Binance\'s Conditional open orders',
+    ),
+    reasons: Object.freeze({
+      'no-request': localizedText('撤销按钮未发出撤单请求', 'cancel click sent no request'),
     }),
   }),
   'chart-save': Object.freeze({

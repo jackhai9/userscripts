@@ -1591,6 +1591,62 @@ Closed-dropdown precision interaction, Tampermonkey source activation, live test
 scope, and state-based browser evidence are specified in
 `docs/binance-orderbook-trade-ui-automation.md`.
 
+### Option cancel of conditional orders
+
+A plain click on 撤单 cancels the symbol's Basic orders only. A trusted Option/Alt click
+(2.7.329, the user's decision of 2026-12-20) also cancels the symbol's conditional orders
+that carry a quantity, in both directions, and keeps `全部平仓` (closePosition) orders,
+the position's own TP/SL. The button's tooltip says so. A synthetic click cannot ask for
+it, because a conditional cancel has no dialog. The button is disabled while a cancellation
+runs or waits for a ladder, so Option applies only to a cancellation it starts. The quantity
+cell must read `<qty> <base>`: with Binance's quantity unit set to USDT every row reads as
+unknown and the step stops without cancelling.
+
+Live facts (RESOLVUSDT, 2026-12-20):
+- A Conditional row has 13 cells. Its quantity cell reads `全部平仓` or `<qty> <base>`,
+  and its actions cell holds `修改订单` and `撤销挂单` icons.
+- Clicking `撤销挂单` opened no dialog. It sent
+  `POST /bapi/futures/v1/private/future/order/cancel-algoOrder` whose body is the
+  list's row model (`algoId`, `clientAlgoId`, `algoType`, `orderType`, `symbol`,
+  `quantity:"1"`, …), not the `open-algo-order` item. The response was
+  `{code:"000000", success:true, data:{algoId, msg:"success"}}`, and the account
+  stream then sent `ALGO_UPDATE` with `X:"CANCELED"` and `cp:false`.
+- `open-algo-order` items carry `algoId` (a number), `closePosition` (a boolean) and
+  `quantity` (`"0.0"` for closePosition).
+
+The step runs after a Basic result of `cleared` or `no_orders`, under the same task and
+shared account lock:
+1. **Read.** It reads `open-algo-order`. The allow-list is the symbol's `NEW` orders with
+   `closePosition:false`. A closePosition order with a quantity, or another order without
+   one, is a contract error. An empty allow-list touches nothing.
+2. **Open the list.** It selects Current Orders → Conditional with other symbols hidden.
+   It requires as many current-symbol rows that read as `<decimal> <base>` as the
+   allow-list holds. A row that reads as neither that nor `全部平仓` stops the step.
+3. **Cancel row by row.** It clicks the first quantity row's `撤销挂单`, one click at a
+   time.
+   - The fetch hook admits a `cancel-algoOrder` request, matched by path on any origin,
+     only once per allow-listed `algoId`. Any other request is refused before it leaves
+     the page (`Conditional cancel blocked`), so a misread row cannot cancel a
+     closePosition order.
+   - Each click needs its admitted request within 3.5 s and a response with
+     `code 000000`, `data.msg success` and the same `algoId` within 12 s, then the row
+     must leave the list.
+   - A click that sends no request raises the `conditional-cancel` dependency alert. The
+     guard then keeps refusing for 60 s, so a late request from that click cannot
+     bypass it.
+   - A dialog, though not observed, is left to the user.
+4. **Confirm.** A final `open-algo-order` read, repeated for up to 3 s, must no longer
+   list a cancelled `algoId`.
+
+The account stream's `ALGO_UPDATE` is not used: no released quantity is computed here,
+and Binance's list is authoritative. Every failure stops the remaining clicks with a
+specific status. A cancel request of the user's own during the step is refused or ends
+the step, which is the safe direction. The Conditional sub-tab, the filter and the
+account tab are restored as in the Basic workflow.
+
+Not live-tested: the grid account layout (the Intel Mac) and the English labels
+(`Close Position` is assumed).
+
 ### Account read timeouts
 
 Every private request names its own timeout; none has a default.

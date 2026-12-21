@@ -68,6 +68,7 @@ export async function openUserscriptScenario(page, scenario, {
   let placeOrderRequestCount = 0;
   let conditionalOrderReadCount = 0;
   const heldConditionalOrderReads = [];
+  const conditionalCancelRequests = [];
   let documentLoadCount = 0;
   const pendingSubmitResponses = new Map();
   const pendingCancelResponses = new Map();
@@ -114,6 +115,23 @@ export async function openUserscriptScenario(page, scenario, {
       delivered?.resolve();
       return;
     }
+    if (url.pathname === '/bapi/futures/v1/private/future/order/cancel-algoOrder') {
+      const { algoId, clientAlgoId } = route.request().postDataJSON();
+      if (!scenario.orders.some(order => order.kind === 'conditional' && order.algoId === algoId)) {
+        throw new Error('Native conditional cancellation must POST the algoId of a declared conditional order');
+      }
+      conditionalCancelRequests.push(algoId);
+      const fails = conditionalCancelRequests.length <= scenario.host.conditionalCancelFailures;
+      await route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify(fails
+          ? { code: '-2011', message: 'Unknown order sent.', messageDetail: null, data: null, success: false }
+          : { code: '000000', message: null, messageDetail: null, success: true,
+            data: { algoId, clientAlgoId, code: '200', msg: 'success', updateTime: 1797751588524 } }),
+      });
+      return;
+    }
     if (url.pathname === '/bapi/futures/v1/private/future/order/cancel-order') {
       const request = route.request();
       const { symbol, orderId, clientOrderId } = request.postDataJSON();
@@ -154,11 +172,15 @@ export async function openUserscriptScenario(page, scenario, {
         body: JSON.stringify({
           success: true,
           data: orders.filter((order) => order.kind === 'conditional').map((order) => ({
+            algoId: order.algoId,
+            clientAlgoId: 'web_algo_coin_' + order.algoId,
             symbol: order.symbol,
             algoType: 'CONDITIONAL',
             orderType: 'STOP_MARKET',
             algoStatus: 'NEW',
+            quantity: order.closePosition ? '0.0' : order.quantity,
             triggerPrice: order.price,
+            closePosition: order.closePosition ?? false,
           })),
         }),
       });
@@ -253,6 +275,8 @@ export async function openUserscriptScenario(page, scenario, {
     },
     pendingSubmitSequences: () => [...pendingSubmitResponses.keys()],
     conditionalOrderReads: () => conditionalOrderReadCount,
+    /** algoIds of the `cancel-algoOrder` requests that reached Binance, in order. */
+    conditionalCancelRequests: () => [...conditionalCancelRequests],
     /** Answers the oldest conditional order read held by `host.heldConditionalOrderReads`. */
     releaseConditionalOrderRead() {
       const pending = heldConditionalOrderReads.shift();
