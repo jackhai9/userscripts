@@ -3,7 +3,7 @@
 // @namespace    binance.orderbook.trade
 // @icon         data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2064%2064%22%3E%3Crect%20width%3D%2264%22%20height%3D%2264%22%20rx%3D%2214%22%20fill%3D%22%23f0b90b%22%2F%3E%3Ctext%20x%3D%2232%22%20y%3D%2249%22%20text-anchor%3D%22middle%22%20font-family%3D%22Arial%2C%20sans-serif%22%20font-size%3D%2242%22%20font-weight%3D%22800%22%20fill%3D%22%23111827%22%3EJ%3C%2Ftext%3E%3C%2Fsvg%3E
 // @icon64       data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2064%2064%22%3E%3Crect%20width%3D%2264%22%20height%3D%2264%22%20rx%3D%2214%22%20fill%3D%22%23f0b90b%22%2F%3E%3Ctext%20x%3D%2232%22%20y%3D%2249%22%20text-anchor%3D%22middle%22%20font-family%3D%22Arial%2C%20sans-serif%22%20font-size%3D%2242%22%20font-weight%3D%22800%22%20fill%3D%22%23111827%22%3EJ%3C%2Ftext%3E%3C%2Fsvg%3E
-// @version      2.7.330
+// @version      2.7.331
 // @author       jackhai9
 // @description  单击订单簿价格，按当前开仓/平仓 tab 自动填数量并执行下单，内置数量倍率面板
 // @match        https://www.binance.com/*/futures/*
@@ -1920,6 +1920,29 @@
   var CONTINUOUS_LADDER_READY_CHECK_MS = 50;
   var CONTINUOUS_LADDER_RECOVERY_COOLDOWN_MS = 3e3;
   var CONTINUOUS_LADDER_LONG_RECOVERY_COOLDOWN_MS = 1e4;
+  var CONTINUOUS_LADDER_AUTO_CLEANUP_THRESHOLD = 40;
+  var OpenOrdersPayloadContractError = class extends Error {
+    constructor(message) {
+      super(message);
+      this.name = "OpenOrdersPayloadContractError";
+    }
+  };
+  function countCurrentSymbolBasicOrders(payload, symbol) {
+    if (payload?.success !== true || !Array.isArray(payload.data)) {
+      throw new OpenOrdersPayloadContractError("基础委托接口返回缺少列表数据");
+    }
+    if (typeof symbol !== "string" || !symbol) {
+      throw new OpenOrdersPayloadContractError("统计当前交易对基础委托时缺少交易对");
+    }
+    let count = 0;
+    for (const order of payload.data) {
+      if (typeof order?.symbol !== "string" || !order.symbol) {
+        throw new OpenOrdersPayloadContractError("基础委托接口返回项缺少交易对");
+      }
+      if (order.symbol === symbol) count += 1;
+    }
+    return count;
+  }
   var CONTINUOUS_LADDER_RECOVERY = Object.freeze({
     submit_unconfirmed: {
       cooldownMs: CONTINUOUS_LADDER_RECOVERY_COOLDOWN_MS,
@@ -9912,6 +9935,13 @@
       ["USDT 划转账户无效", "USDT transfer account is invalid"],
       ["USDT 划转金额必须大于 0", "USDT transfer amount must be greater than 0"],
       ["达到最大下单限制", "Maximum open orders reached"],
+      ["基础委托接口返回缺少列表数据", "Basic open-orders response has no data list"],
+      ["统计当前交易对基础委托时缺少交易对", "Basic open-orders count needs a symbol"],
+      ["基础委托接口返回项缺少交易对", "Basic open-orders item lacks symbol"],
+      ["检查挂单堆积时币安请求头尚未就绪", "Binance headers are not ready while checking open orders"],
+      ["基础委托查询请求频率受限", "Basic open-orders check was rate-limited"],
+      ["基础委托查询暂未完成", "Basic open-orders check did not complete"],
+      ["挂单自动清理失败", "Automatic open-order cleanup failed"],
       ["未知错误", "Unknown error"]
     ]);
     const STATUS_TERMS_EN = Object.freeze({
@@ -9936,6 +9966,7 @@
       "USDT 划转接口": "USDT transfer API",
       持仓接口: "Position API",
       杠杆调整接口: "Leverage API",
+      基础委托接口: "Basic open-orders API",
       "Binance 接口": "Binance API",
       显示: "shown",
       隐藏: "hidden",
@@ -13463,6 +13494,45 @@
         }
       }
     }
+    async function readContinuousCleanupBasicOrderCount(symbol, abortSignal) {
+      throwIfAborted(abortSignal);
+      if (!await waitForPromiseOrAbort(waitForBncHeaders(symbol), abortSignal)) {
+        throw createContinuousRecoverableLadderError(
+          "open_orders_not_ready",
+          "检查挂单堆积时币安请求头尚未就绪"
+        );
+      }
+      let payload;
+      try {
+        payload = await fetchUsdtRebalanceBapi("/bapi/futures/v1/private/future/order/open-orders", {
+          method: "POST",
+          body: {},
+          label: "基础委托接口",
+          timeoutMs: ACCOUNT_READ_TIMEOUT_MS,
+          signal: abortSignal
+        });
+      } catch (error) {
+        throwIfAborted(abortSignal);
+        if ([418, 429].includes(error?.httpStatus)) {
+          const rateLimitError = createContinuousRecoverableLadderError(
+            "rate_limited",
+            "基础委托查询请求频率受限"
+          );
+          rateLimitError.continuousRecoveryCooldownMs = resolveBinanceRateLimitCooldownMs(error.retryAfter);
+          throw rateLimitError;
+        }
+        const isTransient = error?.name === "AbortError" || error instanceof TypeError || error?.httpStatus === 408 || error?.httpStatus >= 500 && error.httpStatus < 600;
+        if (isTransient) {
+          throw createContinuousRecoverableLadderError(
+            "open_orders_not_ready",
+            "基础委托查询暂未完成"
+          );
+        }
+        throw error;
+      }
+      throwIfAborted(abortSignal);
+      return countCurrentSymbolBasicOrders(payload, symbol);
+    }
     async function startContinuousLadder(actionType) {
       const spec = getLadderActionSpec2(actionType);
       if (!spec || spec.mode !== "CLOSE") return startLadder(actionType);
@@ -13507,51 +13577,173 @@
             );
             return { status: "stopped", reason: "symbol_changed" };
           }
-          const outcome = await startLadder(
-            actionType,
-            continuousProgress,
-            chartSaveCoalescer,
-            unresolvedCapacityOrders,
-            confirmedCancelledOrders,
-            takerCarry
-          );
-          let recovery = null;
-          if (!outcome?.progress) {
-            if (outcome.status !== "not_started") return outcome;
-            recovery = {
-              cooldownMs: 3e3,
-              reason: localizedText("等待交易页面就绪", "Waiting for the trading page")
-            };
-          } else {
-            recordContinuousLadderRound(continuousProgress, outcome);
-            if (outcome.status === "position_closed") {
-              setLadderStatus(formatContinuousLadderPositionClosedProgress(
-                spec.statusLabel,
-                continuousProgress
-              ));
-              return outcome;
+          if (getActiveTradeMode() !== spec.mode) {
+            setContinuousLadderProgressStatus(
+              spec.statusLabel,
+              "stopped",
+              continuousProgress,
+              getContinuousLadderStopReason("mode_changed")
+            );
+            return { status: "stopped", reason: "mode_changed" };
+          }
+          if (cancelCurrentSymbolOpenOrdersTask) {
+            await waitForPromiseOrAbort(
+              cancelCurrentSymbolOpenOrdersTask.catch(() => null),
+              abortController.signal
+            );
+            continue;
+          }
+          let cleanupRecovery = null;
+          const tabOpenOrdersCount = getOpenOrdersTabCount();
+          if (tabOpenOrdersCount === null || tabOpenOrdersCount >= CONTINUOUS_LADDER_AUTO_CLEANUP_THRESHOLD) {
+            let basicOrderCount = 0;
+            try {
+              basicOrderCount = await readContinuousCleanupBasicOrderCount(actionSymbol, abortController.signal);
+            } catch (error) {
+              const readRecovery = resolveContinuousLadderRecovery(error);
+              if (!readRecovery) throw error;
+              cleanupRecovery = readRecovery;
             }
-            recovery = outcome.status === "completed" ? null : resolveContinuousLadderRecovery(outcome.error);
-            if (outcome.status !== "completed" && !recovery) {
+            if (!cleanupRecovery) {
+              if (cancelCurrentSymbolOpenOrdersTask) {
+                await waitForPromiseOrAbort(
+                  cancelCurrentSymbolOpenOrdersTask.catch(() => null),
+                  abortController.signal
+                );
+                continue;
+              }
+              if (!isCurrentObservedSymbol(actionSymbol)) {
+                setContinuousLadderProgressStatus(
+                  spec.statusLabel,
+                  "stopped",
+                  continuousProgress,
+                  getContinuousLadderStopReason("symbol_changed")
+                );
+                return { status: "stopped", reason: "symbol_changed" };
+              }
+              if (getActiveTradeMode() !== spec.mode) {
+                setContinuousLadderProgressStatus(
+                  spec.statusLabel,
+                  "stopped",
+                  continuousProgress,
+                  getContinuousLadderStopReason("mode_changed")
+                );
+                return { status: "stopped", reason: "mode_changed" };
+              }
+              if (basicOrderCount >= CONTINUOUS_LADDER_AUTO_CLEANUP_THRESHOLD) {
+                const reportCleanupStatus = (detail) => {
+                  if (abortController.signal.aborted) return;
+                  setContinuousLadderProgressStatus(
+                    spec.statusLabel,
+                    "running",
+                    continuousProgress,
+                    localizeKnownUiStatus(detail)
+                  );
+                };
+                reportCleanupStatus(localizedText(
+                  `挂单达 ${basicOrderCount} 笔，自动撤单中`,
+                  `Reached ${basicOrderCount} basic orders; auto-cancelling`
+                ));
+                const cleanupResult = await runCancelTask(actionSymbol, {
+                  autoConfirm: true,
+                  showNoOrdersFeedback: false,
+                  abortSignal: abortController.signal,
+                  onStatus: reportCleanupStatus
+                });
+                throwIfAborted(abortController.signal);
+                if (cleanupResult.status === "symbol_changed" || cleanupResult.status === "symbol_changing" || !isCurrentObservedSymbol(actionSymbol)) {
+                  setContinuousLadderProgressStatus(
+                    spec.statusLabel,
+                    "stopped",
+                    continuousProgress,
+                    getContinuousLadderStopReason("symbol_changed")
+                  );
+                  return { status: "stopped", reason: "symbol_changed" };
+                }
+                if (getActiveTradeMode() !== spec.mode) {
+                  setContinuousLadderProgressStatus(
+                    spec.statusLabel,
+                    "stopped",
+                    continuousProgress,
+                    getContinuousLadderStopReason("mode_changed")
+                  );
+                  return { status: "stopped", reason: "mode_changed" };
+                }
+                if (!cleanupResult.ok) {
+                  const failureReason = localizeKnownUiStatus(cleanupResult.message || "挂单自动清理失败");
+                  const phase = cleanupResult.status === "aborted" ? "interrupted" : "failed";
+                  setContinuousLadderProgressStatus(
+                    spec.statusLabel,
+                    phase,
+                    continuousProgress,
+                    failureReason
+                  );
+                  return { status: phase, reason: failureReason };
+                }
+                if (cleanupResult.status === "cleared") {
+                  unresolvedCapacityOrders.clear();
+                  log("连续阶梯自动清理完成", { symbol: actionSymbol, basicOrderCount });
+                }
+              }
+            }
+          }
+          let outcome = null;
+          let recovery = cleanupRecovery;
+          if (!recovery) {
+            if (!isCurrentObservedSymbol(actionSymbol)) {
               setContinuousLadderProgressStatus(
                 spec.statusLabel,
-                outcome.status,
+                "stopped",
                 continuousProgress,
-                outcome.reason || null,
-                outcome.titleReason || outcome.reason || null
+                getContinuousLadderStopReason("symbol_changed")
               );
-              if (outcome.status === "failed") {
-                keepLadderFailureBesideCancel(actionSymbol, formatContinuousLadderProgress(
-                  spec.statusLabel,
-                  "failed",
-                  continuousProgress,
-                  outcome.reason
-                ));
-              }
-              return outcome;
+              return { status: "stopped", reason: "symbol_changed" };
             }
-            if (!recovery) {
-              setContinuousLadderProgressStatus(spec.statusLabel, "running", continuousProgress);
+            outcome = await startLadder(
+              actionType,
+              continuousProgress,
+              chartSaveCoalescer,
+              unresolvedCapacityOrders,
+              confirmedCancelledOrders,
+              takerCarry
+            );
+            if (!outcome?.progress) {
+              if (outcome.status !== "not_started") return outcome;
+              recovery = {
+                cooldownMs: 3e3,
+                reason: localizedText("等待交易页面就绪", "Waiting for the trading page")
+              };
+            } else {
+              recordContinuousLadderRound(continuousProgress, outcome);
+              if (outcome.status === "position_closed") {
+                setLadderStatus(formatContinuousLadderPositionClosedProgress(
+                  spec.statusLabel,
+                  continuousProgress
+                ));
+                return outcome;
+              }
+              recovery = outcome.status === "completed" ? null : resolveContinuousLadderRecovery(outcome.error);
+              if (outcome.status !== "completed" && !recovery) {
+                setContinuousLadderProgressStatus(
+                  spec.statusLabel,
+                  outcome.status,
+                  continuousProgress,
+                  outcome.reason || null,
+                  outcome.titleReason || outcome.reason || null
+                );
+                if (outcome.status === "failed") {
+                  keepLadderFailureBesideCancel(actionSymbol, formatContinuousLadderProgress(
+                    spec.statusLabel,
+                    "failed",
+                    continuousProgress,
+                    outcome.reason
+                  ));
+                }
+                return outcome;
+              }
+              if (!recovery) {
+                setContinuousLadderProgressStatus(spec.statusLabel, "running", continuousProgress);
+              }
             }
           }
           const readiness = await waitForContinuousLadderNextRound({
@@ -13853,7 +14045,7 @@
         cancelAllAvailable: Boolean(cancelAllButton)
       });
     }
-    async function waitForCurrentSymbolOpenOrders(symbol) {
+    async function waitForCurrentSymbolOpenOrders(symbol, abortSignal = null) {
       const readEvidence = ({ final = false } = {}) => {
         if (!isCurrentObservedSymbol(symbol)) {
           return { hasOrders: false, cancelAllButton: null };
@@ -13884,7 +14076,8 @@
       };
       const evidence = await waitForAccountOrdersState(
         readEvidence,
-        isSubmittedOrderAwaitingList(symbol) ? SUBMITTED_ORDER_LISTING_TIMEOUT_MS : 1600
+        isSubmittedOrderAwaitingList(symbol) ? SUBMITTED_ORDER_LISTING_TIMEOUT_MS : 1600,
+        abortSignal
       );
       return evidence || readEvidence({ final: true });
     }
@@ -14677,42 +14870,50 @@
     function ignoreOrderbookClicksAfterAutoConfirm() {
       orderbookClicksIgnoredUntil = performance.now() + AUTO_CONFIRM_CLICK_GUARD_MS;
     }
-    async function waitForBinanceCancelAllDialogDecision(watcher, lifecycleSignal, onDialogSeen, { symbol, autoConfirm }) {
+    async function waitForBinanceCancelAllDialogDecision(watcher, lifecycleSignal, onDialogSeen, { symbol, autoConfirm, abortSignal = null }) {
       const discoveryDeadline = Date.now() + CANCEL_DIALOG_DISCOVERY_TIMEOUT_MS;
       let reportedDialog = false;
       let autoConfirmed = false;
-      while (true) {
-        const observedVersion = watcher.dialogSignal.version;
-        if (lifecycleSignal.aborted) return { status: "aborted" };
-        if (watcher.error) throw watcher.error;
-        const contract = watcher.inspectDialog();
-        if (contract) {
-          watcher.seenDialog = true;
-          const confirming = autoConfirm && contract.namesContract && !autoConfirmed && watcher.action === null && !contract.confirmButton.disabled && contract.confirmButton.getAttribute("aria-disabled") !== "true" && isCurrentObservedSymbol(symbol);
-          if (!reportedDialog || confirming) {
-            reportedDialog = true;
-            onDialogSeen(confirming);
+      const handleAbort = () => watcher.dialogSignal.notify();
+      abortSignal?.addEventListener("abort", handleAbort, { once: true });
+      try {
+        while (true) {
+          const observedVersion = watcher.dialogSignal.version;
+          if (lifecycleSignal.aborted || abortSignal?.aborted && watcher.action !== "confirmed") {
+            return { status: "aborted" };
           }
-          if (confirming) {
-            autoConfirmed = true;
-            ignoreOrderbookClicksAfterAutoConfirm();
-            contract.confirmButton.click();
-            if (watcher.error === null && watcher.action !== "confirmed") return { status: "not_found" };
-            continue;
+          if (watcher.error) throw watcher.error;
+          const contract = watcher.inspectDialog();
+          if (contract) {
+            watcher.seenDialog = true;
+            const confirming = autoConfirm && contract.namesContract && !autoConfirmed && watcher.action === null && !abortSignal?.aborted && !contract.confirmButton.disabled && contract.confirmButton.getAttribute("aria-disabled") !== "true" && isCurrentObservedSymbol(symbol);
+            if (!reportedDialog || confirming) {
+              reportedDialog = true;
+              onDialogSeen(confirming);
+            }
+            if (confirming) {
+              autoConfirmed = true;
+              ignoreOrderbookClicksAfterAutoConfirm();
+              contract.confirmButton.click();
+              if (watcher.error === null && watcher.action !== "confirmed") return { status: "not_found" };
+              continue;
+            }
           }
+          const status = resolveCancelDialogDecision({
+            seenDialog: watcher.seenDialog,
+            action: watcher.action,
+            dialogVisible: Boolean(contract),
+            aborted: lifecycleSignal.aborted || Boolean(abortSignal?.aborted) && watcher.action !== "confirmed",
+            nowMs: Date.now(),
+            discoveryDeadlineMs: discoveryDeadline
+          });
+          if (status !== "waiting") return { status };
+          const remainingDiscoveryMs = watcher.seenDialog ? null : Math.max(0, discoveryDeadline - Date.now());
+          const waitMs = autoConfirm && !watcher.seenDialog ? Math.min(remainingDiscoveryMs, CANCEL_DIALOG_VISIBLE_POLL_MS) : remainingDiscoveryMs;
+          await watcher.dialogSignal.waitForChange(observedVersion, waitMs);
         }
-        const status = resolveCancelDialogDecision({
-          seenDialog: watcher.seenDialog,
-          action: watcher.action,
-          dialogVisible: Boolean(contract),
-          aborted: lifecycleSignal.aborted,
-          nowMs: Date.now(),
-          discoveryDeadlineMs: discoveryDeadline
-        });
-        if (status !== "waiting") return { status };
-        const remainingDiscoveryMs = watcher.seenDialog ? null : Math.max(0, discoveryDeadline - Date.now());
-        const waitMs = autoConfirm && !watcher.seenDialog ? Math.min(remainingDiscoveryMs, CANCEL_DIALOG_VISIBLE_POLL_MS) : remainingDiscoveryMs;
-        await watcher.dialogSignal.waitForChange(observedVersion, waitMs);
+      } finally {
+        abortSignal?.removeEventListener("abort", handleAbort);
       }
     }
     function getBinanceChartOrdersTarget2() {
@@ -14896,45 +15097,58 @@
       });
     }
     async function runCancelCurrentSymbolOpenOrders(symbol, options = null) {
-      const { waitUntilCleared = false } = options || {};
+      const {
+        waitUntilCleared = false,
+        abortSignal = null,
+        onStatus = null
+      } = options || {};
+      const reportStatus = onStatus || setLadderStatus;
+      if (abortSignal?.aborted) return { ok: false, status: "aborted" };
       const currentSymbol = getCurrentSymbol();
       if (currentSymbol !== symbol) {
         const clickedBaseAsset = formatStatusBaseAsset(symbol);
         const currentBaseAsset = currentSymbol ? formatStatusBaseAsset(currentSymbol) : "未知";
         const message = `撤单未执行：交易对已变化，点击时 ${clickedBaseAsset}，当前 ${currentBaseAsset}`;
-        setLadderStatus(message);
+        reportStatus(message);
         return { ok: false, status: "symbol_changed", message };
       }
       if (!isCurrentObservedSymbol(symbol)) {
         const message = "交易对正在切换";
-        setLadderStatus(message);
+        reportStatus(message);
         return { ok: false, status: "symbol_changing", message };
       }
       const unlistedSubmissions = getSubmissionsAwaitingList(symbol);
       const unknownSubmissions = recentLadderSubmissions.filter((submission) => submission.expectation?.symbol === symbol && isLadderSubmissionOutcomeUnknown(submission));
       const concludeNoOrders = () => {
         if ([...unlistedSubmissions, ...unknownSubmissions].every(hasLadderSubmissionEnded)) {
-          setLadderStatus(localizedText("当前交易对无基础单", "No basic orders for this symbol"));
+          reportStatus(localizedText("当前交易对无基础单", "No basic orders for this symbol"));
           return { ok: true, status: "no_orders" };
         }
         const message = localizedText(
           "刚提交的订单未出现在当前委托，结果未确认，请核对当前委托和历史成交",
           "A just-submitted order is not listed; outcome unconfirmed; check Open Orders and Trade History"
         );
-        setLadderStatus(message);
+        reportStatus(message);
         return { ok: false, status: "list_not_confirmed", message };
       };
       if (getOpenOrdersTabCount() === 0 && unlistedSubmissions.length > 0) {
-        await waitForAccountOrdersState(
-          () => getOpenOrdersTabCount() !== 0 || !isSubmittedOrderAwaitingList(symbol),
-          SUBMITTED_ORDER_LISTING_TIMEOUT_MS
-        );
+        try {
+          await waitForAccountOrdersState(
+            () => getOpenOrdersTabCount() !== 0 || !isSubmittedOrderAwaitingList(symbol),
+            SUBMITTED_ORDER_LISTING_TIMEOUT_MS,
+            abortSignal
+          );
+        } catch (error) {
+          if (abortSignal?.aborted) return { ok: false, status: "aborted" };
+          throw error;
+        }
         if (!isCurrentObservedSymbol(symbol)) {
           const message = "读取挂单时交易对已变化";
-          setLadderStatus(message);
+          reportStatus(message);
           return { ok: false, status: "symbol_changed", message };
         }
       }
+      if (abortSignal?.aborted) return { ok: false, status: "aborted" };
       if (getOpenOrdersTabCount() === 0) return concludeNoOrders();
       const previousAccountOrdersTabIdentity = getAccountOrdersTabIdentity2(findSelectedAccountOrdersTab2());
       let openOrdersScope = null;
@@ -14967,119 +15181,136 @@
         log("撤单图表保存已合并", result);
       };
       try {
-        const tabReady = await activateOpenOrdersTab();
+        const tabReady = await activateOpenOrdersTab(abortSignal);
+        if (abortSignal?.aborted) return { ok: false, status: "aborted" };
         if (!isCurrentObservedSymbol(symbol)) {
           const message = "打开当前委托时交易对已变化";
-          setLadderStatus(message);
+          reportStatus(message);
           return { ok: false, status: "symbol_changed", message };
         }
         if (!tabReady) {
           const message = "未能打开当前委托";
-          setLadderStatus(message);
+          reportStatus(message);
           return { ok: false, status: "tab_not_ready", message };
         }
-        openOrdersScope = await waitForActiveOpenOrdersScope();
+        openOrdersScope = await waitForActiveOpenOrdersScope(abortSignal);
+        if (abortSignal?.aborted) return { ok: false, status: "aborted" };
         if (!openOrdersScope || !isCurrentObservedSymbol(symbol)) {
           const message = "未找到当前委托面板";
-          setLadderStatus(message);
+          reportStatus(message);
           return { ok: false, status: "scope_not_found", message };
         }
-        const basicSubTabState = await activateOpenOrdersBasicSubTab(openOrdersScope);
+        const basicSubTabState = await activateOpenOrdersBasicSubTab(openOrdersScope, abortSignal);
         previousOpenOrdersSubTabIdentity = basicSubTabState.previousSubTabIdentity;
+        if (abortSignal?.aborted) return { ok: false, status: "aborted" };
         if (!basicSubTabState.ready || !isCurrentObservedSymbol(symbol)) {
           const message = "未找到当前委托基础单";
-          setLadderStatus(message);
+          reportStatus(message);
           return { ok: false, status: "basic_tab_not_ready", message };
         }
-        openOrdersScope = await waitForActiveOpenOrdersScope();
+        openOrdersScope = await waitForActiveOpenOrdersScope(abortSignal);
+        if (abortSignal?.aborted) return { ok: false, status: "aborted" };
         if (!openOrdersScope || !isCurrentObservedSymbol(symbol)) {
           const message = "未找到当前委托面板";
-          setLadderStatus(message);
+          reportStatus(message);
           return { ok: false, status: "scope_not_found", message };
         }
-        const symbolFilter = await ensureOpenOrdersLimitedToCurrentSymbol(openOrdersScope, symbol);
+        const symbolFilter = await ensureOpenOrdersLimitedToCurrentSymbol(openOrdersScope, symbol, abortSignal);
         symbolFilterOriginalChecked = symbolFilter.originalChecked;
+        if (abortSignal?.aborted) return { ok: false, status: "aborted" };
         if (!symbolFilter.ok || !isCurrentObservedSymbol(symbol)) {
           const message = "未确认仅显示当前交易对挂单";
-          setLadderStatus(message);
+          reportStatus(message);
           return { ok: false, status: "symbol_filter_not_confirmed", message };
         }
-        openOrdersScope = await waitForActiveOpenOrdersScope();
+        openOrdersScope = await waitForActiveOpenOrdersScope(abortSignal);
+        if (abortSignal?.aborted) return { ok: false, status: "aborted" };
         if (!openOrdersScope || !isCurrentObservedSymbol(symbol)) {
           const message = "未找到当前委托面板";
-          setLadderStatus(message);
+          reportStatus(message);
           return { ok: false, status: "scope_not_found", message };
         }
-        const openOrdersEvidence = await waitForCurrentSymbolOpenOrders(symbol);
+        const openOrdersEvidence = await waitForCurrentSymbolOpenOrders(symbol, abortSignal);
+        if (abortSignal?.aborted) return { ok: false, status: "aborted" };
         if (!isCurrentObservedSymbol(symbol)) {
           const message = "读取挂单时交易对已变化";
-          setLadderStatus(message);
+          reportStatus(message);
           return { ok: false, status: "symbol_changed", message };
         }
         const evidenceScope = getActiveOpenOrdersScope2();
         if (!evidenceScope || !isOpenOrdersBasicSubTabSelected(evidenceScope)) {
           const message = "读取挂单时当前委托已离开基础单";
-          setLadderStatus(message);
+          reportStatus(message);
           return { ok: false, status: "basic_tab_not_ready", message };
         }
         if (openOrdersEvidence.hasOrders === null) {
           const message = "读取挂单时未确认当前委托列表已加载完成";
-          setLadderStatus(message);
+          reportStatus(message);
           return { ok: false, status: "list_not_confirmed", message };
         }
         if (!openOrdersEvidence.hasOrders) return concludeNoOrders();
         let cancelAllButton = openOrdersEvidence.cancelAllButton;
         if (!cancelAllButton) {
           const message = "未找到当前委托的全撤按钮";
-          setLadderStatus(message);
+          reportStatus(message);
           return { ok: false, status: "cancel_button_not_found", message };
         }
         if (!isCurrentObservedSymbol(symbol)) {
           const message = "撤单前交易对已变化";
-          setLadderStatus(message);
+          reportStatus(message);
           return { ok: false, status: "symbol_changed", message };
         }
         cancelCurrentSymbolOpenOrdersBlocksLadderActions = true;
         scheduleRenderPanel();
-        openOrdersScope = await waitForActiveOpenOrdersScope();
+        openOrdersScope = await waitForActiveOpenOrdersScope(abortSignal);
+        if (abortSignal?.aborted) return { ok: false, status: "aborted" };
         if (!openOrdersScope || !isCurrentObservedSymbol(symbol)) {
           const message = "准备撤单时未找到当前委托面板";
-          setLadderStatus(message);
+          reportStatus(message);
           return { ok: false, status: "scope_not_found", message };
         }
         if (!isOpenOrdersScopeConfirmedForSymbol(openOrdersScope, symbol)) {
           const message = "准备撤单时未确认仅显示当前交易对挂单";
-          setLadderStatus(message);
+          reportStatus(message);
           return { ok: false, status: "symbol_filter_not_confirmed", message };
         }
         if (!isOpenOrdersBasicSubTabSelected(openOrdersScope)) {
           const message = "准备撤单时当前委托已离开基础单";
-          setLadderStatus(message);
+          reportStatus(message);
           return { ok: false, status: "basic_tab_not_ready", message };
         }
         cancelAllButton = findCurrentSymbolCancelAllButton(openOrdersScope);
         if (!cancelAllButton) {
           const message = "准备撤单时未找到全撤按钮";
-          setLadderStatus(message);
+          reportStatus(message);
           return { ok: false, status: "cancel_button_not_found", message };
         }
         const saveTarget = findBinanceTradingViewTarget(document);
-        if (saveTarget) await afterTradingViewMarkerSaves(saveTarget.tradingViewApi, () => {
-        });
+        if (saveTarget) {
+          await afterTradingViewMarkerSaves(
+            saveTarget.tradingViewApi,
+            () => {
+            },
+            abortSignal ? { signal: abortSignal } : void 0
+          );
+        }
+        if (abortSignal?.aborted) return { ok: false, status: "aborted" };
         if (!isCurrentObservedSymbol(symbol)) {
           throw new Error("Symbol changed while waiting for chart marker saves");
         }
-        openOrdersScope = await waitForActiveOpenOrdersScope();
+        openOrdersScope = await waitForActiveOpenOrdersScope(abortSignal);
+        if (abortSignal?.aborted) return { ok: false, status: "aborted" };
         if (!isCurrentObservedSymbol(symbol) || !openOrdersScope || !isOpenOrdersScopeConfirmedForSymbol(openOrdersScope, symbol)) {
           throw new Error("Current-symbol orders scope changed while waiting for chart marker saves");
         }
         if (!isOpenOrdersBasicSubTabSelected(openOrdersScope)) {
           const message = "准备撤单时当前委托已离开基础单";
-          setLadderStatus(message);
+          reportStatus(message);
           return { ok: false, status: "basic_tab_not_ready", message };
         }
         cancelAllButton = findCurrentSymbolCancelAllButton(openOrdersScope);
         if (!cancelAllButton) throw new Error("Cancel control changed while waiting for chart marker saves");
+        if (abortSignal?.aborted) return { ok: false, status: "aborted" };
         const dialogDecisionWatcher = createBinanceCancelAllDialogDecisionWatcher(symbol, {
           onConfirmed: armChartSaveCoalescing
         });
@@ -15089,8 +15320,8 @@
           dialogDecision = await waitForBinanceCancelAllDialogDecision(
             dialogDecisionWatcher.watcher,
             dialogDecisionWatcher.lifecycleSignal,
-            (confirming) => setLadderStatus(confirming ? localizedText("正在撤单", "Cancelling orders") : localizedText("撤单确认弹窗已打开", "Cancellation confirmation opened")),
-            { symbol, autoConfirm: options?.autoConfirm === true }
+            (confirming) => reportStatus(confirming ? localizedText("正在撤单", "Cancelling orders") : localizedText("撤单确认弹窗已打开", "Cancellation confirmation opened")),
+            { symbol, autoConfirm: options?.autoConfirm === true, abortSignal }
           );
         } catch (error) {
           restoreTemporaryUiState = false;
@@ -15098,7 +15329,7 @@
           if (!chartSaveSetupFailed) reportCancelDialogBreak("dialog-structure", readCancelDialogDiagnostics(document, isVisibleElement, symbol));
           emit("ERR", chartSaveSetupFailed ? "撤单图表保存合并启动失败" : "币安撤单确认弹窗结构异常", error);
           const message = chartSaveSetupFailed ? "未能准备撤单图表保存，未执行撤单" : "撤单确认弹窗结构异常，未执行弹窗操作";
-          setLadderStatus(message);
+          reportStatus(message);
           return {
             ok: false,
             status: chartSaveSetupFailed ? "chart_save_not_ready" : "dialog_contract_invalid",
@@ -15108,21 +15339,25 @@
           dialogDecisionWatcher.dispose();
         }
         if (dialogDecision.status === "aborted") {
+          if (abortSignal?.aborted) {
+            restoreTemporaryUiState = getVisibleDialogs().length === 0;
+            return { ok: false, status: "aborted" };
+          }
           restoreTemporaryUiState = false;
           const interruptedBaseAsset = formatStatusBaseAsset(symbol);
           const message = `原交易对 ${interruptedBaseAsset} 页面已离开，撤单确认跟踪已停止`;
-          setLadderStatus(message);
+          reportStatus(message);
           return { ok: false, status: "aborted", message };
         }
         if (!isCurrentObservedSymbol(symbol)) {
           const message = "确认撤单前交易对已变化";
-          setLadderStatus(message);
+          reportStatus(message);
           return { ok: false, status: "symbol_changed", message };
         }
         if (dialogDecision.status === "not_found") {
           reportCancelDialogBreak("dialog-not-observed", dialogDecisionWatcher.watcher.diagnostics);
           const message = "未识别到撤单确认弹窗，无法确认撤单结果，请核对当前委托";
-          setLadderStatus(message);
+          reportStatus(message);
           return { ok: false, status: "dialog_not_found", message };
         }
         if (dialogDecision.status === "cancelled") {
@@ -15131,11 +15366,11 @@
           return { ok: false, status: "cancelled", message };
         }
         waitForTradeUiMutation({ timeoutMs: 800 });
-        setLadderStatus(localizedText("撤单已确认，等待挂单清空", "Cancellation confirmed; waiting for open orders to clear"));
+        reportStatus(localizedText("撤单已确认，等待挂单清空", "Cancellation confirmed; waiting for open orders to clear"));
         openOrdersScope = await waitForActiveOpenOrdersScope();
         if (!openOrdersScope || !isCurrentObservedSymbol(symbol)) {
           const message = "未找到当前委托面板";
-          setLadderStatus(message);
+          reportStatus(message);
           return { ok: false, status: "scope_not_found", message };
         }
         const clearResult = await waitForCurrentSymbolOpenOrdersCleared(openOrdersScope, symbol);
@@ -15143,35 +15378,38 @@
         if (!clearResult.ok) {
           if (clearResult.status === "symbol_changed") {
             const message2 = "等待撤单完成时交易对已变化";
-            setLadderStatus(message2);
+            reportStatus(message2);
             return { ok: false, status: "symbol_changed", message: message2 };
           }
           if (clearResult.status === "scope_not_found") {
             const message2 = `等待撤单完成时未找到当前委托面板（${describeMissingOpenOrdersScope2(clearResult.missingScope)}）`;
-            setLadderStatus(message2);
+            reportStatus(message2);
             return { ok: false, status: "scope_not_found", message: message2 };
           }
           if (clearResult.status === "symbol_filter_not_confirmed") {
             const message2 = "等待撤单完成时未确认仅显示当前交易对挂单";
-            setLadderStatus(message2);
+            reportStatus(message2);
             return { ok: false, status: "symbol_filter_not_confirmed", message: message2 };
           }
           if (clearResult.status === "basic_tab_not_ready") {
             const message2 = "等待撤单完成时当前委托已离开基础单";
-            setLadderStatus(message2);
+            reportStatus(message2);
             return { ok: false, status: "basic_tab_not_ready", message: message2 };
           }
           if (clearResult.status === "list_not_confirmed") {
             const message2 = "等待撤单完成时未确认当前委托列表已加载完成";
-            setLadderStatus(message2);
+            reportStatus(message2);
             return { ok: false, status: "list_not_confirmed", message: message2 };
           }
           const message = waitUntilCleared ? "当前交易对挂单仍存在，已停止重新挂单" : "当前交易对挂单仍存在，撤单未完成";
-          setLadderStatus(message);
+          reportStatus(message);
           return { ok: false, status: "not_cleared", message };
         }
         successStatusMessage = waitUntilCleared ? "原挂单已撤，继续阶梯挂单" : "撤单已完成";
         return { ok: true, status: "cleared" };
+      } catch (error) {
+        if (abortSignal?.aborted) return { ok: false, status: "aborted" };
+        throw error;
       } finally {
         let chartSaveCoalescingSucceeded = true;
         try {
@@ -15179,7 +15417,7 @@
         } catch (error) {
           chartSaveCoalescingSucceeded = false;
           emit("ERR", "撤单图表保存合并失败", error);
-          setLadderStatus(localizedText("撤单已执行，但图表保存合并失败", "Cancellation executed, but chart-save coalescing failed"));
+          reportStatus(localizedText("撤单已执行，但图表保存合并失败", "Cancellation executed, but chart-save coalescing failed"));
         }
         let temporaryUiRestoreSucceeded = true;
         if (restoreTemporaryUiState && isCurrentObservedSymbol(symbol)) {
@@ -15189,7 +15427,7 @@
             const restored = await restoreOpenOrdersSymbolFilter(openOrdersScope, symbolFilterOriginalChecked, symbol);
             if (!restored) {
               temporaryUiRestoreSucceeded = false;
-              setLadderStatus(localizedText("未能恢复隐藏其他合约状态", "Could not restore Hide Other Symbols"));
+              reportStatus(localizedText("未能恢复隐藏其他合约状态", "Could not restore Hide Other Symbols"));
             }
           }
           const scopeAfterFilterRestore = getActiveOpenOrdersScope2();
@@ -15202,7 +15440,7 @@
           }
         }
         if (restoreTemporaryUiState && isCurrentObservedSymbol(symbol) && chartSaveCoalescingSucceeded && temporaryUiRestoreSucceeded && successStatusMessage) {
-          setLadderStatus(successStatusMessage);
+          reportStatus(successStatusMessage);
         }
       }
     }
@@ -15532,14 +15770,20 @@
       clearCancelNoOrdersFeedback();
       cancelCurrentSymbolOpenOrdersBlocksLadderActions = false;
       invalidateUsdtRebalanceEligibility();
-      const request = { ...options, includeConditional: options?.includeConditional === true };
+      const request = {
+        ...options,
+        includeConditional: options?.includeConditional === true,
+        showNoOrdersFeedback: options?.showNoOrdersFeedback !== false
+      };
       const submissions = waitForLadderSubmissionsInFlight();
       const task = submissions ? submissions.then(() => runCancelCurrentSymbolOrders(symbol, request)) : runCancelCurrentSymbolOrders(symbol, request);
       cancelCurrentSymbolOpenOrdersTask = task;
       scheduleRenderPanel();
       try {
         const result = await task;
-        if (result?.status === "no_orders" && result.ok && !result.conditional?.cancelledCount) showCancelNoOrdersFeedback();
+        if (request.showNoOrdersFeedback && result?.status === "no_orders" && result.ok && !result.conditional?.cancelledCount) {
+          showCancelNoOrdersFeedback();
+        }
         return result;
       } finally {
         if (cancelCurrentSymbolOpenOrdersTask === task) {
@@ -16277,8 +16521,12 @@
     async function fetchUsdtRebalanceBapi(path, options) {
       if (!Number.isFinite(options.timeoutMs) || options.timeoutMs <= 0) throw new Error(`${path} needs a timeout`);
       if (!cachedBncHeaders) throw new Error("币安请求头尚未就绪");
+      const externalSignal = options.signal || null;
+      throwIfAborted(externalSignal);
       const method = options.method || "GET";
       const controller = new AbortController();
+      const handleExternalAbort = () => controller.abort(externalSignal.reason);
+      externalSignal?.addEventListener("abort", handleExternalAbort, { once: true });
       const timer = window.setTimeout(() => controller.abort(), options.timeoutMs);
       try {
         const request = {
@@ -16290,11 +16538,22 @@
         if (Object.hasOwn(options, "body")) request.body = JSON.stringify(options.body);
         scriptAccountRequests.add(request);
         const response = await fetch(`${window.location.origin}${path}`, request);
-        if (response.status === 401) throw new Error("Binance 登录态已失效");
-        if (!response.ok) throw new Error(`${options.label || "Binance 接口"}异常：HTTP ${response.status}`);
+        if (response.status === 401) {
+          const error = new Error("Binance 登录态已失效");
+          error.httpStatus = 401;
+          error.retryAfter = response.headers.get("retry-after");
+          throw error;
+        }
+        if (!response.ok) {
+          const error = new Error(`${options.label || "Binance 接口"}异常：HTTP ${response.status}`);
+          error.httpStatus = response.status;
+          error.retryAfter = response.headers.get("retry-after");
+          throw error;
+        }
         return await response.json();
       } finally {
         window.clearTimeout(timer);
+        externalSignal?.removeEventListener("abort", handleExternalAbort);
       }
     }
     async function readCurrentUsdtRebalanceBalances() {

@@ -76,7 +76,8 @@
   changing page automation, collect current DOM/accessibility/source evidence and
   prove the smallest page-context interaction when it is directly testable.
 - Never auto-confirm a Binance dialog except the two the user decided on
-  (2026-12-17): current-symbol Basic cancellation and the prefilled USDT transfer,
+  (2026-12-17, extended to continuous-close automatic Basic cleanup on 2026-12-22):
+  current-symbol Basic cancellation and the prefilled USDT transfer,
   under the conditions in the orderbook development manual. Another exception
   needs the user's decision. Cancellation/replacement remains current-symbol,
   intended-direction, and basic-order scoped; restore temporary page state and

@@ -66,6 +66,8 @@ export async function openUserscriptScenario(page, scenario, {
   };
   evidenceByPage.set(page, { scenario, userscript, errors });
   let placeOrderRequestCount = 0;
+  let basicOrderReadCount = 0;
+  const heldBasicOrderReads = [];
   let conditionalOrderReadCount = 0;
   const heldConditionalOrderReads = [];
   const conditionalCancelRequests = [];
@@ -151,6 +153,52 @@ export async function openUserscriptScenario(page, scenario, {
           q: order.quantity, z: String(order.executedQty ?? 0) });
       }
       await route.fulfill({ status: receipt.status, contentType: 'application/json', body: JSON.stringify(receipt.body) });
+      return;
+    }
+    if (url.pathname === '/bapi/futures/v1/private/future/order/open-orders') {
+      const request = route.request();
+      const body = request.postDataJSON();
+      if (request.method() !== 'POST' || !body || typeof body !== 'object' || Array.isArray(body) || Object.keys(body).length !== 0) {
+        throw new Error('Basic open-orders request must POST an empty JSON object');
+      }
+      basicOrderReadCount += 1;
+      if (basicOrderReadCount <= scenario.host.heldBasicOrderReads) {
+        const release = Promise.withResolvers();
+        heldBasicOrderReads.push(release);
+        await release.promise;
+      }
+      if (scenario.host.basicOrderReadResponse) {
+        const { status = 200, headers = {}, body: overrideBody } = scenario.host.basicOrderReadResponse;
+        await route.fulfill({
+          status,
+          headers,
+          contentType: 'application/json',
+          body: typeof overrideBody === 'string' ? overrideBody : JSON.stringify(overrideBody),
+        });
+        return;
+      }
+      if (basicOrderReadCount <= scenario.host.basicOrderReadFailures) {
+        await route.fulfill({ status: 503, contentType: 'application/json', body: '{}' });
+        return;
+      }
+      const { orders } = await page.evaluate(() => window.__BINANCE_FIXTURE__.snapshot());
+      await route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({
+          success: true,
+          code: '000000',
+          data: orders.filter((order) => order.kind === 'basic').map((order) => ({
+            symbol: order.symbol,
+            orderId: order.orderId ?? order.id,
+            clientOrderId: order.clientOrderId ?? order.id,
+            side: order.side,
+            price: order.price,
+            origQty: order.quantity,
+            status: 'NEW',
+          })),
+        }),
+      });
       return;
     }
     if (url.pathname === '/bapi/futures/v1/private/future/order/open-algo-order') {
@@ -274,6 +322,13 @@ export async function openUserscriptScenario(page, scenario, {
       await pending.delivered.promise;
     },
     pendingSubmitSequences: () => [...pendingSubmitResponses.keys()],
+    basicOrderReads: () => basicOrderReadCount,
+    /** Answers the oldest Basic order read held by `host.heldBasicOrderReads`. */
+    releaseBasicOrderRead() {
+      const pending = heldBasicOrderReads.shift();
+      if (!pending) throw new Error('No held basic order read');
+      pending.resolve();
+    },
     conditionalOrderReads: () => conditionalOrderReadCount,
     /** algoIds of the `cancel-algoOrder` requests that reached Binance, in order. */
     conditionalCancelRequests: () => [...conditionalCancelRequests],

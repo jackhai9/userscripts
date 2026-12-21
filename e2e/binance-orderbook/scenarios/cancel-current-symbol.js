@@ -123,6 +123,9 @@ export function createCancelScenario(overrides = {}) {
       conditionalOrderReadFailures: 0,
       heldConditionalOrderReads: 0,
       conditionalCancelFailures: 0,
+      basicOrderReadFailures: 0,
+      heldBasicOrderReads: 0,
+      basicOrderReadResponse: null,
       ...overrides.host,
     },
   };
