@@ -3,7 +3,7 @@
 // @namespace    binance.orderbook.trade
 // @icon         data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2064%2064%22%3E%3Crect%20width%3D%2264%22%20height%3D%2264%22%20rx%3D%2214%22%20fill%3D%22%23f0b90b%22%2F%3E%3Ctext%20x%3D%2232%22%20y%3D%2249%22%20text-anchor%3D%22middle%22%20font-family%3D%22Arial%2C%20sans-serif%22%20font-size%3D%2242%22%20font-weight%3D%22800%22%20fill%3D%22%23111827%22%3EJ%3C%2Ftext%3E%3C%2Fsvg%3E
 // @icon64       data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2064%2064%22%3E%3Crect%20width%3D%2264%22%20height%3D%2264%22%20rx%3D%2214%22%20fill%3D%22%23f0b90b%22%2F%3E%3Ctext%20x%3D%2232%22%20y%3D%2249%22%20text-anchor%3D%22middle%22%20font-family%3D%22Arial%2C%20sans-serif%22%20font-size%3D%2242%22%20font-weight%3D%22800%22%20fill%3D%22%23111827%22%3EJ%3C%2Ftext%3E%3C%2Fsvg%3E
-// @version      2.7.329
+// @version      2.7.330
 // @author       jackhai9
 // @description  单击订单簿价格，按当前开仓/平仓 tab 自动填数量并执行下单，内置数量倍率面板
 // @match        https://www.binance.com/*/futures/*
@@ -246,7 +246,7 @@
       closeShort: localizedText("阶梯平空", "Close Short"),
       cancel: localizedText("撤单", "Cancel"),
       cancelRunning: localizedText("撤单处理中", "Cancelling"),
-      noOrders: localizedText("无挂单", "No Orders"),
+      noOrders: localizedText("无可撤单", "Nothing"),
       accountRebalance: localizedText("账户再平衡", "Account Rebalance"),
       stopLadderByAction: freezeCopy({
         OPEN_LONG: localizedText("停止开多", "Stop Open Long"),
@@ -7873,6 +7873,28 @@
   function isConditionalCancelConfirmed(httpStatus, payload, algoId) {
     return httpStatus === 200 && payload?.success === true && payload.code === "000000" && readAlgoId(payload.data?.algoId) === algoId && payload.data.msg === "success";
   }
+  function formatOptionCancelStatus({ basicCleared, cancelledCount, keptCount }) {
+    if (!basicCleared && cancelledCount === 0) {
+      return keptCount > 0 ? localizedText(
+        `无可撤挂单 · 保留全部平仓 ${keptCount} 笔`,
+        `No cancellable orders · ${keptCount} close-position kept`
+      ) : localizedText("当前交易对无挂单", "No open orders for this symbol");
+    }
+    const parts2 = [localizedText("撤单已完成", "Cancellation completed")];
+    if (cancelledCount > 0) {
+      parts2.push(localizedText(
+        `条件委托已撤 ${cancelledCount} 笔`,
+        `${cancelledCount} conditional cancelled`
+      ));
+    }
+    if (keptCount > 0) {
+      parts2.push(localizedText(
+        `保留全部平仓 ${keptCount} 笔`,
+        `${keptCount} close-position kept`
+      ));
+    }
+    return combineLocalizedText(parts2, " · ");
+  }
 
   // src/binance-orderbook-trade/i18n-usage/install.js
   var USAGE_DATABASE = "pika-i18n-usage";
@@ -9702,6 +9724,7 @@
       ["未知阶梯动作", "Unknown ladder action"],
       ["未识别当前交易对", "Current symbol not recognized"],
       ["交易对正在切换", "Symbol is changing"],
+      ["当前交易对无基础单", "No basic orders for this symbol"],
       ["当前交易对无挂单", "No open orders for this symbol"],
       ["打开当前委托时交易对已变化", "Symbol changed while opening Open Orders"],
       ["未能打开当前委托", "Could not open Open Orders"],
@@ -14891,7 +14914,7 @@
       const unknownSubmissions = recentLadderSubmissions.filter((submission) => submission.expectation?.symbol === symbol && isLadderSubmissionOutcomeUnknown(submission));
       const concludeNoOrders = () => {
         if ([...unlistedSubmissions, ...unknownSubmissions].every(hasLadderSubmissionEnded)) {
-          setLadderStatus(localizedText("当前交易对无挂单", "No open orders for this symbol"));
+          setLadderStatus(localizedText("当前交易对无基础单", "No basic orders for this symbol"));
           return { ok: true, status: "no_orders" };
         }
         const message = localizedText(
@@ -15498,18 +15521,11 @@
         setLadderStatus(conditional.message);
         return { ...basic, ok: false, message: conditional.message, conditional };
       }
-      if (conditional.cancelledCount === 0 && basic.status === "no_orders") return { ...basic, conditional };
-      const parts2 = [localizedText("撤单已完成", "Cancellation completed")];
-      if (conditional.cancelledCount) {
-        parts2.push(localizedText(
-          `条件委托已撤 ${conditional.cancelledCount} 笔`,
-          `${conditional.cancelledCount} conditional cancelled`
-        ));
-      }
-      if (conditional.keptCount) {
-        parts2.push(localizedText(`保留全部平仓 ${conditional.keptCount} 笔`, `${conditional.keptCount} close-position kept`));
-      }
-      setLadderStatus(combineLocalizedText(parts2, " · "));
+      setLadderStatus(formatOptionCancelStatus({
+        basicCleared: basic.status === "cleared",
+        cancelledCount: conditional.cancelledCount,
+        keptCount: conditional.keptCount
+      }));
       return { ...basic, conditional };
     }
     async function runCancelTask(symbol, options) {

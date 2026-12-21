@@ -26,7 +26,7 @@ export const PANEL_COPY = Object.freeze({
     closeShort: localizedText('阶梯平空', 'Close Short'),
     cancel: localizedText('撤单', 'Cancel'),
     cancelRunning: localizedText('撤单处理中', 'Cancelling'),
-    noOrders: localizedText('无挂单', 'No Orders'),
+    noOrders: localizedText('无可撤单', 'Nothing'),
     accountRebalance: localizedText('账户再平衡', 'Account Rebalance'),
     stopLadderByAction: freezeCopy({
       OPEN_LONG: localizedText('停止开多', 'Stop Open Long'),

@@ -3,7 +3,7 @@
 // @namespace    binance.orderbook.trade
 // @icon         data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2064%2064%22%3E%3Crect%20width%3D%2264%22%20height%3D%2264%22%20rx%3D%2214%22%20fill%3D%22%23f0b90b%22%2F%3E%3Ctext%20x%3D%2232%22%20y%3D%2249%22%20text-anchor%3D%22middle%22%20font-family%3D%22Arial%2C%20sans-serif%22%20font-size%3D%2242%22%20font-weight%3D%22800%22%20fill%3D%22%23111827%22%3EJ%3C%2Ftext%3E%3C%2Fsvg%3E
 // @icon64       data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2064%2064%22%3E%3Crect%20width%3D%2264%22%20height%3D%2264%22%20rx%3D%2214%22%20fill%3D%22%23f0b90b%22%2F%3E%3Ctext%20x%3D%2232%22%20y%3D%2249%22%20text-anchor%3D%22middle%22%20font-family%3D%22Arial%2C%20sans-serif%22%20font-size%3D%2242%22%20font-weight%3D%22800%22%20fill%3D%22%23111827%22%3EJ%3C%2Ftext%3E%3C%2Fsvg%3E
-// @version      2.7.329
+// @version      2.7.330
 // @author       jackhai9
 // @description  单击订单簿价格，按当前开仓/平仓 tab 自动填数量并执行下单，内置数量倍率面板
 // @match        https://www.binance.com/*/futures/*
@@ -350,6 +350,7 @@ import {
   CONDITIONAL_CANCEL_PATH,
   classifyConditionalRow,
   createConditionalCancelGuard,
+  formatOptionCancelStatus,
   isConditionalCancelConfirmed,
   readCancellableConditionalOrders,
 } from './core/conditional-cancel.js';
@@ -1305,6 +1306,7 @@ const hasCancellationAccountStream = installOrderSoundScope(
     ['未知阶梯动作', 'Unknown ladder action'],
     ['未识别当前交易对', 'Current symbol not recognized'],
     ['交易对正在切换', 'Symbol is changing'],
+    ['当前交易对无基础单', 'No basic orders for this symbol'],
     ['当前交易对无挂单', 'No open orders for this symbol'],
     ['打开当前委托时交易对已变化', 'Symbol changed while opening Open Orders'],
     ['未能打开当前委托', 'Could not open Open Orders'],
@@ -7426,7 +7428,7 @@ const hasCancellationAccountStream = installOrderSoundScope(
     /** "No orders" needs every order sent just before to have been refused or to have ended. */
     const concludeNoOrders = () => {
       if ([...unlistedSubmissions, ...unknownSubmissions].every(hasLadderSubmissionEnded)) {
-        setLadderStatus(localizedText("当前交易对无挂单", "No open orders for this symbol"));
+        setLadderStatus(localizedText('当前交易对无基础单', 'No basic orders for this symbol'));
         return { ok: true, status: 'no_orders' };
       }
       const message = localizedText(
@@ -8123,17 +8125,11 @@ const hasCancellationAccountStream = installOrderSoundScope(
       setLadderStatus(conditional.message);
       return { ...basic, ok: false, message: conditional.message, conditional };
     }
-    if (conditional.cancelledCount === 0 && basic.status === 'no_orders') return { ...basic, conditional };
-    const parts = [localizedText('撤单已完成', 'Cancellation completed')];
-    if (conditional.cancelledCount) {
-      parts.push(localizedText(
-        `条件委托已撤 ${conditional.cancelledCount} 笔`, `${conditional.cancelledCount} conditional cancelled`,
-      ));
-    }
-    if (conditional.keptCount) {
-      parts.push(localizedText(`保留全部平仓 ${conditional.keptCount} 笔`, `${conditional.keptCount} close-position kept`));
-    }
-    setLadderStatus(combineLocalizedText(parts, ' · '));
+    setLadderStatus(formatOptionCancelStatus({
+      basicCleared: basic.status === 'cleared',
+      cancelledCount: conditional.cancelledCount,
+      keptCount: conditional.keptCount,
+    }));
     return { ...basic, conditional };
   }
 

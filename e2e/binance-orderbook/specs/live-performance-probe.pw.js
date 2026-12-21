@@ -31,13 +31,13 @@ test('user receives complete no-order evidence and can dispose the performance p
   await page.getByRole('button', { name: '撤单' }).click();
   // Then the real-time capture finishes promptly and ignores later mutations and clicks after disposal.
   const snapshot = await finishLivePerformanceProbeWhenReady(page);
-  await expect(page.getByRole('button', { name: '无挂单' })).toBeEnabled();
+  await expect(page.getByRole('button', { name: '无可撤单' })).toBeEnabled();
   expect(() => validateLivePerformanceProbeSnapshot(snapshot)).not.toThrow();
   expect(snapshot.events.map((event) => event.kind)).toContain('first-feedback');
   const firstFeedback = snapshot.events.find((event) => event.kind === 'first-feedback');
   expect(snapshot.finishedAtMonotonicMs - snapshot.startedAtMonotonicMs - firstFeedback.atMs)
     .toBeLessThan(50);
-  expect(snapshot.lastSemanticState.statusText).toBe('当前交易对无挂单');
+  expect(snapshot.lastSemanticState.statusText).toBe('当前交易对无基础单');
 
   const finishedEventCount = snapshot.events.length;
 
@@ -164,13 +164,13 @@ test('user cannot rearm a performance sample until prior no-order feedback clear
   // When the user completes one no-order action and immediately tries to arm another sample.
   await page.getByRole('button', { name: '撤单' }).click();
   await finishLivePerformanceProbeWhenReady(page);
-  await expect(page.getByRole('button', { name: '无挂单' })).toBeEnabled();
+  await expect(page.getByRole('button', { name: '无可撤单' })).toBeEnabled();
   // Then rearming fails until the normal cancellation action becomes ready again.
   await expect(page.evaluate(() => (
     window.__BINANCE_LIVE_PERFORMANCE_PROBE__.arm('cancel-current-symbol-no-orders-too-soon')
   ))).rejects.toThrow(/cannot arm before the cancel UI is fully ready/);
 
-  await expect(page.getByRole('button', { name: '撤单' })).toBeEnabled();
+  await expect(page.getByRole('button', { name: '撤单', exact: true })).toBeEnabled();
   const rearmed = await armLivePerformanceProbe(page, 'cancel-current-symbol-no-orders-second');
   expect(rearmed.startedAtMonotonicMs).toBeNull();
   await destroyLivePerformanceProbe(page);
@@ -246,7 +246,7 @@ test('user receives an explicit overflow failure from a directly injected perfor
   // When the user requests cancellation and generates more events than the declared limit.
   await page.getByRole('button', { name: '撤单' }).click();
   // Then the capture reports discarded events and fails strict validation.
-  await expect(page.getByRole('button', { name: '撤单' })).toBeEnabled();
+  await expect(page.getByRole('button', { name: '撤单', exact: true })).toBeEnabled();
   const snapshot = await page.evaluate(() => window.__BINANCE_LIVE_PERFORMANCE_PROBE__.finish());
   expect(snapshot.dropped.events).toBeGreaterThan(0);
   expect(() => validateLivePerformanceProbeSnapshot(snapshot)).toThrow(/events overflowed/);

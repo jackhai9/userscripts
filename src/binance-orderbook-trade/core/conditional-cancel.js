@@ -8,6 +8,8 @@
  * a misread row cannot cancel a closePosition order or another contract's order.
  */
 
+import { combineLocalizedText, localizedText } from '../../shared/ui-locale.js';
+
 export const CONDITIONAL_CANCEL_PATH = '/bapi/futures/v1/private/future/order/cancel-algoOrder';
 
 /** Binance's algo IDs exceed 2^53 only far in the future; until then an unsafe one is a contract change. */
@@ -119,4 +121,33 @@ export function isConditionalCancelConfirmed(httpStatus, payload, algoId) {
     && payload.code === '000000'
     && readAlgoId(payload.data?.algoId) === algoId
     && payload.data.msg === 'success';
+}
+
+/**
+ * Formats the final status for Option/Alt + Cancel after both Basic and Conditional reads succeed.
+ * Distinguishes "truly no open orders" from "only close-position protection remains".
+ */
+export function formatOptionCancelStatus({ basicCleared, cancelledCount, keptCount }) {
+  if (!basicCleared && cancelledCount === 0) {
+    return keptCount > 0
+      ? localizedText(
+        `无可撤挂单 · 保留全部平仓 ${keptCount} 笔`,
+        `No cancellable orders · ${keptCount} close-position kept`,
+      )
+      : localizedText('当前交易对无挂单', 'No open orders for this symbol');
+  }
+  const parts = [localizedText('撤单已完成', 'Cancellation completed')];
+  if (cancelledCount > 0) {
+    parts.push(localizedText(
+      `条件委托已撤 ${cancelledCount} 笔`,
+      `${cancelledCount} conditional cancelled`,
+    ));
+  }
+  if (keptCount > 0) {
+    parts.push(localizedText(
+      `保留全部平仓 ${keptCount} 笔`,
+      `${keptCount} close-position kept`,
+    ));
+  }
+  return combineLocalizedText(parts, ' · ');
 }

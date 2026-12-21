@@ -47,7 +47,7 @@ test('user gets no-order feedback in the FlexLayout panel while another symbol k
   await page.getByRole('button', { name: '撤单', exact: true }).click();
 
   // Then the panel reports no current orders, keeps every other-symbol order, and restores the view
-  await expect(page.getByRole('button', { name: '无挂单' })).toBeVisible();
+  await expect(page.getByRole('button', { name: '无可撤单' })).toBeVisible();
   const state = await readFixtureState(page);
   expect(state.dialogOpen).toBe(false);
   expect(state.orders).toEqual(otherSymbolOrders(scenario));

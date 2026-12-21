@@ -50,7 +50,7 @@ for (const entry of CANCEL_COVERING_SCENARIOS) {
     // When the user requests cancellation and makes the declared native decision if current orders exist.
     await page.getByRole('button', { name: '撤单' }).click();
     if (!hasCurrentOrders) {
-      await expect(page.getByRole('button', { name: '无挂单' })).toBeVisible();
+      await expect(page.getByRole('button', { name: '无可撤单' })).toBeVisible();
     } else {
       await expect(page.getByRole('dialog')).toBeVisible();
       await expect.poll(async () => (await readFixtureState(page)).showOrders).toBe(

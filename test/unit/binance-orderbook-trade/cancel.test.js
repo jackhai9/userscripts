@@ -48,7 +48,8 @@ test('user sees cancellation availability and completion in the action button', 
   assert.equal(running.disabled, true);
   assert.equal(formatLocalizedText(running.label, UI_LOCALE_ZH_CN), '撤单处理中');
   assert.equal(noOrders.disabled, false);
-  assert.equal(formatLocalizedText(noOrders.label, UI_LOCALE_EN), 'No Orders');
+  assert.equal(formatLocalizedText(noOrders.label, UI_LOCALE_ZH_CN), '无可撤单');
+  assert.equal(formatLocalizedText(noOrders.label, UI_LOCALE_EN), 'Nothing');
   assert.equal(blocked.disabled, true);
   assert.equal(formatLocalizedText(blocked.label, UI_LOCALE_ZH_CN), '撤单');
 });

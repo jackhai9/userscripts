@@ -409,7 +409,7 @@ test('user regains account rebalance eligibility after cancelling with no orders
 
   // When the user clicks cancellation even though the current symbol has no orders.
   await page.locator('[data-ladder-cancel-symbol]').evaluate(button => button.click());
-  await expect(page.locator('#jh-binance-ladder-status')).toHaveText('当前交易对无挂单');
+  await expect(page.locator('#jh-binance-ladder-status')).toHaveText('当前交易对无基础单');
   await page.clock.runFor(32);
 
   // Then qualification is withdrawn without opening a native dialog or sending a trading request.

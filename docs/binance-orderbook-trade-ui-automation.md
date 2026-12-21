@@ -392,7 +392,7 @@ The completion observer rechecks in a microtask after relevant DOM mutations so 
 sees the probe's semantic sample from the same mutation batch; it must not wait for an
 unrelated later mutation to discover that the action already finished.
 Each isolated sample must begin from the normal enabled `撤单` state with no native
-dialog visible. `arm()` rejects a sample while the prior `无挂单` feedback window is
+dialog visible. `arm()` rejects a sample while the prior `无可撤单` feedback window is
 still active, rather than recording that carry-over as the next run's first feedback.
 
 Pass the validated probe snapshots to
