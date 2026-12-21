@@ -1242,7 +1242,7 @@ The user decided on 2026-12-17 that three actions need one click. Every other na
   runs after the ladder ended. Every cancellation first waits for place-order requests that have no response yet
   (at most 12 seconds), including one whose native click preceded Stop and whose request starts up to 3.5 seconds
   later, because Stop ends a ladder without its last response. A maker accepted within the last two
-  seconds, or one whose outcome is unknown, must be listed or ended before the result can be `当前交易对无挂单`;
+  seconds, or one whose outcome is unknown, must be listed or ended before the result can be `当前交易对无基础单`;
   otherwise the cancellation fails and asks the user to check Open Orders and Trade History. Stop ends a paused ladder without ending the cancellation. After a confirmed
   clear the round no longer prices beyond its cancelled makers; after any other result it still does. A failed
   cancellation never ends the ladder, and its reason has its own row (`jh-binance-cancel-failure`) because
@@ -1557,7 +1557,7 @@ When a pane is found through `aria-controls`, confirm it contains current-orders
 
 Find `全撤` / `Cancel All` only as a visible, enabled native button inside the verified current-orders scope. Do not depend on Binance utility classes such as `cursor-pointer`; the page's native button classes can change independently of its label and role. The Conditional sub-tab has a button with the same label, so the gates after every wait, including the last one before the click, must still find Basic selected. Only a visible, selected Basic tab proves the scope; missing sub-tabs (for example during a re-render, or a layout without them) stop the workflow before the click. When the workflow ends, it restores the original sub-tab only while Basic is visibly still selected, before and after restoring the symbol filter; a sub-tab the user selected meanwhile stays, even if it is hidden.
 
-Before opening the native dialog, the script decides whether the current symbol has Basic orders. Current-symbol rows or the filtered Cancel All control mean it has orders, and an account-wide `当前委托(0)` count means it has none. The `暂无当前委托。` text alone does not: it must be backed by the native Basic list's committed empty state, because a loading list could show that text before its data. With neither proof at the 1.6-second final read, report `读取挂单时未确认当前委托列表已加载完成` instead of `当前交易对无挂单`, open no dialog, and restore the temporary view. A loading list that shows the empty text was not observed live; the offline fixture covers it.
+Before opening the native dialog, the script decides whether the current symbol has Basic orders. Current-symbol rows or the filtered Cancel All control mean it has orders, and an account-wide `当前委托(0)` count means it has none. The `暂无当前委托。` text alone does not: it must be backed by the native Basic list's committed empty state, because a loading list could show that text before its data. With neither proof at the 1.6-second final read, report `读取挂单时未确认当前委托列表已加载完成` instead of `当前交易对无基础单`, open no dialog, and restore the temporary view. A loading list that shows the empty text was not observed live; the offline fixture covers it.
 
 After a confirmed Cancel All, an account-wide `当前委托(0)` count proves completion. While other contracts keep that count above zero, the absence of visible current-symbol rows is only a candidate: the native Basic list must also have committed its own empty state (`loading` false, no current-symbol items, the list's `emptyState` mounted), read through the same current-Fiber adapter as capacity recovery, and the candidate must hold for the settle window. If no rows are visible but that state is not committed by the deadline, report `等待撤单完成时未确认当前委托列表已加载完成` rather than a completion or a remaining order. On 2026-12-03 a live EVAAUSDT Cancel All briefly set `loading` true while the old row stayed mounted, then committed the empty state after the count reached zero; with an EVAAUSDT order open, the BTCUSDT Basic list with the symbol filter on committed the empty state while the count was one. A reload that removes the rows before the data arrives was not observed live and is covered by the offline fixture.
 
@@ -1618,7 +1618,9 @@ The step runs after a Basic result of `cleared` or `no_orders`, under the same t
 shared account lock:
 1. **Read.** It reads `open-algo-order`. The allow-list is the symbol's `NEW` orders with
    `closePosition:false`. A closePosition order with a quantity, or another order without
-   one, is a contract error. An empty allow-list touches nothing.
+   one, is a contract error. An empty allow-list touches nothing; when Basic also had no
+   orders, the status reports `无可撤挂单 · 保留全部平仓 N 笔` if closePosition orders
+   remain, or `当前交易对无挂单` when none do.
 2. **Open the list.** It selects Current Orders → Conditional with other symbols hidden.
    It requires as many current-symbol rows that read as `<decimal> <base>` as the
    allow-list holds. A row that reads as neither that nor `全部平仓` stops the step.

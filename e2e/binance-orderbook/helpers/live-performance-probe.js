@@ -119,7 +119,7 @@ export function waitForBinanceLivePerformanceCompletion(options = {}) {
 
     if (kind === 'no-orders') {
       if (hasEvent(snapshot, 'dialog-visible') || hasEvent(snapshot, 'dialog-action')) return false;
-      return state.cancelButtonText === '无挂单' || /当前交易对无挂单/.test(state.statusText);
+      return state.cancelButtonText === '无可撤单' || /当前交易对无基础单/.test(state.statusText);
     }
 
     const dialogActions = snapshot.events.filter((event) => event.kind === 'dialog-action');

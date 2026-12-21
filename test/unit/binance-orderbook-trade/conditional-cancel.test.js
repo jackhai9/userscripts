@@ -4,9 +4,15 @@ import assert from 'node:assert/strict';
 import {
   classifyConditionalRow,
   createConditionalCancelGuard,
+  formatOptionCancelStatus,
   isConditionalCancelConfirmed,
   readCancellableConditionalOrders,
 } from '../../../src/binance-orderbook-trade/core/conditional-cancel.js';
+import {
+  formatLocalizedText,
+  UI_LOCALE_EN,
+  UI_LOCALE_ZH_CN,
+} from '../../../src/shared/ui-locale.js';
 
 /** An `open-algo-order` item in the fields observed on RESOLVUSDT, 2026-12-20. */
 function algo(algoId, { symbol = 'RESOLVUSDT', closePosition = false, algoStatus = 'NEW', quantity = '1.0' } = {}) {
@@ -135,4 +141,54 @@ test('user sees a request refused for its method keep its reason', () => {
   // Then nothing is admitted and the reason is kept.
   assert.equal(result, null);
   assert.deepEqual(guard.refusals, ['method DELETE']);
+});
+
+test('user sees exact Option-cancel status across no-order, protection-only, and completed outcomes', () => {
+  // Given all combinations of Basic cleared, quantity conditional cancellations, and kept close-position orders.
+  const cases = [
+    {
+      input: { basicCleared: false, cancelledCount: 0, keptCount: 0 },
+      zh: '当前交易对无挂单',
+      en: 'No open orders for this symbol',
+    },
+    {
+      input: { basicCleared: false, cancelledCount: 0, keptCount: 1 },
+      zh: '无可撤挂单 · 保留全部平仓 1 笔',
+      en: 'No cancellable orders · 1 close-position kept',
+    },
+    {
+      input: { basicCleared: true, cancelledCount: 0, keptCount: 0 },
+      zh: '撤单已完成',
+      en: 'Cancellation completed',
+    },
+    {
+      input: { basicCleared: true, cancelledCount: 0, keptCount: 2 },
+      zh: '撤单已完成 · 保留全部平仓 2 笔',
+      en: 'Cancellation completed · 2 close-position kept',
+    },
+    {
+      input: { basicCleared: false, cancelledCount: 2, keptCount: 0 },
+      zh: '撤单已完成 · 条件委托已撤 2 笔',
+      en: 'Cancellation completed · 2 conditional cancelled',
+    },
+    {
+      input: { basicCleared: true, cancelledCount: 2, keptCount: 1 },
+      zh: '撤单已完成 · 条件委托已撤 2 笔 · 保留全部平仓 1 笔',
+      en: 'Cancellation completed · 2 conditional cancelled · 1 close-position kept',
+    },
+  ];
+
+  // When each outcome is formatted for Chinese and English panels.
+  const formatted = cases.map(({ input }) => {
+    const status = formatOptionCancelStatus(input);
+    return {
+      zh: formatLocalizedText(status, UI_LOCALE_ZH_CN),
+      en: formatLocalizedText(status, UI_LOCALE_EN),
+    };
+  });
+
+  // Then each status states only what was checked, cancelled, or kept.
+  cases.forEach(({ zh, en }, index) => {
+    assert.deepEqual(formatted[index], { zh, en });
+  });
 });

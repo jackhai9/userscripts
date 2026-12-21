@@ -70,7 +70,7 @@ test('user receives immediate no-order feedback when the account is empty', asyn
   // When the user requests cancellation.
   await page.getByRole('button', { name: '撤单' }).click();
   // Then the panel reports no orders promptly without opening a dialog or moving other controls.
-  await expect(page.getByRole('button', { name: '无挂单' })).toBeVisible();
+  await expect(page.getByRole('button', { name: '无可撤单' })).toBeVisible();
 
   const state = await readFixtureState(page);
   expect(state.dialogOpen).toBe(false);
@@ -94,7 +94,7 @@ test('user cannot cancel orders on another symbol through the current-symbol act
   // When the user requests current-symbol cancellation.
   await page.getByRole('button', { name: '撤单' }).click();
   // Then the panel reports no current orders and preserves every other-symbol order.
-  await expect(page.getByRole('button', { name: '无挂单' })).toBeVisible();
+  await expect(page.getByRole('button', { name: '无可撤单' })).toBeVisible();
 
   const state = await readFixtureState(page);
   expect(state.dialogOpen).toBe(false);
@@ -543,7 +543,7 @@ test('user is told the Basic list has not finished loading instead of having no 
 
   // Then the script reports the unconfirmed list, opens no dialog and restores the original view.
   await expect(page.getByText('读取挂单时未确认当前委托列表已加载完成')).toBeVisible({ timeout: 10_000 });
-  await expect(page.getByText('当前交易对无挂单')).toHaveCount(0);
+  await expect(page.getByText('当前交易对无基础单')).toHaveCount(0);
   await expect(page.getByRole('dialog')).toHaveCount(0);
   const state = await readFixtureState(page);
   expect(state.orders).toEqual(ORDER_SETS.both);

@@ -164,3 +164,39 @@ test('user who Option-cancels sees the Basic result kept and the conditional ste
   expect(host.conditionalCancelRequests()).toEqual([]);
   expect(await host.remainingIds()).toEqual(['cond-a']);
 });
+
+test('user with only a close-position TP/SL sees kept protection on Option-cancel and no basic orders on plain cancel', async ({ page }) => {
+  // Given only the contract's close-position TP/SL protection is open.
+  const host = await openWith(page, [PROTECTION]);
+
+  // When the user plain-clicks cancel.
+  await page.locator(CANCEL).click();
+
+  // Then plain cancel states that there are no Basic orders without claiming the symbol has no orders at all.
+  await expect(page.locator(STATUS)).toHaveText('当前交易对无基础单');
+  await expect(page.locator(CANCEL)).toHaveText('无可撤单');
+  expect(host.conditionalCancelRequests()).toEqual([]);
+
+  // When the user Option-clicks cancel on the same protection-only state.
+  await page.locator(CANCEL).click({ modifiers: ['Alt'] });
+
+  // Then Option-cancel reports no cancellable orders while naming the kept close-position protection.
+  await expect(page.locator(STATUS)).toHaveText('无可撤挂单 · 保留全部平仓 1 笔');
+  await expect(page.locator(CANCEL)).toHaveText('无可撤单');
+  expect(host.conditionalCancelRequests()).toEqual([]);
+  expect(await host.remainingIds()).toEqual(['cond-tpsl']);
+});
+
+test('user who Option-cancels with no Basic or conditional orders sees that the symbol truly has no open orders', async ({ page }) => {
+  // Given only another contract has a conditional order, while the current contract has none.
+  const host = await openWith(page, [OTHER_CONDITIONAL]);
+
+  // When the user Option-clicks cancel.
+  await page.locator(CANCEL).click({ modifiers: ['Alt'] });
+
+  // Then Option-cancel confirms the current symbol has no open orders at all.
+  await expect(page.locator(STATUS)).toHaveText('当前交易对无挂单');
+  await expect(page.locator(CANCEL)).toHaveText('无可撤单');
+  expect(host.conditionalCancelRequests()).toEqual([]);
+  expect(await host.remainingIds()).toEqual(['cond-other']);
+});
