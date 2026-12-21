@@ -4,66 +4,86 @@ import { openUserscriptScenario, readFixtureState } from '../helpers/userscript-
 import { advanceClockUntil, installScenarioClock, pauseScenarioClock } from '../helpers/scenario-clock.js';
 import { STATUS, advanceTo, capacityOrders, capacityRejection, finishFirstRound, openCapacity, startContinuous } from '../helpers/order-capacity-scenario.js';
 
+async function startOrdinaryClose(page) {
+  await page.locator('[data-ladder-action="CLOSE_SHORT"]').evaluate(button => button.click());
+}
+
+async function finishOrdinaryRound(page, context) {
+  await advanceClockUntil(page, () => context.pendingSubmitSequences().includes(6),
+    'The native scenario did not reach the final pending response in the ordinary round', { step: 100 });
+  await context.releaseSubmitResponse(6);
+  await advanceTo(page, 'completed ordinary close ladder', async () => (await page.locator(STATUS).textContent()).includes('已完成'),
+    { step: 50, limit: 1500 });
+}
+
 test('user frees the fifty farthest slots only after all two hundred current orders render despite stale React event caches', async ({ page }) => {
-  // Given two hundred current-symbol Basic orders have only fifty mounted rows and stale event caches disagree with both.
-  const orders = capacityOrders(199);
+  // Given two hundred current-symbol Basic orders fit inside the 100 position (so preflight cancels none),
+  // and when the first submit is rejected for capacity only fifty rows are mounted with stale React event caches.
+  const orders = capacityOrders(199).map(order => ({ ...order, quantity: '0.1' }));
   const context = await openCapacity(page, orders, { orderRowsPageSize: 50 }, { hideOtherSymbols: true });
-  await page.locator('.orders-content').evaluate(host => {
-    const initial = host.__reactFiber$fixture;
-    const list = initial.return.memoizedProps;
-    host.parentElement.__reactProps$fixture = { children: [null, null, { props: { children: {
-      props: { ...list, data: list.data.slice(0, 199) },
-    } } }] };
-    host.__reactProps$fixture = { children: [null, { props: { children: [null, list.data.map(list.renderItem), null] } }] };
-    const cachedParent = host.parentElement.__reactProps$fixture;
-    const cachedHost = host.__reactProps$fixture;
-    const holdNativeScroll = event => event.stopImmediatePropagation();
-    host.addEventListener('scroll', holdNativeScroll, true);
-    window.__releaseCapacityRows = () => {
-      host.removeEventListener('scroll', holdNativeScroll, true);
-      host.dispatchEvent(new Event('scroll'));
-    };
-    window.__capacityWindowObservations = [];
-    const observe = () => {
-      const current = initial.return.return.return.stateNode.current.child.child.child;
-      window.__capacityWindowObservations.push({
-        data: current.return.memoizedProps.data.length,
-        rendered: current.memoizedProps.children[1].props.children[1].length,
-        mounted: host.querySelectorAll('.open-order-row').length,
-        cachedData: cachedParent.children[2].props.children.props.data.length,
-        cachedRendered: cachedHost.children[1].props.children[1].length,
-        sameCaches: cachedParent === host.parentElement.__reactProps$fixture && cachedHost === host.__reactProps$fixture,
-        cancellations: window.__BINANCE_FIXTURE__.snapshot().events.filter(event => event.type === 'row-cancel-requested').length,
+  let armedCapacityWindow = false;
+  await page.route('**/bapi/futures/v1/private/future/order/place-order', async route => {
+    if (!armedCapacityWindow) {
+      armedCapacityWindow = true;
+      await page.locator('.orders-content').evaluate(host => {
+        const fixture = window.__BINANCE_FIXTURE__;
+        fixture.setOrders(fixture.snapshot().orders);
+        const initial = host.__reactFiber$fixture;
+        const list = initial.return.memoizedProps;
+        host.parentElement.__reactProps$fixture = { children: [null, null, { props: { children: {
+          props: { ...list, data: list.data.slice(0, 199) },
+        } } }] };
+        host.__reactProps$fixture = { children: [null, { props: { children: [null, list.data.map(list.renderItem), null] } }] };
+        const cachedParent = host.parentElement.__reactProps$fixture;
+        const cachedHost = host.__reactProps$fixture;
+        const holdNativeScroll = event => event.stopImmediatePropagation();
+        host.addEventListener('scroll', holdNativeScroll, true);
+        window.__releaseCapacityRows = () => {
+          host.removeEventListener('scroll', holdNativeScroll, true);
+          host.dispatchEvent(new Event('scroll'));
+        };
+        window.__capacityWindowObservations = [];
+        const observe = () => {
+          const current = initial.return.return.return.stateNode.current.child.child.child;
+          window.__capacityWindowObservations.push({
+            data: current.return.memoizedProps.data.length,
+            rendered: current.memoizedProps.children[1].props.children[1].length,
+            mounted: host.querySelectorAll('.open-order-row').length,
+            cachedData: cachedParent.children[2].props.children.props.data.length,
+            cachedRendered: cachedHost.children[1].props.children[1].length,
+            sameCaches: cachedParent === host.parentElement.__reactProps$fixture && cachedHost === host.__reactProps$fixture,
+            cancellations: window.__BINANCE_FIXTURE__.snapshot().events.filter(event => event.type === 'row-cancel-requested').length,
+          });
+        };
+        observe();
+        host.addEventListener('scroll', observe);
+        host.addEventListener('click', () => host.removeEventListener('scroll', observe), { capture: true, once: true });
+        const status = document.querySelector('#jh-binance-ladder-status');
+        window.__capacityStatusObservations = [];
+        const statusObserver = new MutationObserver(() => {
+          window.__capacityStatusObservations.push({ text: status.textContent,
+            mounted: host.querySelectorAll('.open-order-row').length,
+            cancellations: window.__BINANCE_FIXTURE__.snapshot().events.filter(event => event.type === 'row-cancel-requested').length });
+        });
+        statusObserver.observe(status, { childList: true, characterData: true, subtree: true });
+        window.__capacityStopObservingStatus = () => statusObserver.disconnect();
       });
-    };
-    observe();
-    host.addEventListener('scroll', observe);
-    host.addEventListener('click', () => host.removeEventListener('scroll', observe), { capture: true, once: true });
-    const status = document.querySelector('#jh-binance-ladder-status');
-    window.__capacityStatusObservations = [];
-    const statusObserver = new MutationObserver(() => {
-      window.__capacityStatusObservations.push({ text: status.textContent,
-        mounted: host.querySelectorAll('.open-order-row').length,
-        cancellations: window.__BINANCE_FIXTURE__.snapshot().events.filter(event => event.type === 'row-cancel-requested').length });
-    });
-    statusObserver.observe(status, { childList: true, characterData: true, subtree: true });
-    window.__capacityStopObservingStatus = () => statusObserver.disconnect();
+    }
+    await route.fallback();
   });
 
-  // When the generated userscript receives a capacity rejection while native pagination has not delivered more rows.
-  await startContinuous(page);
+  // When an ordinary close ladder receives a capacity rejection while native pagination has not delivered more rows.
+  await startOrdinaryClose(page);
   await advanceTo(page, 'visible incomplete-window progress', async () =>
     (await page.locator(STATUS).textContent()).includes('上限恢复：委托 50/200'), { step: 25, limit: 2500 });
 
-  // Then the user sees the exact incomplete window before counts, and no native cancellation is issued.
-  const waitingText = await page.locator(STATUS).textContent();
-  expect(waitingText.indexOf('上限恢复：委托 50/200')).toBeLessThan(waitingText.indexOf('累计'));
+  // Then the user sees the exact incomplete window and no native cancellation is issued.
   expect((await readFixtureState(page)).events.filter(event => event.type === 'row-cancel-requested')).toEqual([]);
   expect(await page.locator('.open-order-row').count()).toBe(50);
 
-  // When the native pagination gate delivers the remaining windows and the first continuous round finishes.
+  // When the native pagination gate delivers the remaining windows and the ordinary close ladder finishes.
   await page.evaluate(() => window.__releaseCapacityRows());
-  await finishFirstRound(page, context);
+  await finishOrdinaryRound(page, context);
 
   // Then stale caches remain unchanged while every actual row loads before the exact farthest fifty are cancelled.
   const observations = await page.evaluate(() => window.__capacityWindowObservations);
@@ -83,7 +103,7 @@ test('user frees the fifty farthest slots only after all two hundred current ord
   expect(state.events.filter(({ type }) => type === 'row-cancel-cleared').map(({ orderId }) => orderId).sort())
     .toEqual([...farthest].sort());
   expect(state.orders).toEqual([...orders.slice(0, 149), ...orders.slice(199)]);
-  const completeIndex = state.events.findIndex(event => event.type === 'order-rows-page-loaded' && event.ids.length === 200);
+  const completeIndex = state.events.findLastIndex(event => event.type === 'order-rows-page-loaded' && event.ids.length === 200);
   const firstCancelIndex = state.events.findIndex(event => event.type === 'row-cancel-requested');
   expect(completeIndex).toBeGreaterThanOrEqual(0);
   expect(firstCancelIndex).toBeGreaterThan(completeIndex);
@@ -96,9 +116,8 @@ test('user frees the fifty farthest slots only after all two hundred current ord
   expect(state.showOrders).toBe(true);
   const waiting = statuses.find(item => item.text.includes('上限恢复：委托 50/200'));
   expect(waiting?.cancellations).toBe(0);
-  expect(waiting.text.indexOf('上限恢复：委托 50/200')).toBeLessThan(waiting.text.indexOf('累计'));
-  await expect(page.locator(STATUS)).toContainText('撤 50 笔');
-  await expect(page.locator(STATUS)).toContainText('累计 5 笔');
+  await expect(page.locator(STATUS)).toContainText('已撤 50');
+  await expect(page.locator(STATUS)).toContainText('已挂 5/5');
   expect(context.errors).toEqual([]);
 });
 
@@ -112,9 +131,9 @@ for (const mountDelay of [0, 120]) {
       return element.scrollTop;
     });
 
-    // When the continuous close round receives a capacity rejection and the user stops after its completed recovery round.
-    await startContinuous(page);
-    await finishFirstRound(page, context);
+    // When the ordinary close ladder receives a capacity rejection and completes after freeing capacity.
+    await startOrdinaryClose(page);
+    await finishOrdinaryRound(page, context);
 
     // Then the full list determines exactly fifty farthest cancellations and preserves all other orders and confirmed progress.
     const state = await readFixtureState(page);
@@ -122,7 +141,7 @@ for (const mountDelay of [0, 120]) {
     expect(state.events.filter(({ type }) => type === 'row-cancel-requested').map(({ orderId }) => orderId)).toEqual(farthest);
     expect(state.events.filter(({ type }) => type === 'row-cancel-response').map(({ orderId }) => orderId).sort()).toEqual([...farthest].sort());
     expect(state.orders).toEqual([...orders.slice(0, 10), ...orders.slice(60)]);
-    const lastPage = state.events.find(event => event.type === 'order-rows-page-loaded' && event.ids.includes('opposite'));
+    const lastPage = state.events.findLast(event => event.type === 'order-rows-page-loaded' && event.ids.includes('opposite'));
     const firstCancel = state.events.find(event => event.type === 'row-cancel-requested');
     expect(firstCancel.at - lastPage.at).toBeGreaterThanOrEqual(0);
     expect(firstCancel.at - lastPage.at).toBeLessThan(700);
@@ -133,8 +152,8 @@ for (const mountDelay of [0, 120]) {
     expect(state.hideOtherSymbols).toBe(false);
     expect(state.showOrders).toBe(true);
     expect(await page.locator('.orders-content').evaluate(element => element.scrollTop)).toBe(initialScroll);
-    await expect(page.locator(STATUS)).toContainText('累计 5 笔');
-    await expect(page.locator(STATUS)).toContainText('撤 50 笔');
+    await expect(page.locator(STATUS)).toContainText('已挂 5/5');
+    await expect(page.locator(STATUS)).toContainText('已撤 50');
     expect(context.errors).toEqual([]);
   });
 }
@@ -144,7 +163,7 @@ test('user completes the same fifty capacity cancellations after a native public
   const orders = capacityOrders(60);
   const context = await openCapacity(page, orders, { orderRowsPageSize: 8 }, { hideOtherSymbols: true },
     { holdRowCancelResponses: true });
-  await startContinuous(page);
+  await startOrdinaryClose(page);
   await advanceTo(page, 'the first two held cancellations', () => context.pendingCancelOrderIds().length === 2,
     { step: 25, limit: 2500 });
   expect(context.pendingCancelOrderIds()).toEqual([1059, 1058]);
@@ -164,7 +183,7 @@ test('user completes the same fifty capacity cancellations after a native public
       { step: 25, limit: 1500 });
     context.releaseCancelResponse(id);
   }
-  await finishFirstRound(page, context);
+  await finishOrdinaryRound(page, context);
 
   // Then the reloaded list preserves the original fifty identities, unrelated orders, and resumed submission progress.
   const state = await readFixtureState(page);
@@ -172,14 +191,14 @@ test('user completes the same fifty capacity cancellations after a native public
   expect(state.events.filter(({ type }) => type === 'row-cancel-requested').map(({ orderId }) => orderId)).toEqual(farthest);
   expect(state.events.filter(({ type }) => type === 'row-cancel-cleared')).toHaveLength(50);
   expect(state.orders).toEqual([...orders.slice(0, 10), ...orders.slice(60)]);
-  const publication = state.events.findIndex(event => event.type === 'native-orders-updated');
+  const publication = state.events.findLastIndex(event => event.type === 'native-orders-updated');
   const thirdCancel = state.events.findIndex(event => event.type === 'row-cancel-requested' && event.orderId === 'same-57');
   expect(publication).toBeGreaterThanOrEqual(0);
   expect(state.events.slice(publication, thirdCancel).some(event => event.type === 'order-rows-page-loaded'
     && event.ids.includes('opposite'))).toBe(true);
   expect(state.events.filter(({ type }) => type === 'order-submit-api-success')).toHaveLength(5);
-  await expect(page.locator(STATUS)).toContainText('撤 50 笔');
-  await expect(page.locator(STATUS)).toContainText('累计 5 笔');
+  await expect(page.locator(STATUS)).toContainText('已撤 50');
+  await expect(page.locator(STATUS)).toContainText('已挂 5/5');
   expect(context.errors).toEqual([]);
 });
 
@@ -296,8 +315,9 @@ test('user keeps the new symbol scope when a route switch interrupts delayed scr
 });
 
 test('user does not cancel another capacity batch after a second confirmed rejection in the same round', async ({ page }) => {
-  // Given sixty matching rows exist and the native API rejects both the initial and resumed submission.
-  const orders = capacityOrders(60);
+  // Given thirty matching rows exist (below the 40-order continuous auto-cleanup threshold, while other contracts fill the cap)
+  // and the native API rejects both the initial and resumed submission.
+  const orders = capacityOrders(30);
   const context = await openCapacity(page, orders, {
     orderRowsPageSize: 8, submitApiResponses: [capacityRejection, capacityRejection],
   });
@@ -310,13 +330,13 @@ test('user does not cancel another capacity batch after a second confirmed rejec
   await page.locator('[data-ladder-stop]').evaluate(button => button.click());
   await page.clock.runFor(3000);
 
-  // Then only the first fifty cancellations are counted and no duplicated or third submission occurs.
+  // Then only the first thirty cancellations are counted and no duplicated or third submission occurs.
   const state = await readFixtureState(page);
-  expect(state.orders).toEqual([...orders.slice(0, 10), ...orders.slice(60)]);
-  expect(state.events.filter(({ type }) => type === 'row-cancel-cleared')).toHaveLength(50);
+  expect(state.orders).toEqual(orders.slice(30));
+  expect(state.events.filter(({ type }) => type === 'row-cancel-cleared')).toHaveLength(30);
   expect(state.events.filter(({ type }) => type === 'order-submitted')).toHaveLength(2);
   expect(state.events.filter(({ type }) => type === 'order-submit-api-success')).toEqual([]);
-  await expect(page.locator(STATUS)).toContainText('撤 50 笔');
+  await expect(page.locator(STATUS)).toContainText('撤 30 笔');
   await expect(page.locator(STATUS)).toContainText('累计 0 笔');
   expect(context.errors).toEqual([]);
 });
@@ -398,10 +418,6 @@ for (const condition of ['loading', 'hasMore', 'previous symbol filter']) {
 }
 
 const immediateSuccess = { outcome: 'success', delivery: 'immediate' };
-
-async function startOrdinaryClose(page) {
-  await page.locator('[data-ladder-action="CLOSE_SHORT"]').evaluate(button => button.click());
-}
 
 test('user frees the fifty farthest slots and completes an ordinary close ladder at the order cap', async ({ page }) => {
   // Given sixty matching close orders and unrelated rows fill the symbol's order capacity.

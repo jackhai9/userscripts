@@ -8,10 +8,13 @@ import {
 } from '../../../src/shared/ui-locale.js';
 
 import {
+  CONTINUOUS_LADDER_AUTO_CLEANUP_THRESHOLD,
   CONTINUOUS_LADDER_COOLDOWN_MS,
   CONTINUOUS_LADDER_LONG_RECOVERY_COOLDOWN_MS,
   CONTINUOUS_LADDER_READY_CHECK_MS,
   CONTINUOUS_LADDER_RECOVERY_COOLDOWN_MS,
+  OpenOrdersPayloadContractError,
+  countCurrentSymbolBasicOrders,
   createContinuousLadderProgress,
   formatActiveContinuousLadderProgress,
   formatContinuousLadderProgress,
@@ -716,4 +719,45 @@ test('user cannot start the next close round one millisecond before the full coo
   assert.equal(finished, true);
   assert.equal(now, 1000);
   assert.equal(pending, null);
+});
+
+test('user counts only the current symbol Basic orders and rejects malformed open-orders payloads', () => {
+  // Given an open-orders payload with current-symbol and other-symbol Basic orders plus malformed inputs.
+  const payload = {
+    success: true,
+    data: [
+      { symbol: 'HYPEUSDT', orderId: 1 },
+      { symbol: 'BTCUSDT', orderId: 2 },
+      { symbol: 'HYPEUSDT', orderId: 3 },
+    ],
+  };
+
+  // When the current symbol Basic orders are counted and invalid payloads are evaluated.
+  const count = countCurrentSymbolBasicOrders(payload, 'HYPEUSDT');
+  const zero = countCurrentSymbolBasicOrders({ success: true, data: [] }, 'HYPEUSDT');
+
+  // Then only exact current-symbol rows count, the threshold is 40, and contract violations throw.
+  assert.equal(CONTINUOUS_LADDER_AUTO_CLEANUP_THRESHOLD, 40);
+  assert.equal(count, 2);
+  assert.equal(zero, 0);
+  assert.throws(
+    () => countCurrentSymbolBasicOrders({ success: false, data: [] }, 'HYPEUSDT'),
+    (error) => error instanceof OpenOrdersPayloadContractError && /缺少列表数据/.test(error.message),
+  );
+  assert.throws(
+    () => countCurrentSymbolBasicOrders({ success: true, data: null }, 'HYPEUSDT'),
+    OpenOrdersPayloadContractError,
+  );
+  assert.throws(
+    () => countCurrentSymbolBasicOrders(payload, ''),
+    (error) => error instanceof OpenOrdersPayloadContractError && /缺少交易对/.test(error.message),
+  );
+  assert.throws(
+    () => countCurrentSymbolBasicOrders({ success: true, data: [{ orderId: 1 }] }, 'HYPEUSDT'),
+    (error) => error instanceof OpenOrdersPayloadContractError && /返回项缺少交易对/.test(error.message),
+  );
+  assert.throws(
+    () => countCurrentSymbolBasicOrders({ success: true, data: [{ symbol: '' }] }, 'HYPEUSDT'),
+    OpenOrdersPayloadContractError,
+  );
 });

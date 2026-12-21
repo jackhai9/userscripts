@@ -1230,8 +1230,8 @@ and the evidence report contract are owned by
 
 The user decided on 2026-12-17 that three actions need one click. Every other native confirmation stays manual.
 
-- **Cancel (panel).** The script confirms Binance's cancel-all dialog once when its question names the captured
-  contract and its Basic orders. The older question without a contract, a synthetic click on the panel button and a
+- **Cancel (panel and continuous-close automatic cleanup).** The script confirms Binance's cancel-all dialog once when its question names the captured
+  contract and its Basic orders — both after a trusted panel click (2026-12-17) and during continuous-close automatic cleanup at 40 Basic orders (2026-12-22). The older question without a contract, a synthetic click on the panel button and a
   changed symbol leave the confirmation to the user. Because Binance reveals the inserted dialog through CSS alone,
   the script polls its visibility every 25 ms until it is seen.
   A running ladder does not have to be stopped (user decision, 2026-12-17). Both workflows operate the native
@@ -1648,6 +1648,35 @@ account tab are restored as in the Basic workflow.
 
 Not live-tested: the grid account layout (the Intel Mac) and the English labels
 (`Close Position` is assumed).
+
+### Continuous close automatic cleanup
+
+Before each round of a continuous close ladder (`startContinuousLadder`, including round 1), the
+script clears piled-up Basic orders once the current symbol reaches **40** Basic orders
+(`CONTINUOUS_LADDER_AUTO_CLEANUP_THRESHOLD`, 2.7.331; user decisions of 2026-12-18 and 2026-12-22):
+
+1. **Fast-path prune.** If the bottom `当前委托(N)` count is readable and `< 40`, no network read is
+   sent because the account-wide count includes every contract and conditional orders.
+2. **Authoritative read.** Otherwise the script waits for Binance headers and calls
+   `POST /bapi/futures/v1/private/future/order/open-orders` (`{}`, 15 s timeout, abortable by Stop).
+   `countCurrentSymbolBasicOrders` requires `success === true`, an array `data`, and a non-empty
+   string `symbol` on every item (live flat order rows carry `symbol`; paired strategy wrappers were
+   not observed on this REST endpoint and are rejected rather than skipped). Only explicit transient
+   transport failures (`AbortError` timeout, `TypeError` network error, HTTP 408/5xx -> 3 s
+   `open_orders_not_ready` cooldown; HTTP 418/429 -> `rate_limited` cooldown) recover. Auth,
+   non-418/429 4xx, parse, and contract errors fail fast.
+3. **Scoped Basic Cancel All.** If a manual cancellation started during the read, the session waits
+   for it and re-checks. When the current symbol's Basic count is `>= 40`, the script runs
+   `runCancelTask(symbol, { autoConfirm: true, showNoOrdersFeedback: false, abortSignal, onStatus })`.
+   Status updates stay wrapped in the continuous-session identity (`连续阶梯平多/平空`). Conditional
+   orders (including `全部平仓` TP/SL) and other symbols' orders are never touched.
+4. **Stop and failure boundaries.** Stop (`abortSignal`) aborts before `cancelAllButton.click()`
+   and before dialog confirmation (including leaving a manual static dialog without hanging), while
+   letting an already-confirmed cancellation finish clearing before the continuous session stops.
+   Any cleanup failure (including a dismissed static dialog or missing dialog) stops the continuous
+   session immediately without retrying Cancel All or placing another round.
+
+Not live-tested: the 40-order automatic cleanup path on a real Binance account.
 
 ### Account read timeouts
 

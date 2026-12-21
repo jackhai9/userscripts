@@ -383,9 +383,10 @@ test('user retries a reduce-only rejected market order once after the conflictin
 });
 
 test('user frees order capacity and resends the same market order when it is rejected at the open-order limit', async ({ page }) => {
-  // Given a continuous close at taker 50% whose first market order hits the open-order limit while sixty close orders rest.
+  // Given a continuous close at taker 50% whose first market order hits the open-order limit while thirty close orders rest
+  // (below the 40-order continuous auto-cleanup threshold).
   test.setTimeout(40_000);
-  const resting = Array.from({ length: 60 }, (_, index) => ({
+  const resting = Array.from({ length: 30 }, (_, index) => ({
     id: `resting-${index}`, symbol: CURRENT_SYMBOL, kind: 'basic', side: '平多', price: String(81 + index), quantity: '0.2',
     orderId: 3000 + index, clientOrderId: `resting-${index}-client`,
   }));
@@ -400,15 +401,15 @@ test('user frees order capacity and resends the same market order when it is rej
   await expect.poll(async () => (await submissions(page)).length, { timeout: 25_000 }).toBeGreaterThanOrEqual(4);
   await stopTask(page);
 
-  // Then the fifty farthest close orders are cancelled and the rejected slot is sent at market again before the makers.
+  // Then the thirty resting close orders are cancelled farthest-first and the rejected slot is sent at market again before the makers.
   const state = await readFixtureState(page);
   const events = state.events.filter(({ type }) => ['order-submitted', 'row-cancel-requested'].includes(type));
   const cancelled = events.filter(({ type }) => type === 'row-cancel-requested').map(({ orderId }) => orderId);
-  expect(cancelled).toEqual(Array.from({ length: 50 }, (_, index) => `resting-${59 - index}`));
+  expect(cancelled).toEqual(Array.from({ length: 30 }, (_, index) => `resting-${29 - index}`));
   expect(events[0]).toMatchObject({ type: 'order-submitted', orderType: 'MARKET' });
   const afterRecovery = events.slice(events.findLastIndex(({ type }) => type === 'row-cancel-requested') + 1);
   expect(afterRecovery.slice(0, 3).map(({ orderType }) => orderType)).toEqual(['MARKET', 'POST_ONLY', 'POST_ONLY']);
-  await expect(page.locator(STATUS)).toContainText('撤 50 笔');
+  await expect(page.locator(STATUS)).toContainText('撤 30 笔');
   await expect(page.locator(STATUS)).not.toContainText('失败');
   expect(state.orderType).toBe('POST_ONLY');
   expect(host.errors).toEqual([]);

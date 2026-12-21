@@ -16,6 +16,35 @@ export const CONTINUOUS_LADDER_COOLDOWN_MS = 1000;
 export const CONTINUOUS_LADDER_READY_CHECK_MS = 50;
 export const CONTINUOUS_LADDER_RECOVERY_COOLDOWN_MS = 3000;
 export const CONTINUOUS_LADDER_LONG_RECOVERY_COOLDOWN_MS = 10000;
+export const CONTINUOUS_LADDER_AUTO_CLEANUP_THRESHOLD = 40;
+
+export class OpenOrdersPayloadContractError extends Error {
+  constructor(message) {
+    super(message);
+    this.name = 'OpenOrdersPayloadContractError';
+  }
+}
+
+/**
+ * Counts the current symbol's Basic open orders from Binance's all-symbol `open-orders` response.
+ * Rejects malformed payloads or items missing `symbol` instead of guessing zero.
+ */
+export function countCurrentSymbolBasicOrders(payload, symbol) {
+  if (payload?.success !== true || !Array.isArray(payload.data)) {
+    throw new OpenOrdersPayloadContractError('基础委托接口返回缺少列表数据');
+  }
+  if (typeof symbol !== 'string' || !symbol) {
+    throw new OpenOrdersPayloadContractError('统计当前交易对基础委托时缺少交易对');
+  }
+  let count = 0;
+  for (const order of payload.data) {
+    if (typeof order?.symbol !== 'string' || !order.symbol) {
+      throw new OpenOrdersPayloadContractError('基础委托接口返回项缺少交易对');
+    }
+    if (order.symbol === symbol) count += 1;
+  }
+  return count;
+}
 
 const CONTINUOUS_LADDER_RECOVERY = Object.freeze({
   submit_unconfirmed: {
