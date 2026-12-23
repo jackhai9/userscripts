@@ -29,6 +29,13 @@
     <div id="pending-status" class="status"></div>
   </div>
 
+  <div id="resume-section" class="section" style="display:none">
+    <h3 data-i18n="popup.resume_title">Last scan / review</h3>
+    <button id="btn-resume" class="primary" data-i18n="popup.resume_btn">Open last review</button>
+    <button id="btn-clear-resume" data-i18n="popup.resume_clear">Clear saved results</button>
+    <div id="resume-status" class="status"></div>
+  </div>
+
   <div class="section">
     <h3 data-i18n="popup.backup_title">1. Backup</h3>
     <button id="btn-backup" data-i18n="popup.backup_btn">Export bookmarks as HTML (disaster recovery)</button>
@@ -43,7 +50,7 @@
 
   <div class="section">
     <h3 data-i18n="popup.import_title">3. Import check results (optional)</h3>
-    <button id="btn-import" data-i18n="popup.import_btn">Select bookmark_check_result.tsv</button>
+    <button id="btn-import" data-i18n="popup.import_btn">Select TSV check result file</button>
     <input type="file" id="file-input" accept=".tsv">
     <div id="import-status" class="status"></div>
   </div>

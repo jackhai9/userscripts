@@ -1,4 +1,4 @@
-/* review.js — match TSV data with Chrome bookmarks, review, execute, restore */
+/* review.js — review persisted scan/TSV results, recheck in place, execute per-tab safely, restore */
 
 const $ = (sel) => document.querySelector(sel);
 const $$ = (sel) => [...document.querySelectorAll(sel)];
@@ -8,13 +8,18 @@ const TAB_ORDER = ['upgrade_https', 'delete', 'review', 'keep'];
 const TAB_LABELS = { upgrade_https: 'review.tab_upgrade', delete: 'review.tab_delete', review: 'review.tab_review', keep: 'review.tab_keep' };
 const ACTIONABLE = new Set(['upgrade_https', 'delete', 'review']);
 const VALID_RESTORE_ACTIONS = new Set(['upgrade', 'delete']);
+const RECHECK_CONCURRENCY = 10;
 
 let allItems = [];
 let unmatched = [];
 let currentTab = '';
+let currentReasonFilter = '';
 let executing = false;
+let rechecking = false;
 let batchId = '';
 let dataSource = '';
+let sessionCreatedAt = 0;
+let persistTimer = null;
 
 // ── Init ──
 
@@ -22,29 +27,76 @@ let dataSource = '';
   await initI18n();
   const params = new URLSearchParams(location.search);
   batchId = params.get('batch') || '';
-  dataSource = params.get('source') || 'tsv';
+  dataSource = params.get('source') || '';
   if (params.get('mode') === 'restore') {
     await initRestore();
-  } else if (dataSource === 'scan') {
-    await initReviewFromScan();
+  } else if (dataSource === 'tsv') {
+    await initReviewFromTsv();
   } else {
-    await initReview();
+    await initReviewFromSession();
   }
 })();
 
-// ── Review mode (TSV) ──
+function defaultSelectedFor(recommendation, isManaged, isSyncing) {
+  // Only lossless HTTPS upgrades are pre-selected. Delete and Uncertain require explicit opt-in
+  // after viewing that tab, preventing accidental deletion while viewing another tab.
+  return !isManaged && isSyncing && recommendation === 'upgrade_https';
+}
 
-async function initReview() {
-  if (!batchId) {
-    $('h1 span').textContent = t('review.no_batch');
-    return;
+function serializeSessionItems() {
+  return allItems.map((item) => ({
+    ...item.tsv,
+    bookmarkId: item.bookmark.id,
+    parentId: item.bookmark.parentId,
+    index: item.bookmark.index,
+    title: item.bookmark.title,
+    url: item.bookmark.url,
+    folderPath: item.folderPath,
+    syncing: item.syncing,
+    unmodifiable: item.bookmark.unmodifiable,
+    recommendation: item.recommendation,
+    selected: Boolean(item.selected),
+  }));
+}
+
+async function saveReviewSessionNow() {
+  clearTimeout(persistTimer);
+  persistTimer = null;
+  const session = {
+    batchId: batchId || `session-${Date.now()}`,
+    source: dataSource || 'scan',
+    createdAt: sessionCreatedAt || Date.now(),
+    items: serializeSessionItems(),
+  };
+  try {
+    if (session.items.length === 0) {
+      await chrome.storage.local.remove('latest_review_session');
+    } else {
+      await chrome.storage.local.set({ latest_review_session: session });
+    }
+  } catch (e) {
+    console.error('Failed to persist review session:', e);
   }
-  const storageKey = `tsv_data_${batchId}`;
-  const stored = await chrome.storage.local.get(storageKey);
-  const tsvRows = stored[storageKey];
+}
+
+function scheduleSaveReviewSession() {
+  clearTimeout(persistTimer);
+  persistTimer = setTimeout(() => { saveReviewSessionNow(); }, 250);
+}
+
+// ── Review from TSV import (persists matched result as latest_review_session) ──
+
+async function initReviewFromTsv() {
+  let tsvRows = null;
+  if (batchId) {
+    const storageKey = `tsv_data_${batchId}`;
+    const stored = await chrome.storage.local.get(storageKey);
+    tsvRows = stored[storageKey] || null;
+    if (tsvRows) await chrome.storage.local.remove(storageKey).catch(() => {});
+  }
   if (!tsvRows || tsvRows.length === 0) {
-    $('h1 span').textContent = t('review.no_tsv');
-    return;
+    // Refreshing an already-imported TSV review page falls back to the persisted session.
+    return initReviewFromSession();
   }
 
   $('h1 span').textContent = t('review.matching', { count: tsvRows.length });
@@ -74,17 +126,20 @@ async function initReview() {
       const rec = row.recommendation || 'keep';
       const isManaged = bm.unmodifiable === 'managed';
       const isSyncing = bm.syncing === true;
-      const defaultSelected = !isManaged && isSyncing && (rec === 'delete' || rec === 'upgrade_https');
       allItems.push({
-        bookmark: bm, tsv: row,
+        bookmark: bm,
+        tsv: row,
         folderPath: folderPaths.get(bm.parentId) || '',
-        recommendation: rec, selected: defaultSelected,
-        managed: isManaged, syncing: bm.syncing,
+        recommendation: rec,
+        selected: defaultSelectedFor(rec, isManaged, isSyncing),
+        managed: isManaged,
+        syncing: bm.syncing,
       });
     }
   }
 
-  await chrome.storage.local.remove(storageKey).catch(() => {});
+  sessionCreatedAt = Date.now();
+  await saveReviewSessionNow();
 
   if (unmatched.length > 0) {
     const box = $('#unmatched-box');
@@ -95,51 +150,92 @@ async function initReview() {
   }
 
   $('h1 span').textContent = t('review.matched', { matched: allItems.length, unmatched: unmatched.length });
-  buildTabs();
-  const firstTab = TAB_ORDER.find((key) => allItems.some((i) => i.recommendation === key));
-  if (firstTab) switchTab(firstTab);
-  bindControls();
+  finishReviewInit();
 }
 
-// ── Review from scan results ──
+// ── Review from persisted scan/review session (survives page refresh & tab reopen) ──
 
-async function initReviewFromScan() {
-  if (!batchId) {
-    $('h1 span').textContent = t('review.no_scan_batch');
+async function initReviewFromSession() {
+  const keys = ['latest_review_session'];
+  const legacyKey = batchId ? `scan_data_${batchId}` : null;
+  if (legacyKey) keys.push(legacyKey);
+
+  const stored = await chrome.storage.local.get(keys);
+  let session = stored.latest_review_session || null;
+
+  // Migrate legacy one-shot scan_data_<batch> if present and newer/matching.
+  if (legacyKey && Array.isArray(stored[legacyKey]) && stored[legacyKey].length > 0) {
+    session = {
+      batchId,
+      source: 'scan',
+      createdAt: Date.now(),
+      items: stored[legacyKey],
+    };
+    await chrome.storage.local.remove(legacyKey).catch(() => {});
+  }
+
+  if (!session || !Array.isArray(session.items) || session.items.length === 0) {
+    $('h1 span').textContent = dataSource === 'tsv' ? t('review.no_tsv') : t('review.no_scan_data');
     return;
   }
-  const storageKey = `scan_data_${batchId}`;
-  const stored = await chrome.storage.local.get(storageKey);
-  const scanResults = stored[storageKey];
-  if (!scanResults || scanResults.length === 0) {
-    $('h1 span').textContent = t('review.no_scan_data');
-    return;
-  }
 
-  await chrome.storage.local.remove(storageKey).catch(() => {});
-  $('h1 span').textContent = t('review.loading_scan', { count: scanResults.length });
+  batchId = session.batchId || batchId;
+  dataSource = session.source || dataSource || 'scan';
+  sessionCreatedAt = session.createdAt || Date.now();
 
-  for (const item of scanResults) {
+  $('h1 span').textContent = t('review.loading_scan', { count: session.items.length });
+
+  // Reconcile persisted items against live Chrome bookmarks so deleted/edited entries vanish on refresh.
+  const tree = await chrome.bookmarks.getTree();
+  const liveById = new Map(flattenTree(tree).map((bm) => [bm.id, bm]));
+  const folderPaths = buildFolderPaths(tree);
+
+  let reconciledAway = 0;
+  for (const item of session.items) {
     if (item.classification === 'skipped') continue;
+    const live = item.bookmarkId ? liveById.get(item.bookmarkId) : null;
+    if (!live || live.url !== item.url) {
+      reconciledAway++;
+      continue;
+    }
     const rec = item.recommendation || 'keep';
-    const isManaged = item.unmodifiable === 'managed';
-    const isSyncing = item.syncing === true;
-    const defaultSelected = !isManaged && isSyncing && (rec === 'delete' || rec === 'upgrade_https');
+    const isManaged = live.unmodifiable === 'managed';
+    const isSyncing = live.syncing === true;
+    const hasSavedSelection = typeof item.selected === 'boolean';
+    const selected = isManaged
+      ? false
+      : hasSavedSelection
+        ? item.selected
+        : defaultSelectedFor(rec, isManaged, isSyncing);
+
     allItems.push({
-      bookmark: {
-        id: item.bookmarkId, parentId: item.parentId, index: item.index,
-        title: item.title, url: item.url, syncing: item.syncing, unmodifiable: item.unmodifiable,
-      },
-      tsv: item, folderPath: item.folderPath || '',
-      recommendation: rec, selected: defaultSelected,
-      managed: isManaged, syncing: item.syncing,
+      bookmark: live,
+      tsv: item,
+      folderPath: folderPaths.get(live.parentId) || item.folderPath || '',
+      recommendation: rec,
+      selected,
+      managed: isManaged,
+      syncing: live.syncing,
     });
   }
 
+  if (reconciledAway > 0 || (legacyKey && stored[legacyKey])) {
+    await saveReviewSessionNow();
+  }
+
   $('h1 span').textContent = t('review.bookmarks_to_review', { count: allItems.length });
+  finishReviewInit();
+}
+
+function finishReviewInit() {
   buildTabs();
   const firstTab = TAB_ORDER.find((key) => allItems.some((i) => i.recommendation === key));
   if (firstTab) switchTab(firstTab);
+  else {
+    renderReasonFilter();
+    renderTable();
+    updateSelectedCount();
+  }
   bindControls();
 }
 
@@ -157,8 +253,6 @@ async function initRestore() {
     $('h1 span').textContent = t('review.no_restore_log');
     return;
   }
-
-  await chrome.storage.local.remove(storageKey).catch(() => {});
 
   const validEntries = [];
   const invalidCount = { missing: 0, badAction: 0 };
@@ -205,7 +299,8 @@ async function initRestore() {
     cb.type = 'checkbox'; cb.checked = true;
     tdCb.appendChild(cb);
     const tdTitle = document.createElement('td'); tdTitle.textContent = entry.title || '';
-    const tdUrl = document.createElement('td'); tdUrl.className = 'url-cell'; tdUrl.title = entry.oldUrl || ''; tdUrl.textContent = entry.oldUrl || '';
+    const tdUrl = document.createElement('td'); tdUrl.className = 'url-cell'; tdUrl.title = entry.oldUrl || '';
+    tdUrl.appendChild(createUrlDisplayNode(entry.oldUrl || ''));
     const tdAction = document.createElement('td'); tdAction.className = 'folder-cell'; tdAction.textContent = entry.action;
     const tdId = document.createElement('td'); tdId.textContent = entry.id;
     const tdTag = document.createElement('td');
@@ -218,10 +313,11 @@ async function initRestore() {
   }
 
   $('#btn-exec').textContent = t('review.restore_btn');
-  $('#btn-exec').addEventListener('click', () => executeRestore(validEntries));
+  $('#btn-exec').disabled = false;
+  $('#btn-exec').addEventListener('click', () => executeRestore(validEntries, storageKey));
 }
 
-async function executeRestore(entries) {
+async function executeRestore(entries, restoreStorageKey) {
   if (executing) return;
 
   const lockCheck = await chrome.storage.local.get(['pending_changelog', 'pending_restore_journal', 'executing_batch']);
@@ -288,7 +384,9 @@ async function executeRestore(entries) {
     if (done % 10 === 0) await yieldUI();
   }
 
-  await chrome.storage.local.remove(['pending_restore_journal', 'executing_batch']).catch(() => {});
+  const keysToRemove = ['pending_restore_journal', 'executing_batch'];
+  if (restoreStorageKey && fail === 0) keysToRemove.push(restoreStorageKey);
+  await chrome.storage.local.remove(keysToRemove).catch(() => {});
   let msg = t('review.restore_complete', { ok, fail, skipped: ops.length - ok - fail });
   if (journalStale) msg += t('review.restore_journal_warning');
   summary.textContent = msg;
@@ -321,7 +419,7 @@ function buildFolderPaths(tree) {
   return paths;
 }
 
-// ── Tabs ──
+// ── Tabs & filtering ──
 
 function buildTabs() {
   const counts = {};
@@ -336,28 +434,108 @@ function buildTabs() {
     btn.addEventListener('click', () => switchTab(key));
     tabsEl.appendChild(btn);
   }
+  if (currentTab && !counts[currentTab]) {
+    currentTab = TAB_ORDER.find((key) => counts[key] > 0) || '';
+  }
+  $$('.tab').forEach((btn) => btn.classList.toggle('active', btn.dataset.tab === currentTab));
 }
 
 function switchTab(tab) {
   currentTab = tab;
-  $$('.tab').forEach((t) => t.classList.toggle('active', t.dataset.tab === tab));
+  currentReasonFilter = '';
+  $$('.tab').forEach((btn) => btn.classList.toggle('active', btn.dataset.tab === tab));
+  renderReasonFilter();
   renderTable();
   updateSelectedCount();
 }
 
-// ── Table rendering ──
+function getReasonKey(item) {
+  return String(item.tsv.reason || item.tsv.classification || 'unknown');
+}
 
-function renderTable() {
-  const tbody = $('#tbody');
+function renderReasonFilter() {
+  const select = $('#reason-filter');
+  if (!select) return;
+  const tabItems = allItems.filter((i) => i.recommendation === currentTab);
+  const counts = new Map();
+  for (const item of tabItems) {
+    const reason = getReasonKey(item);
+    counts.set(reason, (counts.get(reason) || 0) + 1);
+  }
+  const sorted = [...counts.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
+  if (currentReasonFilter && !counts.has(currentReasonFilter)) currentReasonFilter = '';
+
+  select.innerHTML = '';
+  const allOpt = document.createElement('option');
+  allOpt.value = '';
+  allOpt.textContent = t('review.reason_all', { count: tabItems.length });
+  select.appendChild(allOpt);
+
+  for (const [reason, count] of sorted) {
+    const opt = document.createElement('option');
+    opt.value = reason;
+    opt.textContent = `${reason} (${count})`;
+    select.appendChild(opt);
+  }
+  select.value = currentReasonFilter;
+}
+
+function getVisibleItems() {
   const filter = ($('#filter').value || '').toLowerCase();
-  const items = allItems.filter((item) => {
+  return allItems.filter((item) => {
     if (item.recommendation !== currentTab) return false;
+    if (currentReasonFilter && getReasonKey(item) !== currentReasonFilter) return false;
     if (filter) {
-      const hay = `${item.bookmark.title} ${item.bookmark.url} ${item.folderPath}`.toLowerCase();
+      const hay = `${item.bookmark.title} ${item.bookmark.url} ${item.folderPath} ${item.tsv.status ?? ''} ${item.tsv.reason || ''}`.toLowerCase();
       if (!hay.includes(filter)) return false;
     }
     return true;
   });
+}
+
+// ── Table rendering ──
+
+function createUrlDisplayNode(url) {
+  try {
+    const parsed = new URL(url);
+    if (parsed.protocol === 'http:' || parsed.protocol === 'https:') {
+      const a = document.createElement('a');
+      a.className = 'url-link';
+      a.href = url;
+      a.target = '_blank';
+      a.rel = 'noopener noreferrer';
+      a.textContent = url;
+      return a;
+    }
+  } catch { /* fall through to plain text */ }
+  return document.createTextNode(url);
+}
+
+function formatStatusDetail(item) {
+  const status = item.tsv.status;
+  const reason = item.tsv.reason || item.tsv.classification || '';
+  const hasNumericStatus = typeof status === 'number' || (typeof status === 'string' && /^\d{3}$/.test(status));
+  if (hasNumericStatus && reason && reason !== `http_${status}`) {
+    return `${status} · ${reason}`;
+  }
+  if (hasNumericStatus) return String(status);
+  return reason || String(status || '');
+}
+
+function formatStatusTooltip(item) {
+  const parts = [formatStatusDetail(item)];
+  if (item.tsv.final_url && item.tsv.final_url !== item.bookmark.url) {
+    parts.push(`→ ${item.tsv.final_url}`);
+  }
+  if (item.tsv.https_url && item.recommendation === 'upgrade_https') {
+    parts.push(`HTTPS → ${item.tsv.https_url}`);
+  }
+  return parts.filter(Boolean).join('\n');
+}
+
+function renderTable() {
+  const tbody = $('#tbody');
+  const items = getVisibleItems();
 
   tbody.innerHTML = '';
   for (const item of items) {
@@ -365,26 +543,93 @@ function renderTable() {
     if (item.managed) tr.className = 'managed';
     const syncLabel = item.syncing === true ? t('review.sync') : item.syncing === false ? t('review.local') : t('review.unknown');
     const recClass = TAG_CLASS[item.recommendation] || 'tag-keep';
+    const statusText = formatStatusDetail(item);
+    const statusTitle = formatStatusTooltip(item);
 
-    tr.innerHTML = `
-      <td><input type="checkbox" data-id="${escapeHTML(item.bookmark.id)}" ${item.selected ? 'checked' : ''} ${item.managed ? 'disabled' : ''}></td>
-      <td title="${escapeHTML(item.bookmark.title)}">${escapeHTML(truncate(item.bookmark.title, 50))}</td>
-      <td class="url-cell" title="${escapeHTML(item.bookmark.url)}">${escapeHTML(item.bookmark.url)}</td>
-      <td class="folder-cell" title="${escapeHTML(item.folderPath)}">${escapeHTML(truncate(item.folderPath, 30))}</td>
-      <td>${escapeHTML(item.tsv.classification || '')} · ${escapeHTML(syncLabel)}</td>
-      <td><span class="tag ${recClass}">${escapeHTML(item.recommendation)}</span></td>`;
+    const tdCb = document.createElement('td');
+    const cb = document.createElement('input');
+    cb.type = 'checkbox';
+    cb.dataset.id = item.bookmark.id;
+    cb.checked = Boolean(item.selected);
+    cb.disabled = Boolean(item.managed || executing || rechecking);
+    cb.addEventListener('change', () => {
+      item.selected = cb.checked;
+      updateSelectedCount();
+      scheduleSaveReviewSession();
+    });
+    tdCb.appendChild(cb);
 
-    const cb = tr.querySelector('input[type="checkbox"]');
-    cb.addEventListener('change', () => { item.selected = cb.checked; updateSelectedCount(); });
+    const tdTitle = document.createElement('td');
+    tdTitle.title = item.bookmark.title || '';
+    tdTitle.textContent = truncate(item.bookmark.title || '', 50);
+
+    const tdUrl = document.createElement('td');
+    tdUrl.className = 'url-cell';
+    tdUrl.title = item.bookmark.url || '';
+    tdUrl.appendChild(createUrlDisplayNode(item.bookmark.url || ''));
+
+    const tdFolder = document.createElement('td');
+    tdFolder.className = 'folder-cell';
+    tdFolder.title = item.folderPath || '';
+    tdFolder.textContent = truncate(item.folderPath || '', 30);
+
+    const tdStatus = document.createElement('td');
+    tdStatus.title = statusTitle;
+    const reasonSpan = document.createElement('span');
+    reasonSpan.className = 'reason-code';
+    reasonSpan.textContent = statusText;
+    const syncSpan = document.createElement('span');
+    syncSpan.className = 'sync-pill';
+    syncSpan.textContent = syncLabel;
+    tdStatus.append(reasonSpan, syncSpan);
+
+    const tdAction = document.createElement('td');
+    const recSpan = document.createElement('span');
+    recSpan.className = `tag ${recClass}`;
+    recSpan.textContent = item.recommendation;
+    const recheckBtn = document.createElement('button');
+    recheckBtn.type = 'button';
+    recheckBtn.className = 'row-recheck-btn';
+    recheckBtn.textContent = t('review.recheck_row');
+    recheckBtn.disabled = Boolean(executing || rechecking);
+    recheckBtn.addEventListener('click', () => recheckItems([item]));
+    tdAction.append(recSpan, recheckBtn);
+
+    tr.append(tdCb, tdTitle, tdUrl, tdFolder, tdStatus, tdAction);
     tbody.appendChild(tr);
   }
 }
 
+function updateExecuteButton(selectedInTab) {
+  const btn = $('#btn-exec');
+  if (!btn) return;
+  if (currentTab === 'upgrade_https') {
+    btn.textContent = t('review.exec_upgrade', { count: selectedInTab });
+  } else if (currentTab === 'delete') {
+    btn.textContent = t('review.exec_delete', { count: selectedInTab });
+  } else if (currentTab === 'review') {
+    btn.textContent = t('review.exec_review', { count: selectedInTab });
+  } else {
+    btn.textContent = t('review.exec_keep');
+  }
+  btn.disabled = Boolean(executing || rechecking || !ACTIONABLE.has(currentTab) || selectedInTab === 0);
+}
+
 function updateSelectedCount() {
-  const count = allItems.filter((i) => i.recommendation === currentTab && i.selected).length;
-  const total = allItems.filter((i) => i.recommendation === currentTab).length;
-  $('#selected-count').textContent = t('review.selected_count', { count, total });
-  $('#select-all').checked = count === total && total > 0;
+  const visible = getVisibleItems();
+  const selectedInTab = allItems.filter((i) => i.recommendation === currentTab && !i.managed && i.selected).length;
+  const totalInTab = allItems.filter((i) => i.recommendation === currentTab).length;
+  $('#selected-count').textContent = t('review.selected_count', { count: selectedInTab, total: totalInTab });
+  const selectableVisible = visible.filter((i) => !i.managed && i.syncing === true && i.recommendation !== 'review');
+  $('#select-all').checked = selectableVisible.length > 0 && selectableVisible.every((i) => i.selected);
+  $('#select-all').disabled = Boolean(executing || rechecking || currentTab === 'review' || currentTab === 'keep');
+
+  const recheckBtn = $('#btn-recheck');
+  if (recheckBtn) {
+    recheckBtn.textContent = t('review.recheck_filtered', { count: visible.length });
+    recheckBtn.disabled = Boolean(executing || rechecking || visible.length === 0);
+  }
+  updateExecuteButton(selectedInTab);
 }
 
 // ── Controls ──
@@ -392,19 +637,15 @@ function updateSelectedCount() {
 function bindControls() {
   $('#select-all').addEventListener('change', (e) => {
     const checked = e.target.checked;
-    const filter = ($('#filter').value || '').toLowerCase();
-    for (const item of allItems) {
-      if (item.recommendation !== currentTab || item.managed) continue;
+    for (const item of getVisibleItems()) {
+      if (item.managed) continue;
       if (checked && item.syncing !== true) continue;
       if (checked && item.recommendation === 'review') continue;
-      if (filter) {
-        const hay = `${item.bookmark.title} ${item.bookmark.url} ${item.folderPath}`.toLowerCase();
-        if (!hay.includes(filter)) continue;
-      }
       item.selected = checked;
     }
     renderTable();
     updateSelectedCount();
+    scheduleSaveReviewSession();
   });
 
   let filterTimer;
@@ -413,15 +654,79 @@ function bindControls() {
     filterTimer = setTimeout(() => { renderTable(); updateSelectedCount(); }, 200);
   });
 
+  $('#reason-filter').addEventListener('change', (e) => {
+    currentReasonFilter = e.target.value || '';
+    renderTable();
+    updateSelectedCount();
+  });
+
+  $('#btn-recheck').addEventListener('click', () => recheckItems(getVisibleItems()));
   $('#btn-exec').addEventListener('click', executeSelected);
 }
 
-// ── Execution engine ──
+// ── In-place recheck ──
+
+async function recheckItems(targets) {
+  if (executing || rechecking) return;
+  if (!targets || targets.length === 0) {
+    $('#summary').textContent = t('review.recheck_empty');
+    return;
+  }
+
+  rechecking = true;
+  const bar = $('#progress-bar');
+  const summary = $('#summary');
+  summary.className = 'summary';
+  summary.textContent = t('review.rechecking', { done: 0, total: targets.length });
+  bar.style.width = '0%';
+  renderTable();
+  updateSelectedCount();
+
+  let done = 0;
+  let changed = 0;
+  let nextIdx = 0;
+
+  async function worker() {
+    while (nextIdx < targets.length) {
+      const item = targets[nextIdx++];
+      const prevRec = item.recommendation;
+      const checked = await checkUrl(item.bookmark.url);
+      item.tsv = { ...item.tsv, ...checked };
+      delete item.tsv.redirectDomain;
+      item.recommendation = checked.recommendation || 'keep';
+      if (item.recommendation !== prevRec) {
+        changed++;
+        item.selected = defaultSelectedFor(item.recommendation, item.managed, item.syncing === true);
+      }
+      done++;
+      bar.style.width = `${(done / targets.length) * 100}%`;
+      summary.textContent = t('review.rechecking', { done, total: targets.length });
+    }
+  }
+
+  const workerCount = Math.min(RECHECK_CONCURRENCY, targets.length);
+  await Promise.all(Array.from({ length: workerCount }, () => worker()));
+
+  rechecking = false;
+  await saveReviewSessionNow();
+  $('h1 span').textContent = t('review.bookmarks_to_review', { count: allItems.length });
+  buildTabs();
+  renderReasonFilter();
+  renderTable();
+  updateSelectedCount();
+  summary.textContent = t('review.recheck_done', { total: targets.length, changed });
+}
+
+// ── Execution engine (scoped strictly to the active tab) ──
 
 async function executeSelected() {
-  if (executing) return;
+  if (executing || rechecking) return;
+  if (!ACTIONABLE.has(currentTab)) {
+    alert(t('review.no_actionable'));
+    return;
+  }
 
-  const selected = allItems.filter((i) => i.selected && !i.managed && ACTIONABLE.has(i.recommendation));
+  const selected = allItems.filter((i) => i.recommendation === currentTab && i.selected && !i.managed);
   if (selected.length === 0) {
     alert(t('review.no_actionable'));
     return;
@@ -450,7 +755,9 @@ async function executeSelected() {
   const btn = $('#btn-exec'); btn.disabled = true;
   const bar = $('#progress-bar');
   const summary = $('#summary');
+  summary.className = 'summary';
   summary.textContent = t('review.executing');
+  updateSelectedCount();
 
   const changeLog = selected.map((item) => {
     const action = item.recommendation === 'upgrade_https' ? 'upgrade' : 'delete';
@@ -474,7 +781,7 @@ async function executeSelected() {
     await chrome.storage.local.set({ pending_changelog: changeLog, executing_batch: { batchId: batchId || 'exec', since: Date.now() } });
   } catch (e) {
     summary.textContent = t('review.changelog_error', { message: e.message });
-    summary.className = 'summary error'; btn.disabled = false; executing = false; return;
+    summary.className = 'summary error'; executing = false; updateSelectedCount(); return;
   }
 
   let done = 0, ok = 0, fail = 0, journalStale = false;
@@ -514,6 +821,11 @@ async function executeSelected() {
     if (done % 10 === 0) await yieldUI();
   }
 
+  // Always drop executed items from both UI and persisted review session, even if log download is cancelled.
+  const executedIds = new Set(changeLog.filter((e) => e.status === 'ok').map((e) => e.id));
+  allItems = allItems.filter((i) => !executedIds.has(i.bookmark.id));
+  await saveReviewSessionNow();
+
   summary.textContent = t('review.saving_log');
   const logBlob = new Blob([JSON.stringify(changeLog, null, 2)], { type: 'application/json' });
   const logUrl = URL.createObjectURL(logBlob);
@@ -528,11 +840,11 @@ async function executeSelected() {
     let msg = t('review.done_download_failed', { ok, fail });
     if (journalStale) msg += t('review.journal_stale_also');
     summary.textContent = msg; summary.className = 'summary error';
-    buildTabs(); renderTable(); updateSelectedCount(); btn.disabled = false; executing = false; return;
+    executing = false;
+    $('h1 span').textContent = t('review.bookmarks_to_review', { count: allItems.length });
+    buildTabs(); renderReasonFilter(); renderTable(); updateSelectedCount();
+    return;
   }
-
-  const executedIds = new Set(changeLog.filter((e) => e.status === 'ok').map((e) => e.id));
-  allItems = allItems.filter((i) => !executedIds.has(i.bookmark.id));
 
   const skipped = changeLog.filter((e) => e.status === 'skipped').length;
   let msg = t('review.done', { ok, fail, skipped });
@@ -540,7 +852,9 @@ async function executeSelected() {
   summary.textContent = msg;
   summary.className = (fail > 0 || journalStale) ? 'summary error' : 'summary';
 
-  buildTabs(); renderTable(); updateSelectedCount(); btn.disabled = false; executing = false;
+  executing = false;
+  $('h1 span').textContent = t('review.bookmarks_to_review', { count: allItems.length });
+  buildTabs(); renderReasonFilter(); renderTable(); updateSelectedCount();
 }
 
 // ── Journal persistence with heartbeat ──
