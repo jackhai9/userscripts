@@ -529,6 +529,8 @@ function formatStatusTooltip(item) {
   }
   if (item.tsv.https_url && item.recommendation === 'upgrade_https') {
     parts.push(`HTTPS → ${item.tsv.https_url}`);
+  } else if (item.tsv.https_status) {
+    parts.push(`HTTPS: ${item.tsv.https_status}`);
   }
   return parts.filter(Boolean).join('\n');
 }
@@ -584,6 +586,7 @@ function renderTable() {
     tdStatus.append(reasonSpan, syncSpan);
 
     const tdAction = document.createElement('td');
+    tdAction.className = 'action-cell';
     const recSpan = document.createElement('span');
     recSpan.className = `tag ${recClass}`;
     recSpan.textContent = item.recommendation;

@@ -179,13 +179,34 @@ test('user refuses automatic HTTPS upgrade when HTTPS drops a deep path or serve
     checkUrl(validHttp),
   ]);
 
-  // Then only the clean same-path HTTPS endpoint is marked upgradable.
+  // Then only the clean same-path HTTPS endpoint is marked upgradable, and refused reasons are preserved for filtering.
   assert.equal(droppedResult.https_upgradable, false);
   assert.equal(droppedResult.recommendation, 'keep');
+  assert.equal(droppedResult.reason, 'https_dropped_path');
   assert.equal(parkedResult.https_upgradable, false);
   assert.equal(parkedResult.recommendation, 'keep');
+  assert.equal(parkedResult.reason, 'https_parked');
   assert.equal(validResult.https_upgradable, true);
   assert.equal(validResult.recommendation, 'upgrade_https');
+});
+
+test('user sees public HTTP-only sites without working HTTPS labeled http_only for easy filtering', async () => {
+  // Given a public HTTP bookmark that returns 200 while its HTTPS endpoint fails TLS/connection.
+  const httpUrl = 'http://www.nanzao.example/sc';
+  const httpsUrl = 'https://www.nanzao.example/sc';
+  const { checkUrl } = loadChecker({
+    [httpUrl]: makeHtmlResponse({ status: 200, url: `${httpUrl}/`, body: '<html><body>News</body></html>' }),
+    [httpsUrl]: () => Promise.reject(new TypeError('Failed to fetch')),
+  });
+
+  // When the bookmark checker probes both HTTP and HTTPS.
+  const result = await checkUrl(httpUrl);
+
+  // Then it stays in Keep but carries the explicit http_only reason instead of generic ok.
+  assert.equal(result.classification, 'alive');
+  assert.equal(result.recommendation, 'keep');
+  assert.equal(result.reason, 'http_only');
+  assert.equal(result.https_upgradable, false);
 });
 
 test('user sees a VitePress SPA shell 404 and a Vercel console 404 downgraded to review instead of dead', async () => {
