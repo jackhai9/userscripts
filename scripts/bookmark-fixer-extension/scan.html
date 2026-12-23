@@ -6,8 +6,9 @@
   <style>
     * { box-sizing: border-box; margin: 0; padding: 0; }
     body { font: 14px/1.6 -apple-system, BlinkMacSystemFont, sans-serif; padding: 24px; background: #fafafa; color: #333; max-width: 900px; margin: 0 auto; }
-    h1 { font-size: 20px; margin-bottom: 16px; display: flex; justify-content: space-between; align-items: center; }
+    h1 { font-size: 20px; margin-bottom: 16px; display: flex; justify-content: space-between; align-items: center; gap: 8px; }
     h1 span { flex: 1; }
+    .ext-version { font-size: 12px; font-weight: 500; color: #666; background: #eee; padding: 2px 7px; border-radius: 3px; flex-shrink: 0; }
     .stats { display: flex; gap: 24px; margin-bottom: 16px; font-size: 13px; color: #666; }
     .stats .num { font-size: 18px; font-weight: 600; color: #333; display: block; }
     .progress-wrap { margin-bottom: 16px; }
@@ -34,7 +35,7 @@
   </style>
 </head>
 <body>
-  <h1><span data-i18n="scan.heading">Scanning Bookmarks…</span> <button id="lang-toggle">中文</button></h1>
+  <h1><span data-i18n="scan.heading">Scanning Bookmarks…</span><small class="ext-version" data-ext-version></small><button id="lang-toggle">中文</button></h1>
 
   <div class="stats">
     <div><span class="num" id="stat-total">-</span> <span data-i18n="scan.total">Total bookmarks</span></div>

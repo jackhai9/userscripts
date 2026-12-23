@@ -6,8 +6,9 @@
   <style>
     * { box-sizing: border-box; margin: 0; padding: 0; }
     body { font: 13px/1.5 -apple-system, BlinkMacSystemFont, sans-serif; padding: 16px; background: #fafafa; color: #333; }
-    h1 { font-size: 18px; margin-bottom: 12px; display: flex; justify-content: space-between; align-items: center; }
+    h1 { font-size: 18px; margin-bottom: 12px; display: flex; justify-content: space-between; align-items: center; gap: 8px; }
     h1 span { flex: 1; }
+    .ext-version { font-size: 12px; font-weight: 500; color: #666; background: #eee; padding: 2px 7px; border-radius: 3px; flex-shrink: 0; }
 
     /* Tabs */
     .tabs { display: flex; gap: 4px; margin-bottom: 12px; border-bottom: 2px solid #e0e0e0; }
@@ -62,7 +63,7 @@
   </style>
 </head>
 <body>
-  <h1><span id="title" data-i18n="review.page_title">Bookmark Batch Fixer — Review</span> <button id="lang-toggle">中文</button></h1>
+  <h1><span id="title" data-i18n="review.page_title">Bookmark Batch Fixer — Review</span><small class="ext-version" data-ext-version></small><button id="lang-toggle">中文</button></h1>
 
   <div id="unmatched-box" class="unmatched-info" style="display:none">
     <span id="unmatched-count"></span> <span data-i18n="review.unmatched_suffix">bookmarks not found in Chrome (click to expand)</span>

@@ -27,7 +27,7 @@ const NOT_FOUND_BODY_LIMIT = 65536; // read up to 64KB for 404 SPA/client-redire
 const AUTH_404_DOMAINS = new Set([
   'github.com', 'gist.github.com', 'gitlab.com', 'bitbucket.org',
   'notion.so', 'notion.site', 'linear.app', 'figma.com',
-  'slack.com', 'atlassian.net',
+  'slack.com', 'atlassian.net', 'vercel.com',
   'docs.google.com', 'drive.google.com', 'mail.google.com',
   'x.com', 'twitter.com',
   'feishu.cn', 'larksuite.com', 'yuque.com', 'wolai.com',
@@ -36,6 +36,8 @@ const AUTH_404_DOMAINS = new Set([
 const META_REFRESH_RE = /<meta\b[^>]*http-equiv\s*=\s*["']?refresh["']?[^>]*>/i;
 const SCRIPT_BLOCK_RE = /<script\b[^>]*>([\s\S]*?)<\/script>/gi;
 const JS_REDIRECT_RE = /(?:\b(?:window|self|top|document)\.)?location\s*(?:\.\s*(?:replace|assign)\s*\(|\.\s*href\s*=|\s*=)/i;
+const SPA_MOUNT_EMPTY_RE = /<div\b[^>]*\bid\s*=\s*["'](?:app|root|__next|__nuxt)["'][^>]*>\s*<\/div>/i;
+const EXTERNAL_SCRIPT_RE = /<script\b[^>]*\bsrc\s*=/i;
 const AUTH_PATH_RE = /(?:^|\/)(?:login|signin|sign-in|auth|oauth|sso|captcha|challenge|verify)(?:\/|$)/i;
 
 /**
@@ -284,6 +286,9 @@ function classify(url, result) {
       if (result.bodySnippet && hasClientRedirect(result.bodySnippet)) {
         return { ...base, classification: 'uncertain', reason: 'http_404_client_redirect', recommendation: 'review' };
       }
+      if (result.bodySnippet && isSpaShellHtml(result.bodySnippet)) {
+        return { ...base, classification: 'uncertain', reason: 'http_404_spa_shell', recommendation: 'review' };
+      }
       if (isAuth404Domain(url) || (result.finalUrl && isAuth404Domain(result.finalUrl))) {
         return { ...base, classification: 'uncertain', reason: 'http_404_auth_possible', recommendation: 'review' };
       }
@@ -310,6 +315,14 @@ function hasClientRedirect(html) {
     if (JS_REDIRECT_RE.test(match[1])) return true;
   }
   return false;
+}
+
+/**
+ * Detect SPA app shells returned with HTTP 404 (e.g. VitePress/Vue/React/Next/Nuxt
+ * static hosts serving an empty mount container + external app bundle so client routing takes over).
+ */
+function isSpaShellHtml(html) {
+  return SPA_MOUNT_EMPTY_RE.test(html) && EXTERNAL_SCRIPT_RE.test(html);
 }
 
 function matchesDomainSet(url, domainSet) {
