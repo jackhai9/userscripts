@@ -124,10 +124,20 @@ async function checkUrl(url, signal) {
       } else {
         // HTTPS redirected across hosts, landed on a parked page, or dropped a deep path — not safe to auto-upgrade
         classified.https_upgradable = false;
+        if (classified.reason === 'ok') {
+          classified.reason = httpsParked
+            ? 'https_parked'
+            : httpsDroppedPath
+              ? 'https_dropped_path'
+              : 'https_redirect_domain';
+        }
       }
     } else {
       classified.https_status = httpsResult.status;
       classified.https_upgradable = false;
+      if (classified.reason === 'ok' && httpsResult.status !== 'cancelled') {
+        classified.reason = 'http_only';
+      }
     }
   }
 
