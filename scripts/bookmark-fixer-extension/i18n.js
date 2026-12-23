@@ -299,7 +299,21 @@ async function initI18n() {
     currentLang = navigator.language.startsWith('zh') ? 'zh' : 'en';
   }
   applyI18n();
+  renderExtensionVersion();
   setupLangToggle();
+}
+
+/**
+ * Display the installed manifest version inside any `[data-ext-version]` badge.
+ */
+function renderExtensionVersion() {
+  const version = typeof chrome !== 'undefined' && chrome.runtime && typeof chrome.runtime.getManifest === 'function'
+    ? chrome.runtime.getManifest().version
+    : '';
+  if (!version) return;
+  document.querySelectorAll('[data-ext-version]').forEach((el) => {
+    el.textContent = `v${version}`;
+  });
 }
 
 /**

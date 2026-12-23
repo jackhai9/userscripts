@@ -4,7 +4,8 @@
   <meta charset="utf-8">
   <style>
     body { width: 320px; padding: 16px; font: 13px/1.5 -apple-system, sans-serif; margin: 0; }
-    h2 { margin: 0 0 12px; font-size: 15px; display: flex; justify-content: space-between; align-items: center; }
+    h2 { margin: 0 0 12px; font-size: 15px; display: flex; justify-content: space-between; align-items: center; gap: 6px; }
+    h2 .ext-version { font-size: 11px; font-weight: 500; color: #666; background: #eee; padding: 1px 6px; border-radius: 3px; margin-right: auto; }
     .section { margin-bottom: 16px; }
     .section h3 { margin: 0 0 6px; font-size: 13px; color: #555; }
     button { display: block; width: 100%; padding: 8px; margin-bottom: 8px; border: 1px solid #ccc; border-radius: 4px; background: #fff; cursor: pointer; font-size: 13px; text-align: left; }
@@ -19,7 +20,7 @@
   </style>
 </head>
 <body>
-  <h2><span data-i18n="popup.title">Bookmark Batch Fixer</span> <button id="lang-toggle">中文</button></h2>
+  <h2><span data-i18n="popup.title">Bookmark Batch Fixer</span><small class="ext-version" data-ext-version></small><button id="lang-toggle">中文</button></h2>
 
   <div id="pending-section" class="section" style="display:none">
     <h3 data-i18n="popup.interrupted">⚠ Interrupted execution detected</h3>

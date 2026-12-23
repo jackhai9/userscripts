@@ -3,9 +3,13 @@ import { fileURLToPath } from 'node:url';
 import vm from 'node:vm';
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { JSDOM } from 'jsdom';
 
-const CHECKER_URL = new URL('../../scripts/bookmark-fixer-extension/checker.js', import.meta.url);
+const EXT_DIR = new URL('../../scripts/bookmark-fixer-extension/', import.meta.url);
+const CHECKER_URL = new URL('./checker.js', EXT_DIR);
+const I18N_URL = new URL('./i18n.js', EXT_DIR);
 const CHECKER_SOURCE = await readFile(CHECKER_URL, 'utf8');
+const I18N_SOURCE = await readFile(I18N_URL, 'utf8');
 
 function makeHtmlResponse({ status = 200, url, body = '', contentType = 'text/html; charset=utf-8' }) {
   const bytes = new TextEncoder().encode(body);
@@ -182,4 +186,78 @@ test('user refuses automatic HTTPS upgrade when HTTPS drops a deep path or serve
   assert.equal(parkedResult.recommendation, 'keep');
   assert.equal(validResult.https_upgradable, true);
   assert.equal(validResult.recommendation, 'upgrade_https');
+});
+
+test('user sees a VitePress SPA shell 404 and a Vercel console 404 downgraded to review instead of dead', async () => {
+  // Given a VitePress 404 HTML page with an empty #app mount plus module bundle, and an unauthenticated Vercel 404.
+  const spaUrl = 'https://napcat.napneko.icu/guide/napcat';
+  const vercelUrl = 'https://vercel.com/example-projects';
+  const staticDivUrl = 'https://example.org/missing-with-app-content';
+  const { checkUrl } = loadChecker({
+    [spaUrl]: makeHtmlResponse({
+      status: 404,
+      url: spaUrl,
+      body: '<!doctype html><html><head><script type="module" src="/assets/app.js"></script></head><body><div id="app"></div></body></html>',
+    }),
+    [vercelUrl]: makeHtmlResponse({
+      status: 404,
+      url: vercelUrl,
+      body: '<html><body>404 Not Found</body></html>',
+    }),
+    [staticDivUrl]: makeHtmlResponse({
+      status: 404,
+      url: staticDivUrl,
+      body: '<html><body><div id="app">Page not found</div></body></html>',
+    }),
+  });
+
+  // When the three URLs are checked.
+  const [spaResult, vercelResult, staticResult] = await Promise.all([
+    checkUrl(spaUrl),
+    checkUrl(vercelUrl),
+    checkUrl(staticDivUrl),
+  ]);
+
+  // Then the SPA shell and Vercel console downgrade to review, while non-empty static 404 stays dead.
+  assert.equal(spaResult.classification, 'uncertain');
+  assert.equal(spaResult.recommendation, 'review');
+  assert.equal(spaResult.reason, 'http_404_spa_shell');
+  assert.equal(vercelResult.classification, 'uncertain');
+  assert.equal(vercelResult.recommendation, 'review');
+  assert.equal(vercelResult.reason, 'http_404_auth_possible');
+  assert.equal(staticResult.classification, 'dead');
+  assert.equal(staticResult.recommendation, 'delete');
+  assert.equal(staticResult.reason, 'http_404');
+});
+
+test('user sees the manifest extension version rendered on popup, scan, and review pages', async () => {
+  // Given the extension manifest version and all three HTML pages.
+  const manifest = JSON.parse(await readFile(new URL('./manifest.json', EXT_DIR), 'utf8'));
+  const pages = ['popup.html', 'scan.html', 'review.html'];
+  const rendered = [];
+
+  // When each page runs initI18n with the manifest runtime.
+  for (const pageName of pages) {
+    const html = await readFile(new URL(`./${pageName}`, EXT_DIR), 'utf8');
+    const dom = new JSDOM(html);
+    const context = {
+      document: dom.window.document,
+      navigator: { language: 'zh-CN' },
+      chrome: {
+        storage: { local: { async get() { return {}; }, async set() {} } },
+        runtime: { getManifest: () => manifest },
+      },
+    };
+    vm.runInNewContext(I18N_SOURCE, context, { filename: fileURLToPath(I18N_URL) });
+    await context.initI18n();
+    const badge = dom.window.document.querySelector('[data-ext-version]');
+    rendered.push({ pageName, text: badge?.textContent, tag: badge?.tagName });
+    dom.window.close();
+  }
+
+  // Then every page displays the exact manifest version in a dedicated non-span badge.
+  for (const item of rendered) {
+    assert.equal(item.text, `v${manifest.version}`);
+    assert.equal(item.tag, 'SMALL');
+  }
 });
