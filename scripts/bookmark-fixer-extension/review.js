@@ -562,6 +562,7 @@ function renderTable() {
     tdCb.appendChild(cb);
 
     const tdTitle = document.createElement('td');
+    tdTitle.className = 'title-cell';
     tdTitle.title = item.bookmark.title || '';
     tdTitle.textContent = truncate(item.bookmark.title || '', 50);
 
@@ -576,6 +577,7 @@ function renderTable() {
     tdFolder.textContent = truncate(item.folderPath || '', 30);
 
     const tdStatus = document.createElement('td');
+    tdStatus.className = 'status-cell';
     tdStatus.title = statusTitle;
     const reasonSpan = document.createElement('span');
     reasonSpan.className = 'reason-code';
