@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <title>3535267 — 浏览器里的交易台 · Binance 合约油猴脚本</title>
-  <meta name="description" content="3535267 为 Binance U 本位合约打造的一组油猴脚本：订单簿单击下单、阶梯挂单、合约数据与估值面板、K 线信号标注。代码可读、不存密钥、不绕过原生确认。">
+  <meta name="description" content="3535267 为 Binance U 本位合约打造的一组油猴脚本：订单簿单击下单、阶梯挂单、合约数据与估值面板、K 线信号标注。代码可读、不存密钥、操作边界清晰。">
   <meta name="theme-color" content="#f3f0e8" media="(prefers-color-scheme: light)">
   <meta name="theme-color" content="#0c0c0b" media="(prefers-color-scheme: dark)">
   <meta property="og:title" content="3535267 — Your trading desk, right in the tab">
@@ -70,8 +70,8 @@
           <span class="en"><span class="line">Your trading desk,</span><span class="line">right <em>in the tab.</em></span></span>
         </h1>
         <p class="lede" data-reveal>
-          <span class="zh">订单簿单击下单、阶梯挂单、合约数据与估值面板、K 线信号标注——直接长在 Binance 合约页面上。代码逐行可读，不存密钥，不绕过任何原生确认。</span>
-          <span class="en">One-click orderbook orders, ladders, futures data and valuation panels, chart signals — grown directly into the Binance futures page. Every line is readable, no keys are stored, and no native confirmation is bypassed.</span>
+          <span class="zh">订单簿单击下单、阶梯挂单、合约数据与估值面板、K 线信号标注——直接长在 Binance 合约页面上。代码逐行可读，不存密钥，所有下单、撤单与划转都限定在明确边界内。</span>
+          <span class="en">One-click orderbook orders, ladders, futures data and valuation panels, chart signals — grown directly into the Binance futures page. Every line is readable, no keys are stored, and every order, cancel and transfer stays within explicit bounds.</span>
         </p>
         <div class="cta" data-reveal>
           <a class="btn btn--primary" href="#install" data-magnetic>
@@ -106,8 +106,8 @@
 
     <div class="ticker" aria-hidden="true">
       <div class="ticker__track">
-        <span class="zh">不压缩 ✦ 不混淆 ✦ 不存 API Key ✦ 不跳过原生确认 ✦ 跟随页面深浅色 ✦ 中英双语 ✦ {{nodeTests}} 项单元与组件测试 ✦ {{browserTests}} 个浏览器场景 ✦ MIT 开源 ✦</span>
-        <span class="en">Unminified ✦ Unobfuscated ✦ No API keys ✦ Native confirmations intact ✦ Follows the page theme ✦ Chinese &amp; English ✦ {{nodeTests}} unit &amp; DOM tests ✦ {{browserTests}} browser scenarios ✦ MIT licensed ✦</span>
+        <span class="zh">不压缩 ✦ 不混淆 ✦ 不存 API Key ✦ 严格限定撤单边界 ✦ 跟随页面深浅色 ✦ 中英双语 ✦ {{nodeTests}} 项单元与组件测试 ✦ {{browserTests}} 个浏览器场景 ✦ MIT 开源 ✦</span>
+        <span class="en">Unminified ✦ Unobfuscated ✦ No API keys ✦ Scoped cancellation guards ✦ Follows the page theme ✦ Chinese &amp; English ✦ {{nodeTests}} unit &amp; DOM tests ✦ {{browserTests}} browser scenarios ✦ MIT licensed ✦</span>
       </div>
     </div>
 
@@ -127,7 +127,7 @@
           <li><b>Click</b><span class="zh">单击订单簿任意价位开多、开空、平多、平空，最小开仓量 × 倍率一目了然</span><span class="en">One click on any orderbook level opens or closes long and short, with minimum size × multiplier always in view</span></li>
           <li><b>Ladder</b><span class="zh">阶梯挂单：按比例、笔数与档距一次铺开多笔只做 Maker，盘口移动时自动重定价</span><span class="en">Ladders: spread several Post Only orders by ratio, count and gap; reprice when the book moves</span></li>
           <li><b>Depth</b><span class="zh">图表右侧的纵向深度剖面，与 K 线价格坐标逐像素对齐</span><span class="en">A vertical depth profile beside the chart, aligned to the candle price scale pixel for pixel</span></li>
-          <li><b>Guard</b><span class="zh">撤单只作用于当前交易对与意图方向；原生确认弹窗由你亲手确认</span><span class="en">Cancellation stays scoped to the current symbol and intended direction; you confirm the native dialog yourself</span></li>
+          <li><b>Guard</b><span class="zh">撤单只作用于当前交易对的基础单，默认保留全部平仓止盈止损；Option+撤单可一并清理带数量的条件委托</span><span class="en">Cancellation targets only the current symbol's Basic orders and keeps close-position TP/SL; Option/Alt+Cancel also clears quantity conditional orders</span></li>
         </ul>
       </div>
       <figure class="shot" data-tilt data-reveal>
@@ -231,8 +231,8 @@
         </li>
         <li>
           <span class="principles__n">iii</span>
-          <h3><span class="zh">确认权在你</span><span class="en">You keep the final say</span></h3>
-          <p><span class="zh">危险操作最多替你打开原生确认弹窗，从不代你点击确认。</span><span class="en">Destructive actions at most open Binance's native confirmation — they never click it for you.</span></p>
+          <h3><span class="zh">边界清晰</span><span class="en">Strict action bounds</span></h3>
+          <p><span class="zh">撤单与划转严格限定合约、类型与金额范围；除显式授权的当前合约基础单全撤与预填划转外，不自动确认任何原生弹窗，不碰全部平仓保护。</span><span class="en">Cancellations and transfers are strictly scoped by symbol, order type and amount; outside explicitly authorized current-symbol Basic cancel and prefilled transfer, native dialogs stay manual and close-position protection stays untouched.</span></p>
         </li>
         <li>
           <span class="principles__n">iv</span>
