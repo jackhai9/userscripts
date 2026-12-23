@@ -19,7 +19,24 @@ const PARKING_DOMAINS = new Set([
 // Parking content patterns — regex for parked/expired domain pages
 const PARKING_CONTENT_RE = /domain\s+(?:has\s+)?expir(?:ed|es|y)|this\s+domain\s+is\s+for\s+sale|buy\s+this\s+domain|domain\s+(?:is\s+)?parked|is\s+this\s+your\s+domain\?\s*renew|domain\s+name\s+(?:is\s+)?for\s+sale|this\s+(?:web\s*)?page\s+is\s+parked|parked\s+(?:domain|page|free)|the\s+owner\s+of\s+this\s+domain\s+has\s+not/i;
 
-const PARKING_BODY_LIMIT = 10240; // read first 10KB for parking detection
+const PARKING_BODY_LIMIT = 10240; // read first 10KB for 2xx parking detection
+const NOT_FOUND_BODY_LIMIT = 65536; // read up to 64KB for 404 SPA/client-redirect detection
+
+// Platforms that intentionally return HTTP 404 to unauthenticated requests (credentials:'omit')
+// to prevent resource enumeration of private repos, docs, issues, or workspaces.
+const AUTH_404_DOMAINS = new Set([
+  'github.com', 'gist.github.com', 'gitlab.com', 'bitbucket.org',
+  'notion.so', 'notion.site', 'linear.app', 'figma.com',
+  'slack.com', 'atlassian.net',
+  'docs.google.com', 'drive.google.com', 'mail.google.com',
+  'x.com', 'twitter.com',
+  'feishu.cn', 'larksuite.com', 'yuque.com', 'wolai.com',
+]);
+
+const META_REFRESH_RE = /<meta\b[^>]*http-equiv\s*=\s*["']?refresh["']?[^>]*>/i;
+const SCRIPT_BLOCK_RE = /<script\b[^>]*>([\s\S]*?)<\/script>/gi;
+const JS_REDIRECT_RE = /(?:\b(?:window|self|top|document)\.)?location\s*(?:\.\s*(?:replace|assign)\s*\(|\.\s*href\s*=|\s*=)/i;
+const AUTH_PATH_RE = /(?:^|\/)(?:login|signin|sign-in|auth|oauth|sso|captcha|challenge|verify)(?:\/|$)/i;
 
 /**
  * Check a single bookmark URL.
@@ -62,8 +79,12 @@ async function checkUrl(url, signal) {
   // Classify
   const classified = classify(url, result);
 
-  // HTTPS upgrade probe (only for http:// URLs that are alive or uncertain)
-  if (parsed.protocol === 'http:' && (classified.classification === 'alive' || classified.classification === 'uncertain')) {
+  // HTTPS upgrade probe (only for public http:// URLs that are alive or uncertain)
+  if (
+    parsed.protocol === 'http:'
+    && !isPrivateHost(parsed.hostname)
+    && (classified.classification === 'alive' || classified.classification === 'uncertain')
+  ) {
     // Check cancellation before HTTPS probe
     if (signal && signal.aborted) return classified;
 
@@ -84,7 +105,13 @@ async function checkUrl(url, signal) {
         } catch { /* ignore */ }
       }
 
-      if (!classified.redirectDomain && !httpsRedirectDomain) {
+      const httpsParked = Boolean(
+        (httpsResult.finalUrl && isParkedDomain(httpsResult.finalUrl))
+        || (httpsResult.bodySnippet && PARKING_CONTENT_RE.test(httpsResult.bodySnippet)),
+      );
+      const httpsDroppedPath = didHttpsDropDeepPath(url, result.finalUrl, httpsResult.finalUrl);
+
+      if (!classified.redirectDomain && !httpsRedirectDomain && !httpsParked && !httpsDroppedPath) {
         classified.https_upgradable = true;
         classified.recommendation = 'upgrade_https';
         // If HTTP was uncertain but HTTPS works, promote to alive
@@ -93,7 +120,7 @@ async function checkUrl(url, signal) {
           classified.reason = 'https_ok_http_' + classified.reason;
         }
       } else {
-        // HTTPS works but redirects to different host — not safe to auto-upgrade
+        // HTTPS redirected across hosts, landed on a parked page, or dropped a deep path — not safe to auto-upgrade
         classified.https_upgradable = false;
       }
     } else {
@@ -139,27 +166,30 @@ async function fetchWithRetry(url, signal, attempt = 0) {
     clearTimeout(timeout);
     // Keep signal listener active during body reading — only remove after body is done
 
-    // Read body snippet for 2xx HTML responses (parking detection)
-    // Separate timeout to prevent slow streams from stalling the scan
+    // Read body snippet for 2xx HTML (parking detection) and 404 HTML (SPA/client-redirect detection).
+    // Separate timeout to prevent slow streams from stalling the scan.
     let bodySnippet = '';
-    if (resp.status >= 200 && resp.status < 300) {
+    const is2xx = resp.status >= 200 && resp.status < 300;
+    const is404 = resp.status === 404;
+    if ((is2xx || is404) && resp.body) {
       const ct = resp.headers.get('content-type') || '';
       if (ct.includes('text/html') || ct.includes('application/xhtml')) {
+        const limit = is404 ? NOT_FOUND_BODY_LIMIT : PARKING_BODY_LIMIT;
         try {
           const bodyTimeout = setTimeout(() => controller.abort(), 3000);
           const reader = resp.body.getReader();
           const decoder = new TextDecoder();
           let collected = '';
           let done = false;
-          while (!done && collected.length < PARKING_BODY_LIMIT) {
+          while (!done && collected.length < limit) {
             const chunk = await reader.read();
             done = chunk.done;
             if (chunk.value) collected += decoder.decode(chunk.value, { stream: !done });
           }
           clearTimeout(bodyTimeout);
           reader.cancel();
-          bodySnippet = collected.slice(0, PARKING_BODY_LIMIT);
-        } catch { /* best-effort: timeout or read error → skip parking detection */ }
+          bodySnippet = collected.slice(0, limit);
+        } catch { /* best-effort: timeout or read error → skip HTML inspection */ }
       }
     }
 
@@ -243,9 +273,24 @@ function classify(url, result) {
     return { ...base, classification: 'alive', reason: 'ok', recommendation: 'keep' };
   }
 
-  // White-list approach: only 404/410 are confirmed dead
-  // But if the response has substantial HTML body, it's likely a soft 404 (SPA) — downgrade to review
+  // White-list approach: only 404/410 are confirmed dead, except known false-positive patterns
+  // (private/local hosts, client-side SPA redirects on 404.html, auth-gated 404 platforms,
+  // or cross-host/auth redirects that end in 404) which downgrade to uncertain/review.
   if (CONFIRMED_DEAD_CODES.has(status)) {
+    if (isPrivateHostUrl(url)) {
+      return { ...base, classification: 'uncertain', reason: `private_host_http_${status}`, recommendation: 'review' };
+    }
+    if (status === 404) {
+      if (result.bodySnippet && hasClientRedirect(result.bodySnippet)) {
+        return { ...base, classification: 'uncertain', reason: 'http_404_client_redirect', recommendation: 'review' };
+      }
+      if (isAuth404Domain(url) || (result.finalUrl && isAuth404Domain(result.finalUrl))) {
+        return { ...base, classification: 'uncertain', reason: 'http_404_auth_possible', recommendation: 'review' };
+      }
+      if (result.redirectDomain || didRedirectToAuthPath(url, result.finalUrl)) {
+        return { ...base, classification: 'uncertain', reason: 'http_404_after_redirect', recommendation: 'review' };
+      }
+    }
     return { ...base, classification: 'dead', reason: `http_${status}`, recommendation: 'delete' };
   }
 
@@ -254,16 +299,87 @@ function classify(url, result) {
 }
 
 /**
- * Check if a URL's host is a known parking service.
+ * Detect client-side redirects in a 404 HTML page (e.g. GitHub Pages SPA 404.html recovery
+ * scripts using location.replace/assign/href, or meta refresh tags).
  */
-function isParkedDomain(url) {
+function hasClientRedirect(html) {
+  if (META_REFRESH_RE.test(html)) return true;
+  SCRIPT_BLOCK_RE.lastIndex = 0;
+  let match;
+  while ((match = SCRIPT_BLOCK_RE.exec(html)) !== null) {
+    if (JS_REDIRECT_RE.test(match[1])) return true;
+  }
+  return false;
+}
+
+function matchesDomainSet(url, domainSet) {
   try {
     const host = new URL(url).hostname.toLowerCase().replace(/^www\./, '');
-    for (const pd of PARKING_DOMAINS) {
-      if (host === pd || host.endsWith('.' + pd)) return true;
+    for (const domain of domainSet) {
+      if (host === domain || host.endsWith('.' + domain)) return true;
     }
   } catch { /* ignore */ }
   return false;
+}
+
+function isAuth404Domain(url) {
+  return matchesDomainSet(url, AUTH_404_DOMAINS);
+}
+
+function isPrivateHost(hostname) {
+  const h = String(hostname || '').toLowerCase().replace(/^\[|\]$/g, '');
+  if (!h) return false;
+  if (h === 'localhost' || h === '::1' || h.endsWith('.localhost') || h.endsWith('.local') || h.endsWith('.internal')) {
+    return true;
+  }
+  const ipv4 = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(h);
+  if (!ipv4) return false;
+  const [a, b] = [Number(ipv4[1]), Number(ipv4[2])];
+  return a === 10
+    || a === 127
+    || (a === 192 && b === 168)
+    || (a === 172 && b >= 16 && b <= 31)
+    || (a === 169 && b === 254);
+}
+
+function isPrivateHostUrl(url) {
+  try {
+    return isPrivateHost(new URL(url).hostname);
+  } catch {
+    return false;
+  }
+}
+
+function didRedirectToAuthPath(origUrl, finalUrl) {
+  if (!finalUrl) return false;
+  try {
+    const origPath = new URL(origUrl).pathname;
+    const finalPath = new URL(finalUrl).pathname;
+    return origPath !== finalPath && AUTH_PATH_RE.test(finalPath);
+  } catch {
+    return false;
+  }
+}
+
+function didHttpsDropDeepPath(origHttpUrl, httpFinalUrl, httpsFinalUrl) {
+  if (!httpsFinalUrl) return false;
+  try {
+    const normalizePath = (u) => new URL(u).pathname.replace(/\/+$/, '') || '/';
+    const origPath = normalizePath(origHttpUrl);
+    if (origPath === '/') return false;
+    const httpPath = httpFinalUrl ? normalizePath(httpFinalUrl) : origPath;
+    const httpsPath = normalizePath(httpsFinalUrl);
+    return httpPath !== '/' && httpsPath === '/';
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Check if a URL's host is a known parking service.
+ */
+function isParkedDomain(url) {
+  return matchesDomainSet(url, PARKING_DOMAINS);
 }
 
 /**
