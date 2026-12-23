@@ -76,6 +76,16 @@
 - 支持 Brooks 媒体索引、失败重试、暂停/继续状态和 active runtime 计时。
 - 适合把重复下载流程沉淀成可复用脚本。
 
+## Chrome 扩展与配套工具
+
+| 工具 | 类型 | 位置 | 说明 |
+|---|---|---|---|
+| Bookmark Batch Fixer | Chrome 扩展（MV3） | [`scripts/bookmark-fixer-extension/`](scripts/bookmark-fixer-extension/) | 书签批量修复扩展：支持导出 HTML 灾备备份、浏览器实时扫描死链与安全 HTTP→HTTPS 升级（内置 SPA 404 / 鉴权平台 404 / 私网地址保护）、审核结果与勾选状态持久化防刷新丢失、按原因筛选、原地重测、按当前标签页安全执行以及变更日志 JSON 回滚 |
+| Brooks 媒体同步 CLI | Node 脚本 | `scripts/brooks-media-{import-index,audit,download}.mjs` | 配合 `m3u8-downloader` 使用的本地导入、审计与下载工具（见 [Brooks 同步手册](docs/brooks-media-sync-workflow.md)） |
+| 展示站（`3535267.xyz`） | 静态站点 | [`site/`](site/README.md) | Binance 油猴脚本双语展示站与离线数据面板演示 |
+
+安装 **Bookmark Batch Fixer** 扩展：在 Chrome 打开 `chrome://extensions`，开启右上角「开发者模式」，点击「加载已解压的扩展程序」并选择 `scripts/bookmark-fixer-extension/` 目录。
+
 ## 本地开发
 
 ```bash
@@ -112,6 +122,7 @@ npm run build:binance-userscripts
 - [Userscript validation and maintenance](docs/userscript-validation.md)
 - [Binance Strategy 27 event annotations](docs/binance-strategy27-events-development.md)
 - [Binance Strategy 29 Bollinger signals](docs/binance-strategy29-bollinger-development.md)
+- [Binance Strategy 31 volume reversal](docs/binance-strategy31-volume-reversal-development.md)
 - [Brooks media sync workflow](docs/brooks-media-sync-workflow.md)
 
 [install-binance-orderbook-trade]: https://raw.githubusercontent.com/jackhai9/userscripts/main/scripts/binance-orderbook-trade.user.js

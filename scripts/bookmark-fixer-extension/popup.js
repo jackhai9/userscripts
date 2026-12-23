@@ -88,10 +88,45 @@ const $ = (sel) => document.querySelector(sel);
     }
   });
 
-  // ── Detect interrupted execution ──
+  // ── Detect interrupted execution & saved review session ──
 
   await detectInterrupted();
+  await detectSavedReview();
 })();
+
+async function detectSavedReview() {
+  let stored;
+  try {
+    stored = await chrome.storage.local.get('latest_review_session');
+  } catch {
+    return;
+  }
+  const session = stored.latest_review_session;
+  if (!session || !Array.isArray(session.items) || session.items.length === 0) return;
+
+  const upgrade = session.items.filter((i) => i.recommendation === 'upgrade_https').length;
+  const del = session.items.filter((i) => i.recommendation === 'delete').length;
+  const review = session.items.filter((i) => i.recommendation === 'review').length;
+  const actionable = upgrade + del + review;
+
+  const section = $('#resume-section');
+  section.style.display = '';
+  const timeStr = session.createdAt ? new Date(session.createdAt).toLocaleString() : '';
+  $('#btn-resume').textContent = t('popup.resume_btn', { actionable });
+  $('#resume-status').textContent = t('popup.resume_meta', { time: timeStr, upgrade, delete: del, review });
+
+  $('#btn-resume').addEventListener('click', () => {
+    const query = session.batchId
+      ? `?source=${encodeURIComponent(session.source || 'scan')}&batch=${encodeURIComponent(session.batchId)}`
+      : '';
+    chrome.tabs.create({ url: chrome.runtime.getURL(`review.html${query}`) });
+  });
+
+  $('#btn-clear-resume').addEventListener('click', async () => {
+    await chrome.storage.local.remove('latest_review_session').catch(() => {});
+    section.style.display = 'none';
+  });
+}
 
 const STALE_THRESHOLD_MS = 10 * 60 * 1000;
 

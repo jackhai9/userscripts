@@ -19,9 +19,13 @@
     .tab.active .badge { background: #d2e3fc; color: #1a73e8; }
 
     /* Toolbar */
-    .toolbar { display: flex; align-items: center; gap: 12px; margin-bottom: 8px; }
+    .toolbar { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; flex-wrap: wrap; }
     .toolbar label { font-size: 12px; color: #666; cursor: pointer; }
-    .toolbar input[type="text"] { flex: 1; padding: 6px 10px; border: 1px solid #ccc; border-radius: 4px; font-size: 13px; }
+    .toolbar input[type="text"] { flex: 1; min-width: 180px; padding: 6px 10px; border: 1px solid #ccc; border-radius: 4px; font-size: 13px; }
+    .toolbar select { padding: 6px 8px; border: 1px solid #ccc; border-radius: 4px; background: #fff; font-size: 12px; color: #333; max-width: 240px; }
+    .tool-btn { padding: 6px 12px; border: 1px solid #ccc; border-radius: 4px; background: #fff; cursor: pointer; font-size: 12px; color: #333; }
+    .tool-btn:hover:not(:disabled) { background: #f1f3f4; }
+    .tool-btn:disabled { opacity: 0.5; cursor: not-allowed; }
 
     /* Table */
     .table-wrap { max-height: calc(100vh - 240px); overflow: auto; border: 1px solid #e0e0e0; border-radius: 4px; background: #fff; }
@@ -29,7 +33,14 @@
     thead { position: sticky; top: 0; background: #f5f5f5; z-index: 1; }
     th, td { padding: 6px 10px; text-align: left; border-bottom: 1px solid #eee; white-space: nowrap; }
     td.url-cell { max-width: 400px; overflow: hidden; text-overflow: ellipsis; }
+    a.url-link { color: #1a73e8; text-decoration: none; }
+    a.url-link:hover { text-decoration: underline; }
     td.folder-cell { max-width: 200px; overflow: hidden; text-overflow: ellipsis; color: #888; }
+    .reason-code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 11px; color: #444; }
+    .sync-pill { display: inline-block; margin-left: 6px; padding: 0 5px; border-radius: 3px; background: #f1f3f4; color: #666; font-size: 10px; }
+    .row-recheck-btn { margin-left: 6px; padding: 1px 6px; border: 1px solid #d0d7de; border-radius: 3px; background: #fff; color: #444; cursor: pointer; font-size: 11px; }
+    .row-recheck-btn:hover:not(:disabled) { background: #f1f3f4; }
+    .row-recheck-btn:disabled { opacity: 0.5; cursor: not-allowed; }
     tr:hover { background: #f8f9fa; }
     tr.managed { opacity: 0.5; }
     tr.managed td:first-child::after { content: ' 🔒'; }
@@ -76,7 +87,9 @@
 
   <div class="toolbar" id="toolbar">
     <label><input type="checkbox" id="select-all"> <span data-i18n="review.select_all">Select all</span></label>
-    <input type="text" id="filter" data-i18n-placeholder="review.filter_placeholder" placeholder="Filter by URL or title…">
+    <input type="text" id="filter" data-i18n-placeholder="review.filter_placeholder" placeholder="Filter by title, URL, folder, or reason…">
+    <select id="reason-filter"></select>
+    <button type="button" id="btn-recheck" class="tool-btn"></button>
     <span id="selected-count" style="font-size:12px;color:#666;"></span>
   </div>
 
@@ -105,6 +118,7 @@
   </div>
 
   <script src="i18n.js"></script>
+  <script src="checker.js"></script>
   <script src="review.js"></script>
 </body>
 </html>

@@ -97,8 +97,18 @@ function onProgress(completed, total, result) {
 
 async function showReviewButton(results) {
   const bid = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+  const session = {
+    batchId: bid,
+    source: 'scan',
+    createdAt: Date.now(),
+    items: results,
+  };
   try {
-    await chrome.storage.local.set({ [`scan_data_${bid}`]: results });
+    // Clean up legacy per-batch scan/tsv keys so storage stays bounded to the latest session.
+    const existing = await chrome.storage.local.get(null);
+    const staleKeys = Object.keys(existing).filter((k) => k.startsWith('scan_data_') || k.startsWith('tsv_data_'));
+    if (staleKeys.length > 0) await chrome.storage.local.remove(staleKeys).catch(() => {});
+    await chrome.storage.local.set({ latest_review_session: session });
   } catch (e) {
     const summaryEl = $('#summary');
     summaryEl.style.display = '';
@@ -110,15 +120,13 @@ async function showReviewButton(results) {
   const reviewUrl = chrome.runtime.getURL(`review.html?source=scan&batch=${bid}`);
 
   if (!cancelled) {
-    chrome.tabs.create({ url: reviewUrl });
+    window.location.replace(reviewUrl);
   } else {
     const btn = $('#btn-review');
     btn.style.display = '';
     btn.textContent = t('scan.open_review');
     btn.addEventListener('click', () => {
-      chrome.tabs.create({ url: reviewUrl });
-      btn.disabled = true;
-      btn.textContent = t('scan.opened');
+      window.location.replace(reviewUrl);
     });
   }
 }

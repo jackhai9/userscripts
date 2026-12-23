@@ -79,6 +79,16 @@ The gateway supplies signals computed by CorsairQuant to the browser. See the [s
 - Supports Brooks media indexing, retry flows, pause/resume state, and active runtime tracking.
 - Keeps repeated media export work in a maintainable userscript workflow.
 
+## Chrome Extensions & Companion Tools
+
+| Tool | Kind | Location | Description |
+| --- | --- | --- | --- |
+| Bookmark Batch Fixer | Chrome Extension (MV3) | [`scripts/bookmark-fixer-extension/`](scripts/bookmark-fixer-extension/) | Export HTML backup, scan bookmarks live in Chrome for dead links and safe HTTP→HTTPS upgrades (with SPA 404, auth-gated 404, and private-host guards), persist review state across refreshes, filter by reason, recheck in place, execute per-tab safely, and restore from change-log JSON |
+| Brooks media sync CLI | Node scripts | `scripts/brooks-media-{import-index,audit,download}.mjs` | Companion CLI workflow for importing, auditing, and downloading Brooks media exports alongside `m3u8-downloader` (see [workflow guide](docs/brooks-media-sync-workflow.md)) |
+| Showcase site (`3535267.xyz`) | Static site | [`site/`](site/README.md) | Bilingual showcase site and offline data-panel demo for the Binance userscripts |
+
+To load **Bookmark Batch Fixer** in Chrome: open `chrome://extensions`, enable **Developer mode**, click **Load unpacked**, and select `scripts/bookmark-fixer-extension/`.
+
 ## Development
 
 ```bash
@@ -116,6 +126,7 @@ npm run build:binance-userscripts
 - [Binance orderbook UI automation](docs/binance-orderbook-trade-ui-automation.md)
 - [Userscript validation and maintenance](docs/userscript-validation.md)
 - [Binance Strategy 27 event annotations](docs/binance-strategy27-events-development.md)
+- [Binance Strategy 31 volume reversal](docs/binance-strategy31-volume-reversal-development.md)
 - [Brooks media sync workflow](docs/brooks-media-sync-workflow.md)
 
 ## License
