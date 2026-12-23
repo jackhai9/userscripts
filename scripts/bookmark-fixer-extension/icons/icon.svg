@@ -1,0 +1,37 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="128" height="128">
+  <defs>
+    <linearGradient id="bg" x1="12" y1="8" x2="116" y2="120" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#3B82F6"/>
+      <stop offset="100%" stop-color="#1D4ED8"/>
+    </linearGradient>
+    <linearGradient id="badge" x1="74" y1="74" x2="116" y2="116" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#34D399"/>
+      <stop offset="100%" stop-color="#059669"/>
+    </linearGradient>
+  </defs>
+
+  <!-- Rounded tile -->
+  <rect x="6" y="6" width="116" height="116" rx="28" fill="url(#bg)"/>
+
+  <!-- Clean white bookmark ribbon -->
+  <path
+    d="M37 26h48c5.5 0 10 4.5 10 10v64.5c0 2.9-3.3 4.6-5.7 2.9L61 83.2 32.7 103.4c-2.4 1.7-5.7 0-5.7-2.9V36c0-5.5 4.5-10 10-10z"
+    fill="#FFFFFF"
+  />
+
+  <!-- Subtle top highlight inside ribbon -->
+  <rect x="40" y="39" width="42" height="6" rx="3" fill="#DBEAFE"/>
+  <rect x="40" y="51" width="28" height="6" rx="3" fill="#DBEAFE"/>
+
+  <!-- Check / fix badge -->
+  <circle cx="94" cy="94" r="24" fill="#1D4ED8"/>
+  <circle cx="94" cy="94" r="20" fill="url(#badge)"/>
+  <path
+    d="M84.5 94.5l6.5 6.5 13-13.5"
+    fill="none"
+    stroke="#FFFFFF"
+    stroke-width="6.5"
+    stroke-linecap="round"
+    stroke-linejoin="round"
+  />
+</svg>
