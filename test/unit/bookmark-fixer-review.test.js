@@ -278,3 +278,75 @@ test('user sees a resume button in popup when a saved review session exists', as
   assert.match(dom.window.document.querySelector('#btn-resume').textContent, /3/);
   assert.deepEqual(createdTabs, ['chrome-extension://ext-id/review.html?source=scan&batch=b3']);
 });
+
+test('user can manually delete a single bookmark from the HTTPS Upgrade tab and recheck drops externally deleted bookmarks', async (t) => {
+  // Given two bookmarks in the HTTPS Upgrade tab, one of which the user later removes outside the extension.
+  const bookmarks = createBookmarksApi([
+    { id: '30', parentId: '1', index: 0, title: 'Parked Domain', url: 'http://parked.example/', syncing: true },
+    { id: '31', parentId: '1', index: 1, title: 'Externally Deleted', url: 'http://gone-in-chrome.example/', syncing: true },
+  ]);
+  const storage = createStorage({
+    latest_review_session: {
+      batchId: 'b4',
+      source: 'scan',
+      createdAt: Date.now(),
+      items: [
+        { bookmarkId: '30', url: 'http://parked.example/', https_url: 'https://parked.example/', status: 200, classification: 'alive', reason: 'ok', recommendation: 'upgrade_https' },
+        { bookmarkId: '31', url: 'http://gone-in-chrome.example/', https_url: 'https://gone-in-chrome.example/', status: 200, classification: 'alive', reason: 'ok', recommendation: 'upgrade_https' },
+      ],
+    },
+  });
+  const view = await mountReview(t, { storage, bookmarks, confirmAnswers: [true] });
+  const { document } = view.dom.window;
+
+  // When the user clicks the row Delete button on the first bookmark and confirms.
+  document.querySelectorAll('#tbody .row-delete-btn')[0].click();
+  await waitUntil(() => bookmarks.removed.includes('30') && document.querySelectorAll('#tbody tr').length === 1, 'single row deleted');
+
+  // Then that bookmark is deleted from Chrome and dropped from the persisted session.
+  assert.deepEqual(bookmarks.removed, ['30']);
+  assert.deepEqual(storage.store.get('latest_review_session').items.map((i) => i.bookmarkId), ['31']);
+
+  // When the remaining bookmark is removed directly in Chrome and the user clicks Recheck on its row.
+  bookmarks.byId.delete('31');
+  document.querySelector('#tbody .row-recheck-btn').click();
+  await waitUntil(() => document.querySelectorAll('#tbody tr').length === 0, 'externally removed bookmark dropped on recheck');
+
+  // Then recheck clears it from the review list and persisted storage instead of keeping a ghost row.
+  assert.equal(storage.store.has('latest_review_session'), false);
+  assert.match(document.querySelector('#summary').textContent, /1 条已在 Chrome 中删除/);
+});
+
+test('user can reload the unpacked extension directly from the popup button', async (t) => {
+  // Given the extension popup with a runtime.reload API.
+  const storage = createStorage();
+  const dom = new JSDOM(POPUP_HTML, { url: 'chrome-extension://ext-id/popup.html' });
+  t.after(() => dom.window.close());
+  let reloadCalls = 0;
+  const context = {
+    window: dom.window,
+    document: dom.window.document,
+    navigator: { language: 'zh-CN' },
+    console,
+    setTimeout,
+    clearTimeout,
+    chrome: {
+      storage: { local: storage.api },
+      runtime: {
+        getManifest: () => MANIFEST,
+        getURL: (p) => `chrome-extension://ext-id/${p}`,
+        reload() { reloadCalls += 1; },
+      },
+      tabs: { create() {} },
+    },
+  };
+
+  // When the popup loads and the user clicks the Reload extension button.
+  vm.runInNewContext(I18N_SOURCE, context, { filename: fileURLToPath(new URL('./i18n.js', EXT_DIR)) });
+  vm.runInNewContext(POPUP_JS, context, { filename: fileURLToPath(new URL('./popup.js', EXT_DIR)) });
+  await waitUntil(() => dom.window.document.querySelector('#btn-reload-ext').textContent === '重载扩展', 'reload button localized');
+  dom.window.document.querySelector('#btn-reload-ext').click();
+
+  // Then Chrome runtime.reload is invoked once.
+  assert.equal(reloadCalls, 1);
+});

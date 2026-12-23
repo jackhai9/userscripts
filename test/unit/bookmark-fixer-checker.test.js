@@ -261,3 +261,45 @@ test('user sees the manifest extension version rendered on popup, scan, and revi
     assert.equal(item.tag, 'SMALL');
   }
 });
+
+test('user sees custom PNG icons declared in the extension manifest and present on disk', async () => {
+  // Given the extension manifest icon declarations.
+  const manifest = JSON.parse(await readFile(new URL('./manifest.json', EXT_DIR), 'utf8'));
+  const requiredSizes = ['16', '32', '48', '128'];
+
+  // When each declared icon file is read from disk.
+  const files = await Promise.all(requiredSizes.map(async (size) => {
+    const manifestPath = manifest.icons?.[size];
+    const actionPath = manifest.action?.default_icon?.[size];
+    const bytes = await readFile(new URL(`./${manifestPath}`, EXT_DIR));
+    return { size, manifestPath, actionPath, pngMagic: bytes.subarray(0, 8).toString('hex') };
+  }));
+
+  // Then all four sizes match between icons and action.default_icon and contain valid PNG files.
+  for (const file of files) {
+    assert.equal(file.manifestPath, `icons/icon-${file.size}.png`);
+    assert.equal(file.actionPath, file.manifestPath);
+    assert.equal(file.pngMagic, '89504e470d0a1a0a');
+  }
+});
+
+test('user sees a domain-for-sale parking page past large inline head scripts downgraded to review instead of HTTPS upgrade', async () => {
+  // Given an HTTP bookmark whose page embeds 85KB of inline telemetry JS before a "Premium Domain For Sale" title.
+  const httpUrl = 'http://www.appance.example/';
+  const httpsUrl = 'https://www.appance.example/';
+  const paddingScript = `<script>${'x'.repeat(85000)}</script>`;
+  const parkedHtml = `<!doctype html><html><head>${paddingScript}<title>Appance.example — Premium Domain For Sale | Atom</title></head><body></body></html>`;
+  const { checkUrl } = loadChecker({
+    [httpUrl]: makeHtmlResponse({ status: 200, url: httpUrl, body: parkedHtml }),
+    [httpsUrl]: makeHtmlResponse({ status: 200, url: httpsUrl, body: parkedHtml }),
+  });
+
+  // When the bookmark checker evaluates the URL.
+  const result = await checkUrl(httpUrl);
+
+  // Then it is flagged as parked content for review and never recommended for HTTPS upgrade.
+  assert.equal(result.classification, 'uncertain');
+  assert.equal(result.reason, 'parked_content');
+  assert.equal(result.recommendation, 'review');
+  assert.equal(result.https_upgradable, false);
+});

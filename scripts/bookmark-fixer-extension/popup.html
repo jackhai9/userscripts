@@ -2,6 +2,7 @@
 <html>
 <head>
   <meta charset="utf-8">
+  <link rel="icon" type="image/png" href="icons/icon-32.png">
   <style>
     body { width: 320px; padding: 16px; font: 13px/1.5 -apple-system, sans-serif; margin: 0; }
     h2 { margin: 0 0 12px; font-size: 15px; display: flex; justify-content: space-between; align-items: center; gap: 6px; }
@@ -16,11 +17,11 @@
     .status { font-size: 12px; color: #666; margin-top: 4px; }
     .status.error { color: #d93025; }
     .status.success { color: #188038; }
-    #lang-toggle { width: auto; display: inline; padding: 2px 8px; margin: 0; font-size: 11px; border-radius: 3px; }
+    #lang-toggle, #btn-reload-ext { width: auto; display: inline; padding: 2px 8px; margin: 0; font-size: 11px; border-radius: 3px; }
   </style>
 </head>
 <body>
-  <h2><span data-i18n="popup.title">Bookmark Batch Fixer</span><small class="ext-version" data-ext-version></small><button id="lang-toggle">中文</button></h2>
+  <h2><span data-i18n="popup.title">Bookmark Batch Fixer</span><small class="ext-version" data-ext-version></small><button id="btn-reload-ext" data-i18n="popup.reload_btn" data-i18n-title="popup.reload_title">Reload</button><button id="lang-toggle">中文</button></h2>
 
   <div id="pending-section" class="section" style="display:none">
     <h3 data-i18n="popup.interrupted">⚠ Interrupted execution detected</h3>

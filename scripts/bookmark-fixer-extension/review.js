@@ -593,7 +593,13 @@ function renderTable() {
     recheckBtn.textContent = t('review.recheck_row');
     recheckBtn.disabled = Boolean(executing || rechecking);
     recheckBtn.addEventListener('click', () => recheckItems([item]));
-    tdAction.append(recSpan, recheckBtn);
+    const deleteBtn = document.createElement('button');
+    deleteBtn.type = 'button';
+    deleteBtn.className = 'row-delete-btn';
+    deleteBtn.textContent = t('review.delete_row');
+    deleteBtn.disabled = Boolean(item.managed || executing || rechecking);
+    deleteBtn.addEventListener('click', () => deleteSingleItem(item));
+    tdAction.append(recSpan, recheckBtn, deleteBtn);
 
     tr.append(tdCb, tdTitle, tdUrl, tdFolder, tdStatus, tdAction);
     tbody.appendChild(tr);
@@ -664,7 +670,50 @@ function bindControls() {
   $('#btn-exec').addEventListener('click', executeSelected);
 }
 
-// ── In-place recheck ──
+// ── Single-row manual delete (available from any tab) ──
+
+async function deleteSingleItem(item) {
+  if (executing || rechecking || item.managed) return;
+  const title = item.bookmark.title || item.bookmark.url || '';
+  if (!confirm(t('review.confirm_delete_row', { title, url: item.bookmark.url || '' }))) return;
+
+  executing = true;
+  const summary = $('#summary');
+  summary.className = 'summary';
+  renderTable();
+  updateSelectedCount();
+
+  try {
+    let existing = [];
+    try {
+      existing = await chrome.bookmarks.get(item.bookmark.id);
+    } catch {
+      existing = [];
+    }
+    if (!existing || existing.length === 0) {
+      allItems = allItems.filter((i) => i.bookmark.id !== item.bookmark.id);
+      await saveReviewSessionNow();
+      summary.textContent = t('review.row_already_removed');
+    } else {
+      await chrome.bookmarks.remove(item.bookmark.id);
+      allItems = allItems.filter((i) => i.bookmark.id !== item.bookmark.id);
+      await saveReviewSessionNow();
+      summary.textContent = t('review.row_deleted', { title });
+    }
+  } catch (e) {
+    summary.className = 'summary error';
+    summary.textContent = t('common.error', { message: e.message });
+  } finally {
+    executing = false;
+    $('h1 span').textContent = t('review.bookmarks_to_review', { count: allItems.length });
+    buildTabs();
+    renderReasonFilter();
+    renderTable();
+    updateSelectedCount();
+  }
+}
+
+// ── In-place recheck (reconciles live bookmarks first) ──
 
 async function recheckItems(targets) {
   if (executing || rechecking) return;
@@ -685,13 +734,29 @@ async function recheckItems(targets) {
   let done = 0;
   let changed = 0;
   let nextIdx = 0;
+  const removedIds = new Set();
 
   async function worker() {
     while (nextIdx < targets.length) {
       const item = targets[nextIdx++];
+      let live = null;
+      try {
+        const found = await chrome.bookmarks.get(item.bookmark.id);
+        live = found && found[0] ? found[0] : null;
+      } catch {
+        live = null;
+      }
+      if (!live || !live.url) {
+        removedIds.add(item.bookmark.id);
+        done++;
+        bar.style.width = `${(done / targets.length) * 100}%`;
+        summary.textContent = t('review.rechecking', { done, total: targets.length });
+        continue;
+      }
+      item.bookmark = live;
       const prevRec = item.recommendation;
-      const checked = await checkUrl(item.bookmark.url);
-      item.tsv = { ...item.tsv, ...checked };
+      const checked = await checkUrl(live.url);
+      item.tsv = { ...item.tsv, ...checked, url: live.url };
       delete item.tsv.redirectDomain;
       item.recommendation = checked.recommendation || 'keep';
       if (item.recommendation !== prevRec) {
@@ -707,6 +772,10 @@ async function recheckItems(targets) {
   const workerCount = Math.min(RECHECK_CONCURRENCY, targets.length);
   await Promise.all(Array.from({ length: workerCount }, () => worker()));
 
+  if (removedIds.size > 0) {
+    allItems = allItems.filter((i) => !removedIds.has(i.bookmark.id));
+  }
+
   rechecking = false;
   await saveReviewSessionNow();
   $('h1 span').textContent = t('review.bookmarks_to_review', { count: allItems.length });
@@ -714,7 +783,9 @@ async function recheckItems(targets) {
   renderReasonFilter();
   renderTable();
   updateSelectedCount();
-  summary.textContent = t('review.recheck_done', { total: targets.length, changed });
+  summary.textContent = removedIds.size > 0
+    ? t('review.recheck_done_removed', { total: targets.length, changed, removed: removedIds.size })
+    : t('review.recheck_done', { total: targets.length, changed });
 }
 
 // ── Execution engine (scoped strictly to the active tab) ──

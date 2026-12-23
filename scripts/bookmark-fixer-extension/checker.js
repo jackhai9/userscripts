@@ -11,15 +11,15 @@ const CONFIRMED_DEAD_CODES = new Set([404, 410]);
 
 // Parking detection — known domain parking services
 const PARKING_DOMAINS = new Set([
-  'hugedomains.com', 'sedoparking.com', 'afternic.com', 'bodis.com',
+  'hugedomains.com', 'sedoparking.com', 'sedo.com', 'afternic.com', 'bodis.com',
   'above.com', 'parkingcrew.net', 'domainmarket.com', 'dan.com',
-  'undeveloped.com', 'epik.com',
+  'undeveloped.com', 'epik.com', 'atom.com', 'squadhelp.com', 'sav.com',
 ]);
 
 // Parking content patterns — regex for parked/expired domain pages
-const PARKING_CONTENT_RE = /domain\s+(?:has\s+)?expir(?:ed|es|y)|this\s+domain\s+is\s+for\s+sale|buy\s+this\s+domain|domain\s+(?:is\s+)?parked|is\s+this\s+your\s+domain\?\s*renew|domain\s+name\s+(?:is\s+)?for\s+sale|this\s+(?:web\s*)?page\s+is\s+parked|parked\s+(?:domain|page|free)|the\s+owner\s+of\s+this\s+domain\s+has\s+not/i;
+const PARKING_CONTENT_RE = /domain\s+(?:has\s+)?expir(?:ed|es|y)|this\s+domain\s+is\s+for\s+sale|(?:premium\s+)?domain\s+for\s+sale|buy\s+this\s+domain|domain\s+(?:is\s+)?parked|is\s+this\s+your\s+domain\?\s*renew|domain\s+name\s+(?:is\s+)?for\s+sale|this\s+(?:web\s*)?page\s+is\s+parked|parked\s+(?:domain|page|free)|the\s+owner\s+of\s+this\s+domain\s+has\s+not/i;
 
-const PARKING_BODY_LIMIT = 10240; // read first 10KB for 2xx parking detection
+const PARKING_BODY_LIMIT = 102400; // read up to 100KB for 2xx parking detection (past large inline telemetry scripts)
 const NOT_FOUND_BODY_LIMIT = 65536; // read up to 64KB for 404 SPA/client-redirect detection
 
 // Platforms that intentionally return HTTP 404 to unauthenticated requests (credentials:'omit')

@@ -88,6 +88,17 @@ const $ = (sel) => document.querySelector(sel);
     }
   });
 
+  // ── Reload unpacked extension from disk ──
+
+  const reloadBtn = $('#btn-reload-ext');
+  if (reloadBtn) {
+    reloadBtn.addEventListener('click', () => {
+      if (typeof chrome !== 'undefined' && chrome.runtime && typeof chrome.runtime.reload === 'function') {
+        chrome.runtime.reload();
+      }
+    });
+  }
+
   // ── Detect interrupted execution & saved review session ──
 
   await detectInterrupted();
