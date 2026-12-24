@@ -6,7 +6,7 @@ orderbook browser/CDP matrix is owned by
 `docs/binance-orderbook-trade-ui-automation.md`; Strategy 27 rendering is owned
 by `docs/binance-strategy27-events-development.md`; Brooks/m3u8 behavior is owned
 by `docs/brooks-media-sync-workflow.md`. Release and remote-publish mutations
-are owned by `skills/userscript-release/SKILL.md`.
+are owned by `.agents/skills/userscript-release/SKILL.md`.
 
 The eight-script performance audit, operation-count baselines, and reproduction
 commands are recorded in `docs/userscript-performance-review.md`.
@@ -34,7 +34,7 @@ scope, threshold policy, and report interpretation.
 | CoinMarketCap valuation helper | `scripts/coinmarketcap-valuation-helper.user.js` | same file | `node --check scripts/coinmarketcap-valuation-helper.user.js` | this document |
 
 Use the affected checks during implementation and commit/push preparation.
-`skills/userscript-release/SKILL.md` owns the full-suite release gate and reuse of
+`.agents/skills/userscript-release/SKILL.md` owns the full-suite release gate and reuse of
 passing local results for unchanged inputs. A focused check establishes only its
 tested layer; it does not replace an affected build, generated-artifact comparison,
 or required live validation step.
