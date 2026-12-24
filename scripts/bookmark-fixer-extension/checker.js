@@ -36,7 +36,7 @@ const AUTH_404_DOMAINS = new Set([
 const META_REFRESH_RE = /<meta\b[^>]*http-equiv\s*=\s*["']?refresh["']?[^>]*>/i;
 const SCRIPT_BLOCK_RE = /<script\b[^>]*>([\s\S]*?)<\/script>/gi;
 const JS_REDIRECT_RE = /(?:\b(?:window|self|top|document)\.)?location\s*(?:\.\s*(?:replace|assign)\s*\(|\.\s*href\s*=|\s*=)/i;
-const SPA_MOUNT_EMPTY_RE = /<div\b[^>]*\bid\s*=\s*["'](?:app|root|__next|__nuxt)["'][^>]*>\s*<\/div>/i;
+const SPA_MOUNT_EMPTY_RE = /(?:<div\b[^>]*\bid\s*=\s*["'](?:app|root|__next|__nuxt|svelte|app-root)["'][^>]*>\s*<\/div>|<app-root\b[^>]*>\s*<\/app-root>)/i;
 const EXTERNAL_SCRIPT_RE = /<script\b[^>]*\bsrc\s*=/i;
 const AUTH_PATH_RE = /(?:^|\/)(?:login|signin|sign-in|auth|oauth|sso|captcha|challenge|verify)(?:\/|$)/i;
 

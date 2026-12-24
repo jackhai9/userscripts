@@ -324,3 +324,35 @@ test('user sees a domain-for-sale parking page past large inline head scripts do
   assert.equal(result.recommendation, 'review');
   assert.equal(result.https_upgradable, false);
 });
+
+test('user sees an Angular S3/CloudFront 404 app-root shell downgraded to review instead of dead', async () => {
+  // Given an Angular SPA hosted on S3 returning HTTP 404 with <app-root></app-root> and external bundles.
+  const angularUrl = 'https://www.window-swap.example/Window';
+  const svelteUrl = 'https://app.svelte.example/route';
+  const { checkUrl } = loadChecker({
+    [angularUrl]: makeHtmlResponse({
+      status: 404,
+      url: angularUrl,
+      body: '<!doctype html><html><head><title>WindowSwap</title></head><body><app-root></app-root><script src="runtime.js" defer></script><script src="main.js" defer></script></body></html>',
+    }),
+    [svelteUrl]: makeHtmlResponse({
+      status: 404,
+      url: svelteUrl,
+      body: '<!doctype html><html><body><div id="svelte"></div><script type="module" src="/app.js"></script></body></html>',
+    }),
+  });
+
+  // When both SPA sub-routes are checked.
+  const [angularResult, svelteResult] = await Promise.all([
+    checkUrl(angularUrl),
+    checkUrl(svelteUrl),
+  ]);
+
+  // Then both downgrade to uncertain/review as SPA shells instead of dead links.
+  assert.equal(angularResult.classification, 'uncertain');
+  assert.equal(angularResult.recommendation, 'review');
+  assert.equal(angularResult.reason, 'http_404_spa_shell');
+  assert.equal(svelteResult.classification, 'uncertain');
+  assert.equal(svelteResult.recommendation, 'review');
+  assert.equal(svelteResult.reason, 'http_404_spa_shell');
+});
