@@ -334,6 +334,7 @@ function applyI18n() {
   });
   const titleKey = document.documentElement.dataset.i18nTitle;
   if (titleKey) document.title = t(titleKey);
+  document.documentElement.lang = currentLang;
 
   // Update toggle button text
   const toggleBtn = document.getElementById('lang-toggle');
