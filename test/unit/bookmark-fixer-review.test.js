@@ -12,6 +12,8 @@ const REVIEW_HTML = await readFile(new URL('./review.html', EXT_DIR), 'utf8');
 const REVIEW_JS = await readFile(new URL('./review.js', EXT_DIR), 'utf8');
 const POPUP_HTML = await readFile(new URL('./popup.html', EXT_DIR), 'utf8');
 const POPUP_JS = await readFile(new URL('./popup.js', EXT_DIR), 'utf8');
+const SCAN_HTML = await readFile(new URL('./scan.html', EXT_DIR), 'utf8');
+const SCAN_JS = await readFile(new URL('./scan.js', EXT_DIR), 'utf8');
 
 async function waitUntil(predicate, label) {
   for (let turn = 0; turn < 200; turn += 1) {
@@ -349,4 +351,156 @@ test('user can reload the unpacked extension directly from the popup button', as
 
   // Then Chrome runtime.reload is invoked once.
   assert.equal(reloadCalls, 1);
+});
+
+test('user can ignore filtered http_only bookmarks, see them in the Ignored tab across refresh, and unignore them back', async (t) => {
+  // Given two http_only bookmarks and one normal ok bookmark in the Keep tab.
+  const bookmarks = createBookmarksApi([
+    { id: '40', parentId: '1', index: 0, title: 'Old HTTP 1', url: 'http://laogu.example/', syncing: true },
+    { id: '41', parentId: '1', index: 1, title: 'Old HTTP 2', url: 'http://melogin.example/', syncing: true },
+    { id: '42', parentId: '1', index: 2, title: 'Normal HTTPS', url: 'https://normal.example/', syncing: true },
+  ]);
+  const storage = createStorage({
+    latest_review_session: {
+      batchId: 'b5',
+      source: 'scan',
+      createdAt: Date.now(),
+      items: [
+        { bookmarkId: '40', url: 'http://laogu.example/', status: 200, classification: 'alive', reason: 'http_only', recommendation: 'keep' },
+        { bookmarkId: '41', url: 'http://melogin.example/', status: 200, classification: 'alive', reason: 'http_only', recommendation: 'keep' },
+        { bookmarkId: '42', url: 'https://normal.example/', status: 200, classification: 'alive', reason: 'ok', recommendation: 'keep' },
+      ],
+    },
+  });
+
+  // When the user filters by http_only and clicks Ignore visible (2).
+  const view1 = await mountReview(t, { storage, bookmarks });
+  const doc1 = view1.dom.window.document;
+  const reasonSelect = doc1.querySelector('#reason-filter');
+  reasonSelect.value = 'http_only';
+  reasonSelect.dispatchEvent(new view1.dom.window.Event('change'));
+  assert.match(doc1.querySelector('#btn-ignore-filtered').textContent, /2/);
+  doc1.querySelector('#btn-ignore-filtered').click();
+  await waitUntil(() => doc1.querySelector('[data-tab="ignored"] .badge')?.textContent === '2', 'ignored tab updated with 2 bookmarks');
+
+  // Then only the normal bookmark stays in Keep, both http_only bookmarks appear in the Ignored tab, and no Chrome bookmark was deleted.
+  assert.deepEqual(bookmarks.removed, []);
+  assert.deepEqual(Object.keys(storage.store.get('ignored_bookmarks') || {}).sort(), ['40', '41']);
+  assert.deepEqual(storage.store.get('latest_review_session').items.map((i) => i.bookmarkId), ['42']);
+
+  // When the user refreshes the page directly into the Ignored tab and unignores one bookmark.
+  const view2 = await mountReview(t, { search: '?tab=ignored', storage, bookmarks });
+  const doc2 = view2.dom.window.document;
+  assert.equal(doc2.querySelector('[data-tab="ignored"]')?.classList.contains('active'), true);
+  assert.equal(doc2.querySelectorAll('#tbody tr').length, 2);
+  doc2.querySelector('#tbody .row-ignore-btn').click();
+  await waitUntil(() => doc2.querySelector('[data-tab="ignored"] .badge')?.textContent === '1', 'one bookmark unignored in UI');
+
+  // Then the unignored bookmark returns to Keep while the other remains ignored.
+  assert.equal(Object.keys(storage.store.get('ignored_bookmarks') || {}).length, 1);
+  assert.equal(doc2.querySelector('[data-tab="keep"] .badge')?.textContent, '2');
+});
+
+test('user sees future scans skip ignored nodes without network requests while rescanning URL-changed nodes', async (t) => {
+  // Given three live bookmarks: #50 ignored with matching URL, #51 ignored with an old URL (now edited), #52 normal, plus stale #99 in ignore list.
+  const bookmarks = createBookmarksApi([
+    { id: '50', parentId: '1', index: 0, title: 'Ignored Stable', url: 'http://stable.example/', syncing: true },
+    { id: '51', parentId: '1', index: 1, title: 'URL Edited', url: 'https://edited-new.example/', syncing: true },
+    { id: '52', parentId: '1', index: 2, title: 'Normal Site', url: 'https://normal.example/', syncing: true },
+  ]);
+  const storage = createStorage({
+    ignored_bookmarks: {
+      50: { bookmarkId: '50', url: 'http://stable.example/', reason: 'http_only', ignoredAt: 1000 },
+      51: { bookmarkId: '51', url: 'http://old-url.example/', reason: 'http_only', ignoredAt: 1000 },
+      99: { bookmarkId: '99', url: 'http://deleted.example/', reason: 'http_only', ignoredAt: 1000 },
+    },
+  });
+  const dom = new JSDOM(SCAN_HTML, { url: 'chrome-extension://ext-id/scan.html' });
+  t.after(() => dom.window.close());
+  const scannedUrls = [];
+  const replacedUrls = [];
+  const fakeWindow = new Proxy(dom.window, {
+    get(target, prop) {
+      if (prop === 'location') return { replace: (u) => replacedUrls.push(u) };
+      const value = target[prop];
+      return typeof value === 'function' ? value.bind(target) : value;
+    },
+  });
+  const context = {
+    window: fakeWindow,
+    document: dom.window.document,
+    navigator: { language: 'zh-CN' },
+    AbortController,
+    console,
+    setTimeout,
+    clearTimeout,
+    chrome: {
+      storage: { local: storage.api },
+      bookmarks: bookmarks.api,
+      runtime: {
+        getManifest: () => MANIFEST,
+        getURL: (p) => `chrome-extension://ext-id/${p}`,
+      },
+    },
+    async scanBookmarks(nodes, onProgress) {
+      const out = [];
+      for (let i = 0; i < nodes.length; i += 1) {
+        scannedUrls.push(nodes[i].url);
+        const res = { ...nodes[i], status: 200, classification: 'alive', reason: 'ok', recommendation: 'keep' };
+        out.push(res);
+        onProgress(i + 1, nodes.length, res);
+      }
+      return out;
+    },
+  };
+
+  // When the scan page runs.
+  vm.runInNewContext(I18N_SOURCE, context, { filename: fileURLToPath(new URL('./i18n.js', EXT_DIR)) });
+  vm.runInNewContext(SCAN_JS, context, { filename: fileURLToPath(new URL('./scan.js', EXT_DIR)) });
+  await waitUntil(() => replacedUrls.length === 1, 'scan completed and navigated to review');
+
+  // Then #50 was skipped with zero scan call, #51 (edited URL) and #52 were scanned, and stale entries (#51, #99) were pruned.
+  assert.deepEqual(scannedUrls, ['https://edited-new.example/', 'https://normal.example/']);
+  assert.deepEqual(Object.keys(storage.store.get('ignored_bookmarks')), ['50']);
+  assert.equal(dom.window.document.querySelector('#stat-skipped').textContent, '1');
+  assert.deepEqual(storage.store.get('latest_review_session').items.map((i) => i.bookmarkId), ['51', '52']);
+});
+
+test('user can open the ignored bookmarks list from popup even when no review cache exists', async (t) => {
+  // Given only ignored_bookmarks is stored (no latest_review_session).
+  const storage = createStorage({
+    ignored_bookmarks: {
+      60: { bookmarkId: '60', url: 'http://router.local/', reason: 'http_only', ignoredAt: Date.now() },
+      61: { bookmarkId: '61', url: 'http://nas.local/', reason: 'http_only', ignoredAt: Date.now() },
+    },
+  });
+  const dom = new JSDOM(POPUP_HTML, { url: 'chrome-extension://ext-id/popup.html' });
+  t.after(() => dom.window.close());
+  const createdTabs = [];
+  const context = {
+    window: dom.window,
+    document: dom.window.document,
+    navigator: { language: 'zh-CN' },
+    console,
+    setTimeout,
+    clearTimeout,
+    chrome: {
+      storage: { local: storage.api },
+      runtime: {
+        getManifest: () => MANIFEST,
+        getURL: (p) => `chrome-extension://ext-id/${p}`,
+      },
+      tabs: { create: (opts) => createdTabs.push(opts.url) },
+    },
+  };
+
+  // When the popup initializes and the user clicks Manage ignored bookmarks.
+  vm.runInNewContext(I18N_SOURCE, context, { filename: fileURLToPath(new URL('./i18n.js', EXT_DIR)) });
+  vm.runInNewContext(POPUP_JS, context, { filename: fileURLToPath(new URL('./popup.js', EXT_DIR)) });
+  await waitUntil(() => dom.window.document.querySelector('#ignored-section').style.display === '', 'ignored section shown');
+  assert.match(dom.window.document.querySelector('#btn-open-ignored').textContent, /2/);
+  dom.window.document.querySelector('#btn-open-ignored').click();
+
+  // Then Chrome opens review.html directly on the Ignored tab.
+  assert.deepEqual(createdTabs, ['chrome-extension://ext-id/review.html?tab=ignored']);
 });

@@ -57,7 +57,7 @@ const $ = (sel) => document.querySelector(sel);
       status.className = 'status success';
       const bid = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
       await chrome.storage.local.set({ [`tsv_data_${bid}`]: rows });
-      chrome.tabs.create({ url: chrome.runtime.getURL(`review.html?batch=${bid}`) });
+      chrome.tabs.create({ url: chrome.runtime.getURL(`review.html?source=tsv&batch=${bid}`) });
     } catch (err) {
       status.textContent = t('common.error', { message: err.message });
       status.className = 'status error';
@@ -99,11 +99,32 @@ const $ = (sel) => document.querySelector(sel);
     });
   }
 
-  // ── Detect interrupted execution & saved review session ──
+  // ── Detect interrupted execution, saved review session & ignored list ──
 
   await detectInterrupted();
   await detectSavedReview();
+  await detectIgnoredBookmarks();
 })();
+
+async function detectIgnoredBookmarks() {
+  let stored;
+  try {
+    stored = await chrome.storage.local.get('ignored_bookmarks');
+  } catch {
+    return;
+  }
+  const ignoredMap = stored.ignored_bookmarks;
+  if (!ignoredMap || typeof ignoredMap !== 'object') return;
+  const count = Object.keys(ignoredMap).length;
+  if (count === 0) return;
+
+  const section = $('#ignored-section');
+  section.style.display = '';
+  $('#btn-open-ignored').textContent = t('popup.ignored_btn', { count });
+  $('#btn-open-ignored').addEventListener('click', () => {
+    chrome.tabs.create({ url: chrome.runtime.getURL('review.html?tab=ignored') });
+  });
+}
 
 async function detectSavedReview() {
   let stored;

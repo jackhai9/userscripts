@@ -9,9 +9,12 @@ let cancelled = false;
 (async () => {
   await initI18n();
 
-  // 1. Read all bookmarks
+  // 1. Read all bookmarks and persistent ignore list
   $('h1 span').textContent = t('scan.reading');
-  const tree = await chrome.bookmarks.getTree();
+  const [tree, stored] = await Promise.all([
+    chrome.bookmarks.getTree(),
+    chrome.storage.local.get('ignored_bookmarks').catch(() => ({})),
+  ]);
   const folderPaths = buildFolderPaths(tree);
   const nodes = flattenToCheckable(tree, folderPaths);
 
@@ -23,6 +26,34 @@ let cancelled = false;
     return;
   }
 
+  const rawIgnored = stored.ignored_bookmarks && typeof stored.ignored_bookmarks === 'object'
+    ? stored.ignored_bookmarks
+    : {};
+  const liveById = new Map(nodes.map((n) => [n.bookmarkId, n]));
+  const cleanedIgnored = {};
+  let ignoredPruned = false;
+  for (const [id, entry] of Object.entries(rawIgnored)) {
+    const live = liveById.get(id);
+    if (live && entry && entry.url === live.url) {
+      cleanedIgnored[id] = entry;
+    } else {
+      ignoredPruned = true;
+    }
+  }
+  if (ignoredPruned) {
+    await chrome.storage.local.set({ ignored_bookmarks: cleanedIgnored }).catch(() => {});
+  }
+
+  const ignoredNodes = [];
+  const toScanNodes = [];
+  for (const node of nodes) {
+    if (cleanedIgnored[node.bookmarkId] && cleanedIgnored[node.bookmarkId].url === node.url) {
+      ignoredNodes.push(node);
+    } else {
+      toScanNodes.push(node);
+    }
+  }
+
   // 2. Set up cancellation
   const abortController = new AbortController();
   $('#btn-cancel').addEventListener('click', () => {
@@ -32,9 +63,32 @@ let cancelled = false;
     $('#btn-cancel').textContent = t('common.cancelling');
   });
 
-  // 3. Run scan
+  // 3. Run scan (skipping ignored nodes with zero network requests)
   scanStartTime = Date.now();
-  const results = await scanBookmarks(nodes, onProgress, abortController.signal);
+  let skippedSoFar = 0;
+  for (const node of ignoredNodes) {
+    skippedSoFar++;
+    onProgress(skippedSoFar, nodes.length, {
+      ...node,
+      status: 'ignored',
+      classification: 'skipped',
+      reason: 'ignored',
+      final_url: '',
+      https_status: '',
+      https_upgradable: false,
+      https_url: '',
+      https_final_url: '',
+      recommendation: 'keep',
+    });
+  }
+
+  const checkedResults = toScanNodes.length > 0
+    ? await scanBookmarks(
+      toScanNodes,
+      (done, _subTotal, result) => onProgress(ignoredNodes.length + done, nodes.length, result),
+      abortController.signal,
+    )
+    : [];
 
   // 4. Done
   $('#btn-cancel').style.display = 'none';
@@ -44,23 +98,32 @@ let cancelled = false;
 
   if (cancelled) {
     $('h1 span').textContent = t('scan.cancelled');
-    const actualResults = results.filter((r) => r.classification !== 'skipped' || !r.reason || r.reason !== 'cancelled');
+    const actualResults = checkedResults.filter((r) => r.classification !== 'skipped' || !r.reason || r.reason !== 'cancelled');
     if (actualResults.length > 0) {
       summaryEl.className = 'summary partial';
-      summaryEl.textContent = t('scan.partial', { done: actualResults.length, total: nodes.length, time: elapsed });
+      summaryEl.textContent = t('scan.partial', { done: actualResults.length, total: toScanNodes.length, time: elapsed });
       showReviewButton(actualResults);
     } else {
       summaryEl.textContent = t('scan.cancelled_no_results', { time: elapsed });
     }
   } else {
     $('h1 span').textContent = t('scan.complete');
-    const actionable = results.filter((r) => r.recommendation !== 'keep');
-    const upgradable = results.filter((r) => r.recommendation === 'upgrade_https').length;
-    summaryEl.textContent = t('scan.summary', {
-      total: results.length, time: elapsed, actionable: actionable.length,
-      dead: stats.dead, uncertain: stats.uncertain, upgradable,
-    });
-    showReviewButton(results);
+    const actionable = checkedResults.filter((r) => r.recommendation !== 'keep');
+    const upgradable = checkedResults.filter((r) => r.recommendation === 'upgrade_https').length;
+    if (toScanNodes.length === 0) {
+      summaryEl.textContent = t('scan.all_ignored', { ignored: ignoredNodes.length });
+    } else if (ignoredNodes.length > 0) {
+      summaryEl.textContent = t('scan.summary_with_ignored', {
+        checked: checkedResults.length, ignored: ignoredNodes.length, time: elapsed,
+        actionable: actionable.length, dead: stats.dead, uncertain: stats.uncertain, upgradable,
+      });
+    } else {
+      summaryEl.textContent = t('scan.summary', {
+        total: checkedResults.length, time: elapsed, actionable: actionable.length,
+        dead: stats.dead, uncertain: stats.uncertain, upgradable,
+      });
+    }
+    showReviewButton(checkedResults, toScanNodes.length === 0 ? 'ignored' : '');
   }
 })();
 
@@ -95,7 +158,7 @@ function onProgress(completed, total, result) {
   logEl.scrollTop = logEl.scrollHeight;
 }
 
-async function showReviewButton(results) {
+async function showReviewButton(results, defaultTab = '') {
   const bid = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
   const session = {
     batchId: bid,
@@ -108,7 +171,11 @@ async function showReviewButton(results) {
     const existing = await chrome.storage.local.get(null);
     const staleKeys = Object.keys(existing).filter((k) => k.startsWith('scan_data_') || k.startsWith('tsv_data_'));
     if (staleKeys.length > 0) await chrome.storage.local.remove(staleKeys).catch(() => {});
-    await chrome.storage.local.set({ latest_review_session: session });
+    if (results.length > 0) {
+      await chrome.storage.local.set({ latest_review_session: session });
+    } else {
+      await chrome.storage.local.remove('latest_review_session').catch(() => {});
+    }
   } catch (e) {
     const summaryEl = $('#summary');
     summaryEl.style.display = '';
@@ -117,7 +184,8 @@ async function showReviewButton(results) {
     return;
   }
 
-  const reviewUrl = chrome.runtime.getURL(`review.html?source=scan&batch=${bid}`);
+  const tabParam = defaultTab ? `&tab=${encodeURIComponent(defaultTab)}` : '';
+  const reviewUrl = chrome.runtime.getURL(`review.html?source=scan&batch=${bid}${tabParam}`);
 
   if (!cancelled) {
     window.location.replace(reviewUrl);
