@@ -29,18 +29,20 @@
     .tool-btn:disabled { opacity: 0.5; cursor: not-allowed; }
 
     /* Table */
-    .table-wrap { max-height: calc(100vh - 240px); overflow: auto; border: 1px solid #e0e0e0; border-radius: 4px; background: #fff; }
-    table { width: 100%; border-collapse: collapse; font-size: 12px; }
+    .table-wrap { max-height: calc(100vh - 240px); overflow-y: auto; overflow-x: hidden; border: 1px solid #e0e0e0; border-radius: 4px; background: #fff; }
+    table { width: 100%; table-layout: fixed; border-collapse: collapse; font-size: 12px; }
     thead { position: sticky; top: 0; background: #f5f5f5; z-index: 1; }
-    th, td { padding: 6px 8px; text-align: left; border-bottom: 1px solid #eee; white-space: nowrap; }
-    th.col-cb, td:first-child { width: 1%; text-align: center; }
-    td.title-cell { max-width: 22vw; overflow: hidden; text-overflow: ellipsis; }
-    td.url-cell { max-width: 34vw; overflow: hidden; text-overflow: ellipsis; }
+    th, td { padding: 6px 8px; text-align: left; border-bottom: 1px solid #eee; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    th.col-cb, td:first-child { width: 32px; text-align: center; overflow: visible; }
+    th.col-title { width: 22%; }
+    th.col-folder { width: 13%; }
+    th.col-status { width: 16%; }
+    th.col-action, td.action-cell { width: 228px; text-align: right; overflow: visible; text-overflow: clip; }
+    html[lang="en"] th.col-action, html[lang="en"] td.action-cell { width: 274px; }
+    td.title-cell, td.url-cell, td.status-cell { overflow: hidden; text-overflow: ellipsis; }
     a.url-link { color: #1a73e8; text-decoration: none; }
     a.url-link:hover { text-decoration: underline; }
-    td.folder-cell { max-width: 14vw; overflow: hidden; text-overflow: ellipsis; color: #888; }
-    td.status-cell { max-width: 16vw; overflow: hidden; text-overflow: ellipsis; }
-    th.col-action, td.action-cell { width: 1%; white-space: nowrap; text-align: right; }
+    td.folder-cell { color: #888; }
     .reason-code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 11px; color: #444; }
     .sync-pill { display: inline-block; margin-left: 6px; padding: 0 5px; border-radius: 3px; background: #f1f3f4; color: #666; font-size: 10px; }
     .row-recheck-btn { margin-left: 6px; padding: 1px 6px; border: 1px solid #d0d7de; border-radius: 3px; background: #fff; color: #444; cursor: pointer; font-size: 11px; }
