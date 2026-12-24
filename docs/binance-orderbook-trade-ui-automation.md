@@ -3,7 +3,7 @@
 This manual is the canonical source for orderbook browser test layers,
 Tampermonkey, CDP, performance, L2, L3, and L4 validation. Source layout and
 semantic DOM contracts belong to the development manual, and release mutation
-steps belong to skills/userscript-release/SKILL.md.
+steps belong to .agents/skills/userscript-release/SKILL.md.
 
 The procedures here describe evidence collection; they do not by themselves
 authorize a remote release, Tampermonkey write, order placement, cancellation,
@@ -259,7 +259,7 @@ test orders from count changes alone.
 ### Stage 3: Tampermonkey Integration
 
 - Sync the generated artifact through the path for the machine in *Tampermonkey
-  synchronization* of `skills/userscript-release/SKILL.md`; the MCP path below is
+  synchronization* of `.agents/skills/userscript-release/SKILL.md`; the MCP path below is
   one of them.
 - Read back installed source and version.
 - Verify injection timing and the minimum critical paths in the connected Chrome
@@ -513,7 +513,7 @@ it cannot silently turn a regression into a passing comparison.
 3. Run `npm run test:binance-orderbook-trade` and the affected L2 matrix.
 4. Review retained trace and performance artifacts for failures.
 5. If the current request includes a release, follow
-   `skills/userscript-release/SKILL.md`; otherwise stop after validation.
+   `.agents/skills/userscript-release/SKILL.md`; otherwise stop after validation.
 6. Complete L3 and the affected L4 path only when that validation is requested
    and authorized.
 7. Store any production regression as a permanent named scenario.

@@ -4,7 +4,7 @@ This manual owns the orderbook source layout, deterministic business contracts,
 semantic DOM contracts, and project-level development checks. Browser/CDP and
 live-capture procedures are owned by
 docs/binance-orderbook-trade-ui-automation.md; release mutations are owned by
-skills/userscript-release/SKILL.md.
+.agents/skills/userscript-release/SKILL.md.
 
 ## Source Of Truth
 
@@ -458,7 +458,7 @@ The build command rewrites `scripts/binance-orderbook-trade.user.js` from `src/b
 
 Include affected shared-contract and integration checks when the change crosses
 script boundaries. Full-suite release validation and reuse of passing local
-results are defined in `skills/userscript-release/SKILL.md`.
+results are defined in `.agents/skills/userscript-release/SKILL.md`.
 
 Test work also follows [Behavioral Test Policy](test-policy.md). Prefer executable
 entry-to-outcome scenarios over source-text assertions for runtime behavior;
@@ -1805,7 +1805,7 @@ If a path was not manually tested, state that in the final summary.
 ## Release Handoff
 
 Remote release, commit, PR, and publish sequencing is owned by
-`skills/userscript-release/SKILL.md`. Keep this manual focused on the orderbook
+`.agents/skills/userscript-release/SKILL.md`. Keep this manual focused on the orderbook
 source and business contracts; use the release skill for the stage authorized in
 the current conversation. Browser/Tampermonkey post-release validation is
 owned by `docs/binance-orderbook-trade-ui-automation.md`.
