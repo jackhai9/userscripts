@@ -3,16 +3,30 @@
 const $ = (sel) => document.querySelector(sel);
 const $$ = (sel) => [...document.querySelectorAll(sel)];
 
-const TAG_CLASS = { delete: 'tag-delete', upgrade_https: 'tag-upgrade', review: 'tag-review', keep: 'tag-keep' };
-const TAB_ORDER = ['upgrade_https', 'delete', 'review', 'keep'];
-const TAB_LABELS = { upgrade_https: 'review.tab_upgrade', delete: 'review.tab_delete', review: 'review.tab_review', keep: 'review.tab_keep' };
+const TAG_CLASS = {
+  delete: 'tag-delete',
+  upgrade_https: 'tag-upgrade',
+  review: 'tag-review',
+  keep: 'tag-keep',
+  ignored: 'tag-ignored',
+};
+const TAB_ORDER = ['upgrade_https', 'delete', 'review', 'keep', 'ignored'];
+const TAB_LABELS = {
+  upgrade_https: 'review.tab_upgrade',
+  delete: 'review.tab_delete',
+  review: 'review.tab_review',
+  keep: 'review.tab_keep',
+  ignored: 'review.tab_ignored',
+};
 const ACTIONABLE = new Set(['upgrade_https', 'delete', 'review']);
 const VALID_RESTORE_ACTIONS = new Set(['upgrade', 'delete']);
 const RECHECK_CONCURRENCY = 10;
 
 let allItems = [];
+let ignoredItems = [];
 let unmatched = [];
 let currentTab = '';
+let requestedTab = '';
 let currentReasonFilter = '';
 let executing = false;
 let rechecking = false;
@@ -28,6 +42,7 @@ let persistTimer = null;
   const params = new URLSearchParams(location.search);
   batchId = params.get('batch') || '';
   dataSource = params.get('source') || '';
+  requestedTab = params.get('tab') || '';
   if (params.get('mode') === 'restore') {
     await initRestore();
   } else if (dataSource === 'tsv') {
@@ -41,6 +56,69 @@ function defaultSelectedFor(recommendation, isManaged, isSyncing) {
   // Only lossless HTTPS upgrades are pre-selected. Delete and Uncertain require explicit opt-in
   // after viewing that tab, preventing accidental deletion while viewing another tab.
   return !isManaged && isSyncing && recommendation === 'upgrade_https';
+}
+
+function serializeIgnoredMap() {
+  const map = {};
+  for (const item of ignoredItems) {
+    map[item.bookmark.id] = {
+      ...item.tsv,
+      bookmarkId: item.bookmark.id,
+      url: item.bookmark.url,
+      title: item.bookmark.title,
+      folderPath: item.folderPath,
+      recommendation: item.previousRecommendation || 'keep',
+      ignoredAt: item.ignoredAt || Date.now(),
+    };
+  }
+  return map;
+}
+
+async function saveIgnoredBookmarksNow() {
+  const map = serializeIgnoredMap();
+  try {
+    if (Object.keys(map).length === 0) {
+      await chrome.storage.local.remove('ignored_bookmarks');
+    } else {
+      await chrome.storage.local.set({ ignored_bookmarks: map });
+    }
+  } catch (e) {
+    console.error('Failed to persist ignored bookmarks:', e);
+  }
+}
+
+async function loadAndReconcileIgnored(liveById, folderPaths, rawIgnored) {
+  ignoredItems = [];
+  const source = rawIgnored && typeof rawIgnored === 'object' ? rawIgnored : {};
+  const cleanedMap = {};
+  let pruned = false;
+
+  for (const [id, entry] of Object.entries(source)) {
+    const live = liveById.get(id);
+    if (!live || !entry || live.url !== entry.url) {
+      pruned = true;
+      continue;
+    }
+    cleanedMap[id] = entry;
+    const isManaged = live.unmodifiable === 'managed';
+    ignoredItems.push({
+      bookmark: live,
+      tsv: entry,
+      folderPath: folderPaths.get(live.parentId) || entry.folderPath || '',
+      recommendation: 'ignored',
+      previousRecommendation: entry.recommendation && entry.recommendation !== 'ignored' ? entry.recommendation : 'keep',
+      ignoredAt: entry.ignoredAt || 0,
+      selected: false,
+      managed: isManaged,
+      syncing: live.syncing,
+    });
+  }
+
+  ignoredItems.sort((a, b) => (b.ignoredAt || 0) - (a.ignoredAt || 0));
+  if (pruned) {
+    await saveIgnoredBookmarksNow();
+  }
+  return cleanedMap;
 }
 
 function serializeSessionItems() {
@@ -101,8 +179,12 @@ async function initReviewFromTsv() {
 
   $('h1 span').textContent = t('review.matching', { count: tsvRows.length });
 
-  const tree = await chrome.bookmarks.getTree();
+  const [tree, ignoredStored] = await Promise.all([
+    chrome.bookmarks.getTree(),
+    chrome.storage.local.get('ignored_bookmarks').catch(() => ({})),
+  ]);
   const flatBookmarks = flattenTree(tree);
+  const liveById = new Map(flatBookmarks.map((bm) => [bm.id, bm]));
   const urlMap = new Map();
   for (const bm of flatBookmarks) {
     if (!bm.url) continue;
@@ -110,6 +192,7 @@ async function initReviewFromTsv() {
     urlMap.get(bm.url).push(bm);
   }
   const folderPaths = buildFolderPaths(tree);
+  const ignoredMap = await loadAndReconcileIgnored(liveById, folderPaths, ignoredStored.ignored_bookmarks);
   const seenBookmarkIds = new Set();
 
   for (const row of tsvRows) {
@@ -123,6 +206,7 @@ async function initReviewFromTsv() {
     for (const bm of bookmarks) {
       if (seenBookmarkIds.has(bm.id)) continue;
       seenBookmarkIds.add(bm.id);
+      if (ignoredMap[bm.id] && ignoredMap[bm.id].url === bm.url) continue;
       const rec = row.recommendation || 'keep';
       const isManaged = bm.unmodifiable === 'managed';
       const isSyncing = bm.syncing === true;
@@ -156,11 +240,18 @@ async function initReviewFromTsv() {
 // ── Review from persisted scan/review session (survives page refresh & tab reopen) ──
 
 async function initReviewFromSession() {
-  const keys = ['latest_review_session'];
+  const keys = ['latest_review_session', 'ignored_bookmarks'];
   const legacyKey = batchId ? `scan_data_${batchId}` : null;
   if (legacyKey) keys.push(legacyKey);
 
-  const stored = await chrome.storage.local.get(keys);
+  const [stored, tree] = await Promise.all([
+    chrome.storage.local.get(keys),
+    chrome.bookmarks.getTree(),
+  ]);
+  const liveById = new Map(flattenTree(tree).map((bm) => [bm.id, bm]));
+  const folderPaths = buildFolderPaths(tree);
+  const ignoredMap = await loadAndReconcileIgnored(liveById, folderPaths, stored.ignored_bookmarks);
+
   let session = stored.latest_review_session || null;
 
   // Migrate legacy one-shot scan_data_<batch> if present and newer/matching.
@@ -174,53 +265,54 @@ async function initReviewFromSession() {
     await chrome.storage.local.remove(legacyKey).catch(() => {});
   }
 
-  if (!session || !Array.isArray(session.items) || session.items.length === 0) {
+  const hasSessionItems = Boolean(session && Array.isArray(session.items) && session.items.length > 0);
+  if (!hasSessionItems && ignoredItems.length === 0) {
     $('h1 span').textContent = dataSource === 'tsv' ? t('review.no_tsv') : t('review.no_scan_data');
     return;
   }
 
-  batchId = session.batchId || batchId;
-  dataSource = session.source || dataSource || 'scan';
-  sessionCreatedAt = session.createdAt || Date.now();
+  if (hasSessionItems) {
+    batchId = session.batchId || batchId;
+    dataSource = session.source || dataSource || 'scan';
+    sessionCreatedAt = session.createdAt || Date.now();
+    $('h1 span').textContent = t('review.loading_scan', { count: session.items.length });
 
-  $('h1 span').textContent = t('review.loading_scan', { count: session.items.length });
+    let reconciledAway = 0;
+    for (const item of session.items) {
+      if (item.classification === 'skipped') continue;
+      const live = item.bookmarkId ? liveById.get(item.bookmarkId) : null;
+      if (!live || live.url !== item.url) {
+        reconciledAway++;
+        continue;
+      }
+      if (ignoredMap[live.id] && ignoredMap[live.id].url === live.url) {
+        reconciledAway++;
+        continue;
+      }
+      const rec = item.recommendation || 'keep';
+      const isManaged = live.unmodifiable === 'managed';
+      const isSyncing = live.syncing === true;
+      const hasSavedSelection = typeof item.selected === 'boolean';
+      const selected = isManaged
+        ? false
+        : hasSavedSelection
+          ? item.selected
+          : defaultSelectedFor(rec, isManaged, isSyncing);
 
-  // Reconcile persisted items against live Chrome bookmarks so deleted/edited entries vanish on refresh.
-  const tree = await chrome.bookmarks.getTree();
-  const liveById = new Map(flattenTree(tree).map((bm) => [bm.id, bm]));
-  const folderPaths = buildFolderPaths(tree);
-
-  let reconciledAway = 0;
-  for (const item of session.items) {
-    if (item.classification === 'skipped') continue;
-    const live = item.bookmarkId ? liveById.get(item.bookmarkId) : null;
-    if (!live || live.url !== item.url) {
-      reconciledAway++;
-      continue;
+      allItems.push({
+        bookmark: live,
+        tsv: item,
+        folderPath: folderPaths.get(live.parentId) || item.folderPath || '',
+        recommendation: rec,
+        selected,
+        managed: isManaged,
+        syncing: live.syncing,
+      });
     }
-    const rec = item.recommendation || 'keep';
-    const isManaged = live.unmodifiable === 'managed';
-    const isSyncing = live.syncing === true;
-    const hasSavedSelection = typeof item.selected === 'boolean';
-    const selected = isManaged
-      ? false
-      : hasSavedSelection
-        ? item.selected
-        : defaultSelectedFor(rec, isManaged, isSyncing);
 
-    allItems.push({
-      bookmark: live,
-      tsv: item,
-      folderPath: folderPaths.get(live.parentId) || item.folderPath || '',
-      recommendation: rec,
-      selected,
-      managed: isManaged,
-      syncing: live.syncing,
-    });
-  }
-
-  if (reconciledAway > 0 || (legacyKey && stored[legacyKey])) {
-    await saveReviewSessionNow();
+    if (reconciledAway > 0 || (legacyKey && stored[legacyKey])) {
+      await saveReviewSessionNow();
+    }
   }
 
   $('h1 span').textContent = t('review.bookmarks_to_review', { count: allItems.length });
@@ -229,8 +321,11 @@ async function initReviewFromSession() {
 
 function finishReviewInit() {
   buildTabs();
-  const firstTab = TAB_ORDER.find((key) => allItems.some((i) => i.recommendation === key));
-  if (firstTab) switchTab(firstTab);
+  const hasTab = (key) => (key === 'ignored' ? ignoredItems.length > 0 : allItems.some((i) => i.recommendation === key));
+  const initialTab = (requestedTab && TAB_ORDER.includes(requestedTab) && hasTab(requestedTab))
+    ? requestedTab
+    : TAB_ORDER.find(hasTab);
+  if (initialTab) switchTab(initialTab);
   else {
     renderReasonFilter();
     renderTable();
@@ -421,9 +516,15 @@ function buildFolderPaths(tree) {
 
 // ── Tabs & filtering ──
 
+function getItemsForTab(tab) {
+  if (tab === 'ignored') return ignoredItems;
+  return allItems.filter((i) => i.recommendation === tab);
+}
+
 function buildTabs() {
   const counts = {};
   for (const item of allItems) counts[item.recommendation] = (counts[item.recommendation] || 0) + 1;
+  if (ignoredItems.length > 0) counts.ignored = ignoredItems.length;
   const tabsEl = $('#tabs');
   tabsEl.innerHTML = '';
   for (const key of TAB_ORDER) {
@@ -456,7 +557,7 @@ function getReasonKey(item) {
 function renderReasonFilter() {
   const select = $('#reason-filter');
   if (!select) return;
-  const tabItems = allItems.filter((i) => i.recommendation === currentTab);
+  const tabItems = getItemsForTab(currentTab);
   const counts = new Map();
   for (const item of tabItems) {
     const reason = getReasonKey(item);
@@ -482,8 +583,7 @@ function renderReasonFilter() {
 
 function getVisibleItems() {
   const filter = ($('#filter').value || '').toLowerCase();
-  return allItems.filter((item) => {
-    if (item.recommendation !== currentTab) return false;
+  return getItemsForTab(currentTab).filter((item) => {
     if (currentReasonFilter && getReasonKey(item) !== currentReasonFilter) return false;
     if (filter) {
       const hay = `${item.bookmark.title} ${item.bookmark.url} ${item.folderPath} ${item.tsv.status ?? ''} ${item.tsv.reason || ''}`.toLowerCase();
@@ -548,12 +648,13 @@ function renderTable() {
     const statusText = formatStatusDetail(item);
     const statusTitle = formatStatusTooltip(item);
 
+    const isIgnoredTab = currentTab === 'ignored';
     const tdCb = document.createElement('td');
     const cb = document.createElement('input');
     cb.type = 'checkbox';
     cb.dataset.id = item.bookmark.id;
     cb.checked = Boolean(item.selected);
-    cb.disabled = Boolean(item.managed || executing || rechecking);
+    cb.disabled = Boolean(isIgnoredTab || item.managed || executing || rechecking);
     cb.addEventListener('change', () => {
       item.selected = cb.checked;
       updateSelectedCount();
@@ -598,13 +699,19 @@ function renderTable() {
     recheckBtn.textContent = t('review.recheck_row');
     recheckBtn.disabled = Boolean(executing || rechecking);
     recheckBtn.addEventListener('click', () => recheckItems([item]));
+    const ignoreBtn = document.createElement('button');
+    ignoreBtn.type = 'button';
+    ignoreBtn.className = 'row-ignore-btn';
+    ignoreBtn.textContent = isIgnoredTab ? t('review.unignore_row') : t('review.ignore_row');
+    ignoreBtn.disabled = Boolean(executing || rechecking);
+    ignoreBtn.addEventListener('click', () => (isIgnoredTab ? unignoreItems([item]) : ignoreItems([item])));
     const deleteBtn = document.createElement('button');
     deleteBtn.type = 'button';
     deleteBtn.className = 'row-delete-btn';
     deleteBtn.textContent = t('review.delete_row');
     deleteBtn.disabled = Boolean(item.managed || executing || rechecking);
     deleteBtn.addEventListener('click', () => deleteSingleItem(item));
-    tdAction.append(recSpan, recheckBtn, deleteBtn);
+    tdAction.append(recSpan, recheckBtn, ignoreBtn, deleteBtn);
 
     tr.append(tdCb, tdTitle, tdUrl, tdFolder, tdStatus, tdAction);
     tbody.appendChild(tr);
@@ -628,17 +735,28 @@ function updateExecuteButton(selectedInTab) {
 
 function updateSelectedCount() {
   const visible = getVisibleItems();
-  const selectedInTab = allItems.filter((i) => i.recommendation === currentTab && !i.managed && i.selected).length;
-  const totalInTab = allItems.filter((i) => i.recommendation === currentTab).length;
-  $('#selected-count').textContent = t('review.selected_count', { count: selectedInTab, total: totalInTab });
-  const selectableVisible = visible.filter((i) => !i.managed && i.syncing === true && i.recommendation !== 'review');
+  const tabItems = getItemsForTab(currentTab);
+  const selectedInTab = currentTab === 'ignored'
+    ? 0
+    : tabItems.filter((i) => !i.managed && i.selected).length;
+  $('#selected-count').textContent = t('review.selected_count', { count: selectedInTab, total: tabItems.length });
+  const selectableVisible = currentTab === 'ignored'
+    ? []
+    : visible.filter((i) => !i.managed && i.syncing === true && i.recommendation !== 'review');
   $('#select-all').checked = selectableVisible.length > 0 && selectableVisible.every((i) => i.selected);
-  $('#select-all').disabled = Boolean(executing || rechecking || currentTab === 'review' || currentTab === 'keep');
+  $('#select-all').disabled = Boolean(executing || rechecking || !['upgrade_https', 'delete'].includes(currentTab));
 
   const recheckBtn = $('#btn-recheck');
   if (recheckBtn) {
     recheckBtn.textContent = t('review.recheck_filtered', { count: visible.length });
     recheckBtn.disabled = Boolean(executing || rechecking || visible.length === 0);
+  }
+  const ignoreFilteredBtn = $('#btn-ignore-filtered');
+  if (ignoreFilteredBtn) {
+    ignoreFilteredBtn.textContent = currentTab === 'ignored'
+      ? t('review.unignore_filtered', { count: visible.length })
+      : t('review.ignore_filtered', { count: visible.length });
+    ignoreFilteredBtn.disabled = Boolean(executing || rechecking || visible.length === 0);
   }
   updateExecuteButton(selectedInTab);
 }
@@ -672,7 +790,83 @@ function bindControls() {
   });
 
   $('#btn-recheck').addEventListener('click', () => recheckItems(getVisibleItems()));
+  $('#btn-ignore-filtered').addEventListener('click', () => {
+    const visible = getVisibleItems();
+    if (currentTab === 'ignored') unignoreItems(visible);
+    else ignoreItems(visible);
+  });
   $('#btn-exec').addEventListener('click', executeSelected);
+}
+
+// ── Persistent ignore / unignore (reversible, skipped on future scans) ──
+
+async function ignoreItems(targets) {
+  if (executing || rechecking || !targets || targets.length === 0) return;
+  const targetIds = new Set(targets.map((i) => i.bookmark.id));
+  const existingIgnoredIds = new Set(ignoredItems.map((i) => i.bookmark.id));
+  const now = Date.now();
+  let added = 0;
+
+  for (const item of targets) {
+    if (existingIgnoredIds.has(item.bookmark.id)) continue;
+    existingIgnoredIds.add(item.bookmark.id);
+    ignoredItems.unshift({
+      bookmark: item.bookmark,
+      tsv: { ...item.tsv, recommendation: item.recommendation },
+      folderPath: item.folderPath,
+      recommendation: 'ignored',
+      previousRecommendation: item.recommendation,
+      ignoredAt: now,
+      selected: false,
+      managed: item.managed,
+      syncing: item.syncing,
+    });
+    added++;
+  }
+  allItems = allItems.filter((i) => !targetIds.has(i.bookmark.id));
+
+  await Promise.all([saveIgnoredBookmarksNow(), saveReviewSessionNow()]);
+  $('h1 span').textContent = t('review.bookmarks_to_review', { count: allItems.length });
+  buildTabs();
+  renderReasonFilter();
+  renderTable();
+  updateSelectedCount();
+  $('#summary').className = 'summary';
+  $('#summary').textContent = t('review.ignored_added', { count: added });
+}
+
+async function unignoreItems(targets) {
+  if (executing || rechecking || !targets || targets.length === 0) return;
+  const targetIds = new Set(targets.map((i) => i.bookmark.id));
+  const existingActiveIds = new Set(allItems.map((i) => i.bookmark.id));
+  let restored = 0;
+
+  for (const item of targets) {
+    if (!existingActiveIds.has(item.bookmark.id)) {
+      existingActiveIds.add(item.bookmark.id);
+      const rec = item.previousRecommendation || 'keep';
+      allItems.push({
+        bookmark: item.bookmark,
+        tsv: { ...item.tsv, recommendation: rec },
+        folderPath: item.folderPath,
+        recommendation: rec,
+        selected: defaultSelectedFor(rec, item.managed, item.syncing === true),
+        managed: item.managed,
+        syncing: item.syncing,
+      });
+    }
+    restored++;
+  }
+  ignoredItems = ignoredItems.filter((i) => !targetIds.has(i.bookmark.id));
+
+  await Promise.all([saveIgnoredBookmarksNow(), saveReviewSessionNow()]);
+  $('h1 span').textContent = t('review.bookmarks_to_review', { count: allItems.length });
+  buildTabs();
+  renderReasonFilter();
+  renderTable();
+  updateSelectedCount();
+  $('#summary').className = 'summary';
+  $('#summary').textContent = t('review.ignored_removed', { count: restored });
 }
 
 // ── Single-row manual delete (available from any tab) ──
@@ -688,6 +882,17 @@ async function deleteSingleItem(item) {
   renderTable();
   updateSelectedCount();
 
+  const dropFromState = async () => {
+    const wasIgnored = item.recommendation === 'ignored';
+    if (wasIgnored) {
+      ignoredItems = ignoredItems.filter((i) => i.bookmark.id !== item.bookmark.id);
+      await saveIgnoredBookmarksNow();
+    } else {
+      allItems = allItems.filter((i) => i.bookmark.id !== item.bookmark.id);
+      await saveReviewSessionNow();
+    }
+  };
+
   try {
     let existing = [];
     try {
@@ -696,13 +901,11 @@ async function deleteSingleItem(item) {
       existing = [];
     }
     if (!existing || existing.length === 0) {
-      allItems = allItems.filter((i) => i.bookmark.id !== item.bookmark.id);
-      await saveReviewSessionNow();
+      await dropFromState();
       summary.textContent = t('review.row_already_removed');
     } else {
       await chrome.bookmarks.remove(item.bookmark.id);
-      allItems = allItems.filter((i) => i.bookmark.id !== item.bookmark.id);
-      await saveReviewSessionNow();
+      await dropFromState();
       summary.textContent = t('review.row_deleted', { title });
     }
   } catch (e) {
@@ -728,6 +931,7 @@ async function recheckItems(targets) {
   }
 
   rechecking = true;
+  const fromIgnoredTab = currentTab === 'ignored';
   const bar = $('#progress-bar');
   const summary = $('#summary');
   summary.className = 'summary';
@@ -740,6 +944,7 @@ async function recheckItems(targets) {
   let changed = 0;
   let nextIdx = 0;
   const removedIds = new Set();
+  const recheckedFromIgnoredIds = new Set();
 
   async function worker() {
     while (nextIdx < targets.length) {
@@ -764,9 +969,14 @@ async function recheckItems(targets) {
       item.tsv = { ...item.tsv, ...checked, url: live.url };
       delete item.tsv.redirectDomain;
       item.recommendation = checked.recommendation || 'keep';
-      if (item.recommendation !== prevRec) {
+      if (fromIgnoredTab) {
+        recheckedFromIgnoredIds.add(item.bookmark.id);
+        item.selected = defaultSelectedFor(item.recommendation, item.managed, live.syncing === true);
+        allItems.push(item);
         changed++;
-        item.selected = defaultSelectedFor(item.recommendation, item.managed, item.syncing === true);
+      } else if (item.recommendation !== prevRec) {
+        changed++;
+        item.selected = defaultSelectedFor(item.recommendation, item.managed, live.syncing === true);
       }
       done++;
       bar.style.width = `${(done / targets.length) * 100}%`;
@@ -777,12 +987,17 @@ async function recheckItems(targets) {
   const workerCount = Math.min(RECHECK_CONCURRENCY, targets.length);
   await Promise.all(Array.from({ length: workerCount }, () => worker()));
 
-  if (removedIds.size > 0) {
+  if (fromIgnoredTab) {
+    ignoredItems = ignoredItems.filter((i) => !removedIds.has(i.bookmark.id) && !recheckedFromIgnoredIds.has(i.bookmark.id));
+  } else if (removedIds.size > 0) {
     allItems = allItems.filter((i) => !removedIds.has(i.bookmark.id));
   }
 
   rechecking = false;
-  await saveReviewSessionNow();
+  await Promise.all([
+    fromIgnoredTab ? saveIgnoredBookmarksNow() : Promise.resolve(),
+    saveReviewSessionNow(),
+  ]);
   $('h1 span').textContent = t('review.bookmarks_to_review', { count: allItems.length });
   buildTabs();
   renderReasonFilter();
