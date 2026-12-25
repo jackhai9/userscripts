@@ -490,19 +490,78 @@ export function createStrategy27EventPanel(document, chartRoot, {
   }
   collapseButton.addEventListener('click', onCollapse);
 
-  render();
-  function upsertRecord(collection, capacity, eventId, annotation, observedAtMs) {
-    collection.set(eventId, { annotation, observedAtMs });
-    const ordered = orderedEntries(collection);
-    while (ordered.length > capacity) collection.delete(ordered.pop()[0]);
+  let destroyed = false;
+  let batchDepth = 0;
+  let panelDirty = false;
+  let monitoringDirty = false;
+
+  function flush() {
+    if (destroyed) return;
+    if (monitoringDirty) {
+      monitoringDirty = false;
+      renderMonitoring();
+    }
+    if (panelDirty) {
+      panelDirty = false;
+      reconcileSelection();
+      render();
+    }
+  }
+
+  function scheduleRender() {
+    if (destroyed) return;
+    if (batchDepth > 0) {
+      panelDirty = true;
+      return;
+    }
     reconcileSelection();
     render();
   }
 
-  function removeRecord(collection, eventId) {
+  function scheduleMonitoringRender() {
+    if (destroyed) return;
+    if (batchDepth > 0) {
+      monitoringDirty = true;
+      return;
+    }
+    renderMonitoring();
+  }
+
+  async function batch(run) {
+    batchDepth += 1;
+    try {
+      return await run();
+    } finally {
+      batchDepth -= 1;
+      if (batchDepth === 0) flush();
+    }
+  }
+
+  render();
+  function upsertRecord(collection, capacity, eventId, annotation, observedAtMs, { immediate = false } = {}) {
+    if (destroyed) return;
+    collection.set(eventId, { annotation, observedAtMs });
+    const ordered = orderedEntries(collection);
+    while (ordered.length > capacity) collection.delete(ordered.pop()[0]);
+    if (immediate) {
+      panelDirty = false;
+      reconcileSelection();
+      render();
+      return;
+    }
+    scheduleRender();
+  }
+
+  function removeRecord(collection, eventId, { immediate = false } = {}) {
+    if (destroyed) return;
     collection.delete(eventId);
-    reconcileSelection();
-    render();
+    if (immediate) {
+      panelDirty = false;
+      reconcileSelection();
+      render();
+      return;
+    }
+    scheduleRender();
   }
 
   return Object.freeze({
@@ -519,6 +578,8 @@ export function createStrategy27EventPanel(document, chartRoot, {
       for (const collection of [records, compoundRecords]) {
         for (const record of collection.values()) record.annotation = localizeAnnotation(record.annotation, nextLocale);
       }
+      monitoringDirty = false;
+      panelDirty = false;
       renderMonitoring();
       renderConnection();
       render();
@@ -538,8 +599,10 @@ export function createStrategy27EventPanel(document, chartRoot, {
         closeReason: event.close_reason,
         historical: false,
       };
-      renderMonitoring();
+      scheduleMonitoringRender();
     },
+    batch,
+    flush,
     setOrdinaryConnection(state) {
       if (!['connected', 'reconnecting', 'stopped'].includes(state)) throw new Error('Invalid ordinary connection state');
       ordinaryConnection.dataset.state = state;
@@ -550,29 +613,39 @@ export function createStrategy27EventPanel(document, chartRoot, {
       upsertRecord(records, maxEvents, eventId, annotation, observedAtMs);
     },
     upsertCompound(eventId, annotation, observedAtMs) {
-      upsertRecord(compoundRecords, maxCompoundEvents, eventId, annotation, observedAtMs);
+      // Compound updates run independently of ordinary batches and must never stall behind ordinary waits.
+      upsertRecord(compoundRecords, maxCompoundEvents, eventId, annotation, observedAtMs, { immediate: true });
     },
     remove(eventId) {
       removeRecord(records, eventId);
     },
     removeCompound(eventId) {
-      removeRecord(compoundRecords, eventId);
+      removeRecord(compoundRecords, eventId, { immediate: true });
     },
     /** Retain facts and selection without presenting a previous stream as live. */
     retainHistory() {
-      if (monitoring.dataset.state === 'observed') {
-        monitoringObservation.historical = true;
+      if (destroyed) return;
+      if (monitoringDirty) {
+        monitoringDirty = false;
         renderMonitoring();
       }
+      if (monitoring.dataset.state === 'observed') {
+        monitoringObservation.historical = true;
+        scheduleMonitoringRender();
+      }
       for (const record of records.values()) record.historical = true;
-      render();
+      scheduleRender();
     },
     clear() {
+      if (destroyed) return;
+      panelDirty = false;
       records.clear();
       reconcileSelection();
       render();
     },
     clearCompound() {
+      if (destroyed) return;
+      panelDirty = false;
       compoundRecords.clear();
       reconcileSelection();
       render();
@@ -584,6 +657,9 @@ export function createStrategy27EventPanel(document, chartRoot, {
       compoundStatus.style.color = state === 'error' ? BINANCE_THEME.sell : BINANCE_THEME.textMuted;
     },
     destroy() {
+      destroyed = true;
+      panelDirty = false;
+      monitoringDirty = false;
       records.clear();
       compoundRecords.clear();
       collapseButton.removeEventListener('click', onCollapse);

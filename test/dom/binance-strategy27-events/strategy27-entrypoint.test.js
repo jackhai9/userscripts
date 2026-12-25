@@ -1048,3 +1048,69 @@ for (const generated of [false, true]) {
     assert.equal(new URL(h.pending('ordinary')[0].options.url).pathname, '/v1/strategy27/events/bootstrap');
   });
 }
+
+for (const generated of [false, true]) {
+  test(`user observes ${generated ? 'generated' : 'source'} ready ordinary events and concurrent compound candidates while a later candle waits`, async t => {
+    // Given an active one-second chart where the second ordinary message waits on a missing candle
+    const h = await harness(t, { generated });
+    await h.ordinaryBootstrap();
+    await h.reset();
+    h.holdTime(2);
+    const first = ordinaryMessage();
+    const waiting = ordinaryMessage();
+    Object.assign(waiting, { sequence: 3, event_id: 'd'.repeat(64), event_time_ms: 3000, observed_at_ms: 3000 });
+    Object.assign(waiting.payload.event.latest_snapshot, { bucket_start_ms: 2000, bucket_end_ms: 3000, source_bucket_count: 4 });
+    // When a multi-message ordinary batch arrives and a compound candidate arrives during the candle wait
+    await h.respond('ordinary', {
+      schema_version: 1,
+      status: 'ok',
+      requested_cursor: '1-0',
+      next_cursor: '3-0',
+      messages: [first, waiting],
+    });
+    await until(() => h.overlay.events.dataUpdated.size === 2);
+    const markersDuringWait = h.markers().size;
+    const ordinaryRowsDuringWait = h.page.document.querySelectorAll('[data-role="event-row"]').length;
+    await h.candidate();
+    const compoundRowsDuringWait = h.rows();
+    h.releaseCandle();
+    await until(() => h.pending('ordinary').length === 1);
+    // Then the first ready ordinary event and concurrent compound candidate are visible during the wait, and the second event appears once released
+    assert.equal(markersDuringWait, 1);
+    assert.equal(ordinaryRowsDuringWait, 1);
+    assert.equal(compoundRowsDuringWait, 1);
+    assert.equal(h.page.document.querySelectorAll('[data-role="event-row"]').length, 2);
+  });
+}
+
+for (const generated of [false, true]) {
+  test(`user observes no ${generated ? 'generated' : 'source'} panel repaint after context teardown interrupts an active multi-message batch`, async t => {
+    // Given a multi-message ordinary batch paused mid-flight while waiting for a missing candle
+    const h = await harness(t, { generated });
+    await h.ordinaryBootstrap();
+    h.holdTime(2);
+    const first = ordinaryMessage();
+    const waiting = ordinaryMessage();
+    Object.assign(waiting, { sequence: 3, event_id: 'e'.repeat(64), event_time_ms: 3000, observed_at_ms: 3000 });
+    Object.assign(waiting.payload.event.latest_snapshot, { bucket_start_ms: 2000, bucket_end_ms: 3000, source_bucket_count: 4 });
+    await h.respond('ordinary', {
+      schema_version: 1,
+      status: 'ok',
+      requested_cursor: '1-0',
+      next_cursor: '3-0',
+      messages: [first, waiting],
+    });
+    await until(() => h.overlay.events.dataUpdated.size === 2);
+    const detachedPanel = h.page.document.getElementById('jh-strategy27-event-panel');
+    assert.ok(detachedPanel);
+    // When the user leaves the 1S chart so the active panel is destroyed while the batch unwinds
+    h.setResolution('1');
+    h.tick();
+    assert.equal(detachedPanel.isConnected, false);
+    detachedPanel.innerHTML = '';
+    await new Promise(setImmediate);
+    // Then the destroyed panel receives zero DOM repaints when the batch finally exits
+    assert.equal(detachedPanel.isConnected, false);
+    assert.equal(detachedPanel.innerHTML, '');
+  });
+}
