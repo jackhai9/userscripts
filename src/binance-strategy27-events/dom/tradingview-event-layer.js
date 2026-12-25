@@ -139,10 +139,11 @@ export function createTradingViewMarkerPlacement(chart, {
   }
   const { dataUpdated, resolve: resolveMarkerPoint, shift } = createMarkerPointResolver(chart);
 
-  function wait(annotation, { signal, gapPx = DIRECTIONAL_MARKER_GAP_PX }) {
+  function wait(annotation, { signal, gapPx = DIRECTIONAL_MARKER_GAP_PX, onDeferred } = {}) {
     if (signal.aborted) return Promise.resolve(null);
     const immediate = resolveMarkerPoint(annotation, { gapPx });
     if (immediate) return Promise.resolve(immediate);
+    if (onDeferred) onDeferred();
 
     return new Promise((resolve, reject) => {
       const owner = {};
@@ -219,6 +220,9 @@ export function createTradingViewEventLayer(target, {
   const pendingRenders = new Map();
   let renderGeneration = 0;
   let suspended = false;
+  let batchDepth = 0;
+  let renderDirty = false;
+  let activeBeforeWait = null;
   const overlay = createChartMarkerOverlay(target, {
     maxMarkers: maxEvents,
     onRenderError(error) {
@@ -228,6 +232,34 @@ export function createTradingViewEventLayer(target, {
     },
   });
   const markers = () => [...registry.values()].map(record => record.marker);
+
+  function flush() {
+    if (!renderDirty || suspended) return;
+    renderDirty = false;
+    overlay.render(markers(), { isCurrent: isChartCurrent });
+  }
+
+  function scheduleRender() {
+    if (suspended) return;
+    if (batchDepth > 0) {
+      renderDirty = true;
+      return;
+    }
+    overlay.render(markers(), { isCurrent: isChartCurrent });
+  }
+
+  async function batch(run, { onBeforeWait } = {}) {
+    const previousBeforeWait = activeBeforeWait;
+    if (onBeforeWait) activeBeforeWait = onBeforeWait;
+    batchDepth += 1;
+    try {
+      return await run();
+    } finally {
+      batchDepth -= 1;
+      activeBeforeWait = previousBeforeWait;
+      if (batchDepth === 0) flush();
+    }
+  }
 
   function removeRecord(eventId) {
     pendingRenders.get(eventId)?.abort();
@@ -248,7 +280,10 @@ export function createTradingViewEventLayer(target, {
   }
 
   async function reconcile() {
-    if (!suspended) overlay.render(markers(), { isCurrent: isChartCurrent });
+    if (!suspended) {
+      renderDirty = false;
+      overlay.render(markers(), { isCurrent: isChartCurrent });
+    }
   }
 
   async function ensureMarker(eventId, annotation, observedAtMs) {
@@ -256,7 +291,7 @@ export function createTradingViewEventLayer(target, {
     const existing = registry.get(eventId);
     if (existing) {
       existing.observedAtMs = observedAtMs;
-      overlay.render(markers(), { isCurrent: isChartCurrent });
+      scheduleRender();
       return true;
     }
     if (annotation.markerShape === null) return true;
@@ -264,7 +299,13 @@ export function createTradingViewEventLayer(target, {
     const controller = new AbortController();
     pendingRenders.set(eventId, controller);
     try {
-      const point = await placement.wait(annotation, { signal: controller.signal });
+      const point = await placement.wait(annotation, {
+        signal: controller.signal,
+        onDeferred: () => {
+          flush();
+          if (activeBeforeWait) activeBeforeWait();
+        },
+      });
       if (!point || suspended || controller.signal.aborted || requestedGeneration !== renderGeneration || !isChartCurrent()) return false;
       pruneAge(observedAtMs);
       ensureCapacityForNew();
@@ -274,7 +315,7 @@ export function createTradingViewEventLayer(target, {
       // Retain the first accepted point and style; later facts never move it. The event is kept even when a
       // hidden tab or a busy chart cannot draw now, because it is delivered once; reconcile() draws it later.
       registry.set(eventId, { marker, observedAtMs });
-      overlay.render(markers(), { isCurrent: isChartCurrent });
+      scheduleRender();
       return true;
     } finally {
       if (pendingRenders.get(eventId) === controller) pendingRenders.delete(eventId);
@@ -284,6 +325,7 @@ export function createTradingViewEventLayer(target, {
   /** Freeze verified evidence while cancelling unfinished candle placement. */
   function suspend() {
     suspended = true;
+    renderDirty = false;
     renderGeneration += 1;
     for (const controller of pendingRenders.values()) controller.abort();
   }
@@ -293,11 +335,14 @@ export function createTradingViewEventLayer(target, {
     renderUpdated: (eventId, annotation, observedAtMs) => ensureMarker(eventId, annotation, observedAtMs),
     renderClosed: (eventId, annotation, observedAtMs) => ensureMarker(eventId, annotation, observedAtMs),
     renderOutcome: (eventId, annotation, observedAtMs) => ensureMarker(eventId, annotation, observedAtMs),
+    batch,
+    flush,
     remove: removeRecord,
     prune: pruneAge,
     reconcile,
     suspend,
     clear() {
+      renderDirty = false;
       renderGeneration += 1;
       for (const controller of pendingRenders.values()) controller.abort();
       registry.clear();

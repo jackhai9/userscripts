@@ -3,7 +3,7 @@
 // @namespace    binance.strategy27.events
 // @icon         data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2064%2064%22%3E%3Crect%20width%3D%2264%22%20height%3D%2264%22%20rx%3D%2214%22%20fill%3D%22%23f0b90b%22%2F%3E%3Ctext%20x%3D%2232%22%20y%3D%2249%22%20text-anchor%3D%22middle%22%20font-family%3D%22Arial%2C%20sans-serif%22%20font-size%3D%2242%22%20font-weight%3D%22800%22%20fill%3D%22%23111827%22%3EJ%3C%2Ftext%3E%3C%2Fsvg%3E
 // @icon64       data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2064%2064%22%3E%3Crect%20width%3D%2264%22%20height%3D%2264%22%20rx%3D%2214%22%20fill%3D%22%23f0b90b%22%2F%3E%3Ctext%20x%3D%2232%22%20y%3D%2249%22%20text-anchor%3D%22middle%22%20font-family%3D%22Arial%2C%20sans-serif%22%20font-size%3D%2242%22%20font-weight%3D%22800%22%20fill%3D%22%23111827%22%3EJ%3C%2Ftext%3E%3C%2Fsvg%3E
-// @version      0.6.23
+// @version      0.6.24
 // @author       jackhai9
 // @description  Display Strategy 27 events and provide the shared private CorsairQuant gateway connection
 // @match        https://www.binance.com/*/futures/*
@@ -1478,10 +1478,11 @@
       throw new Error("Strategy 27 candleWaitMs is invalid");
     }
     const { dataUpdated, resolve: resolveMarkerPoint, shift } = createMarkerPointResolver(chart);
-    function wait2(annotation, { signal, gapPx = DIRECTIONAL_MARKER_GAP_PX }) {
+    function wait2(annotation, { signal, gapPx = DIRECTIONAL_MARKER_GAP_PX, onDeferred } = {}) {
       if (signal.aborted) return Promise.resolve(null);
       const immediate = resolveMarkerPoint(annotation, { gapPx });
       if (immediate) return Promise.resolve(immediate);
+      if (onDeferred) onDeferred();
       return new Promise((resolve, reject) => {
         const owner = {};
         let settled = false;
@@ -1551,6 +1552,9 @@
     const pendingRenders = /* @__PURE__ */ new Map();
     let renderGeneration = 0;
     let suspended = false;
+    let batchDepth = 0;
+    let renderDirty = false;
+    let activeBeforeWait = null;
     const overlay = createChartMarkerOverlay(target, {
       maxMarkers: maxEvents,
       onRenderError(error) {
@@ -1560,6 +1564,31 @@
       }
     });
     const markers = () => [...registry.values()].map((record) => record.marker);
+    function flush() {
+      if (!renderDirty || suspended) return;
+      renderDirty = false;
+      overlay.render(markers(), { isCurrent: isChartCurrent });
+    }
+    function scheduleRender() {
+      if (suspended) return;
+      if (batchDepth > 0) {
+        renderDirty = true;
+        return;
+      }
+      overlay.render(markers(), { isCurrent: isChartCurrent });
+    }
+    async function batch(run, { onBeforeWait } = {}) {
+      const previousBeforeWait = activeBeforeWait;
+      if (onBeforeWait) activeBeforeWait = onBeforeWait;
+      batchDepth += 1;
+      try {
+        return await run();
+      } finally {
+        batchDepth -= 1;
+        activeBeforeWait = previousBeforeWait;
+        if (batchDepth === 0) flush();
+      }
+    }
     function removeRecord(eventId) {
       pendingRenders.get(eventId)?.abort();
       const record = registry.get(eventId);
@@ -1576,14 +1605,17 @@
       while (registry.size >= maxEvents) removeRecord(registry.keys().next().value);
     }
     async function reconcile() {
-      if (!suspended) overlay.render(markers(), { isCurrent: isChartCurrent });
+      if (!suspended) {
+        renderDirty = false;
+        overlay.render(markers(), { isCurrent: isChartCurrent });
+      }
     }
     async function ensureMarker(eventId, annotation, observedAtMs) {
       if (suspended) return false;
       const existing = registry.get(eventId);
       if (existing) {
         existing.observedAtMs = observedAtMs;
-        overlay.render(markers(), { isCurrent: isChartCurrent });
+        scheduleRender();
         return true;
       }
       if (annotation.markerShape === null) return true;
@@ -1591,7 +1623,13 @@
       const controller = new AbortController();
       pendingRenders.set(eventId, controller);
       try {
-        const point = await placement.wait(annotation, { signal: controller.signal });
+        const point = await placement.wait(annotation, {
+          signal: controller.signal,
+          onDeferred: () => {
+            flush();
+            if (activeBeforeWait) activeBeforeWait();
+          }
+        });
         if (!point || suspended || controller.signal.aborted || requestedGeneration !== renderGeneration || !isChartCurrent()) return false;
         pruneAge(observedAtMs);
         ensureCapacityForNew();
@@ -1607,7 +1645,7 @@
           direction: annotation.markerShape === "arrow_up" ? "bullish" : "bearish"
         };
         registry.set(eventId, { marker, observedAtMs });
-        overlay.render(markers(), { isCurrent: isChartCurrent });
+        scheduleRender();
         return true;
       } finally {
         if (pendingRenders.get(eventId) === controller) pendingRenders.delete(eventId);
@@ -1615,6 +1653,7 @@
     }
     function suspend() {
       suspended = true;
+      renderDirty = false;
       renderGeneration += 1;
       for (const controller of pendingRenders.values()) controller.abort();
     }
@@ -1623,11 +1662,14 @@
       renderUpdated: (eventId, annotation, observedAtMs) => ensureMarker(eventId, annotation, observedAtMs),
       renderClosed: (eventId, annotation, observedAtMs) => ensureMarker(eventId, annotation, observedAtMs),
       renderOutcome: (eventId, annotation, observedAtMs) => ensureMarker(eventId, annotation, observedAtMs),
+      batch,
+      flush,
       remove: removeRecord,
       prune: pruneAge,
       reconcile,
       suspend,
       clear() {
+        renderDirty = false;
         renderGeneration += 1;
         for (const controller of pendingRenders.values()) controller.abort();
         registry.clear();
@@ -2118,18 +2160,72 @@ ${t("候选", "Candidate")} ${annotation.candidateId}`,
       renderCollapsed();
     }
     collapseButton.addEventListener("click", onCollapse);
-    render();
-    function upsertRecord(collection, capacity, eventId, annotation, observedAtMs) {
-      collection.set(eventId, { annotation, observedAtMs });
-      const ordered = orderedEntries(collection);
-      while (ordered.length > capacity) collection.delete(ordered.pop()[0]);
+    let destroyed = false;
+    let batchDepth = 0;
+    let panelDirty = false;
+    let monitoringDirty = false;
+    function flush() {
+      if (destroyed) return;
+      if (monitoringDirty) {
+        monitoringDirty = false;
+        renderMonitoring();
+      }
+      if (panelDirty) {
+        panelDirty = false;
+        reconcileSelection();
+        render();
+      }
+    }
+    function scheduleRender() {
+      if (destroyed) return;
+      if (batchDepth > 0) {
+        panelDirty = true;
+        return;
+      }
       reconcileSelection();
       render();
     }
-    function removeRecord(collection, eventId) {
+    function scheduleMonitoringRender() {
+      if (destroyed) return;
+      if (batchDepth > 0) {
+        monitoringDirty = true;
+        return;
+      }
+      renderMonitoring();
+    }
+    async function batch(run) {
+      batchDepth += 1;
+      try {
+        return await run();
+      } finally {
+        batchDepth -= 1;
+        if (batchDepth === 0) flush();
+      }
+    }
+    render();
+    function upsertRecord(collection, capacity, eventId, annotation, observedAtMs, { immediate = false } = {}) {
+      if (destroyed) return;
+      collection.set(eventId, { annotation, observedAtMs });
+      const ordered = orderedEntries(collection);
+      while (ordered.length > capacity) collection.delete(ordered.pop()[0]);
+      if (immediate) {
+        panelDirty = false;
+        reconcileSelection();
+        render();
+        return;
+      }
+      scheduleRender();
+    }
+    function removeRecord(collection, eventId, { immediate = false } = {}) {
+      if (destroyed) return;
       collection.delete(eventId);
-      reconcileSelection();
-      render();
+      if (immediate) {
+        panelDirty = false;
+        reconcileSelection();
+        render();
+        return;
+      }
+      scheduleRender();
     }
     return Object.freeze({
       /** Language changes repaint the same records and selection without replaying either stream. */
@@ -2145,6 +2241,8 @@ ${t("候选", "Candidate")} ${annotation.candidateId}`,
         for (const collection of [records, compoundRecords]) {
           for (const record of collection.values()) record.annotation = localizeAnnotation(record.annotation, nextLocale);
         }
+        monitoringDirty = false;
+        panelDirty = false;
         renderMonitoring();
         renderConnection();
         render();
@@ -2164,8 +2262,10 @@ ${t("候选", "Candidate")} ${annotation.candidateId}`,
           closeReason: event.close_reason,
           historical: false
         };
-        renderMonitoring();
+        scheduleMonitoringRender();
       },
+      batch,
+      flush,
       setOrdinaryConnection(state) {
         if (!["connected", "reconnecting", "stopped"].includes(state)) throw new Error("Invalid ordinary connection state");
         ordinaryConnection.dataset.state = state;
@@ -2176,29 +2276,38 @@ ${t("候选", "Candidate")} ${annotation.candidateId}`,
         upsertRecord(records, maxEvents, eventId, annotation, observedAtMs);
       },
       upsertCompound(eventId, annotation, observedAtMs) {
-        upsertRecord(compoundRecords, maxCompoundEvents, eventId, annotation, observedAtMs);
+        upsertRecord(compoundRecords, maxCompoundEvents, eventId, annotation, observedAtMs, { immediate: true });
       },
       remove(eventId) {
         removeRecord(records, eventId);
       },
       removeCompound(eventId) {
-        removeRecord(compoundRecords, eventId);
+        removeRecord(compoundRecords, eventId, { immediate: true });
       },
       /** Retain facts and selection without presenting a previous stream as live. */
       retainHistory() {
-        if (monitoring.dataset.state === "observed") {
-          monitoringObservation.historical = true;
+        if (destroyed) return;
+        if (monitoringDirty) {
+          monitoringDirty = false;
           renderMonitoring();
         }
+        if (monitoring.dataset.state === "observed") {
+          monitoringObservation.historical = true;
+          scheduleMonitoringRender();
+        }
         for (const record of records.values()) record.historical = true;
-        render();
+        scheduleRender();
       },
       clear() {
+        if (destroyed) return;
+        panelDirty = false;
         records.clear();
         reconcileSelection();
         render();
       },
       clearCompound() {
+        if (destroyed) return;
+        panelDirty = false;
         compoundRecords.clear();
         reconcileSelection();
         render();
@@ -2210,6 +2319,9 @@ ${t("候选", "Candidate")} ${annotation.candidateId}`,
         compoundStatus.style.color = state === "error" ? BINANCE_THEME.sell : BINANCE_THEME.textMuted;
       },
       destroy() {
+        destroyed = true;
+        panelDirty = false;
+        monitoringDirty = false;
         records.clear();
         compoundRecords.clear();
         collapseButton.removeEventListener("click", onCollapse);
@@ -3519,37 +3631,47 @@ ${t("候选", "Candidate")} ${annotation.candidateId}`,
         }
         messages = [...bySequence.values()].sort((left, right) => left.sequence - right.sequence);
       }
-      for (const message of messages) {
-        if (active !== context || context.failed || context.intervalRevision !== 0) return;
-        const action = context.lifecycle.apply(message);
-        if (action.type === "stream_reset") {
-          context.panel.retainHistory();
+      const applyMessages = async () => {
+        for (const message of messages) {
+          if (active !== context || context.failed || context.intervalRevision !== 0) return;
+          const action = context.lifecycle.apply(message);
+          if (action.type === "stream_reset") {
+            context.panel.retainHistory();
+            hideStatus();
+            continue;
+          }
+          if (action.type === "event_evicted") continue;
+          context.panel.observeOrdinaryEvent(action.event, action.observedAtMs);
+          const retainedAtMs = retainOrdinaryEvent(context, action.eventId, action.observedAtMs);
+          if (!context.ordinaryHistory.has(action.eventId)) continue;
+          const annotation = stabilizeCandidatePresentation(
+            context.candidatePresentations,
+            action.eventId,
+            buildEventAnnotation({
+              event: action.event,
+              rehydrated: action.rehydrated,
+              locale: context.locale
+            })
+          );
+          const renderMethod = {
+            event_opened: "renderOpened",
+            event_updated: "renderUpdated",
+            event_closed: "renderClosed",
+            event_outcome: "renderOutcome"
+          }[action.messageKind];
+          const rendered = await context.layer[renderMethod](action.eventId, annotation, retainedAtMs);
+          if (!rendered || active !== context || context.failed || context.intervalRevision !== 0 || !context.ordinaryHistory.has(action.eventId)) continue;
+          context.panel.upsert(action.eventId, localizeAnnotation(annotation, context.locale), retainedAtMs);
           hideStatus();
-          continue;
         }
-        if (action.type === "event_evicted") continue;
-        context.panel.observeOrdinaryEvent(action.event, action.observedAtMs);
-        const retainedAtMs = retainOrdinaryEvent(context, action.eventId, action.observedAtMs);
-        if (!context.ordinaryHistory.has(action.eventId)) continue;
-        const annotation = stabilizeCandidatePresentation(
-          context.candidatePresentations,
-          action.eventId,
-          buildEventAnnotation({
-            event: action.event,
-            rehydrated: action.rehydrated,
-            locale: context.locale
-          })
+      };
+      if (messages.length > 1) {
+        await context.layer.batch(
+          () => context.panel.batch(applyMessages),
+          { onBeforeWait: () => context.panel.flush() }
         );
-        const renderMethod = {
-          event_opened: "renderOpened",
-          event_updated: "renderUpdated",
-          event_closed: "renderClosed",
-          event_outcome: "renderOutcome"
-        }[action.messageKind];
-        const rendered = await context.layer[renderMethod](action.eventId, annotation, retainedAtMs);
-        if (!rendered || active !== context || context.failed || context.intervalRevision !== 0 || !context.ordinaryHistory.has(action.eventId)) continue;
-        context.panel.upsert(action.eventId, localizeAnnotation(annotation, context.locale), retainedAtMs);
-        hideStatus();
+      } else {
+        await applyMessages();
       }
       if (response.status === "bootstrap" && active === context && context.intervalRevision === 0) {
         context.lifecycle.finishBootstrap(response.last_sequence);
