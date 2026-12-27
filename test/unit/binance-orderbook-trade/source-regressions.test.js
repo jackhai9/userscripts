@@ -38,6 +38,17 @@ test('user installs the same version and update endpoints declared by the editab
   assert.equal(metadata[0].downloadURL, metadata[0].updateURL);
 });
 
+test('user polls native dialog visibility on both manual and automatic cancellation paths', () => {
+  // Given Binance may reveal a mounted modal through CSS without a DOM mutation.
+  const watcher = readFunctionBody('waitForBinanceCancelAllDialogDecision');
+  // When the dialog discovery wait is inspected.
+  const usesSharedVisibilityPoll = /const waitMs = !watcher\.seenDialog\s*\n\s*\? Math\.min\(remainingDiscoveryMs, CANCEL_DIALOG_VISIBLE_POLL_MS\)/.test(watcher);
+  const retainsAutoConfirmGate = /const waitMs = autoConfirm && !watcher\.seenDialog/.test(watcher);
+  // Then the short visibility poll applies before either path has observed the dialog.
+  assert.equal(usesSharedVisibilityPoll, true);
+  assert.equal(retainsAutoConfirmGate, false);
+});
+
 test('user receives an event-driven route integration with one declared watchdog', () => {
   // Given the entrypoint owns route integration with shared route notification.
   const name = 'startRouteWatcher';
