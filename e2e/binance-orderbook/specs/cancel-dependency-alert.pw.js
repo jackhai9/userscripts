@@ -89,7 +89,7 @@ test('user retains a dependency warning when unknown copy is manually confirmed 
   });
   // When the user confirms successfully before the script discovery deadline.
   await page.locator('[data-dialog-action="confirm"]').click();
-  await page.clock.runFor(2000);
+  await page.clock.runFor(5000);
   // Then the warning exposes lost tracking without claiming the cancellation failed.
   await expect(page.locator(STATUS)).toHaveText(UNKNOWN_STATUS);
   expect((await readFixtureState(page)).orders).toEqual([]);
@@ -131,7 +131,7 @@ test('user sees each cancellation dependency reason once without losing later di
       return page.getByRole('dialog').isVisible();
     }).toBe(true);
     if (attempt === 0) await pauseScenarioClock(page);
-    await page.clock.runFor(2000);
+    await page.clock.runFor(5000);
     await expect(page.locator(STATUS)).toHaveText(UNKNOWN_STATUS);
     await page.locator('[data-dialog-action="cancel"]').click();
     await page.clock.runFor(100);

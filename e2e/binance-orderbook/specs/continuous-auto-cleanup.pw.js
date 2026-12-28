@@ -90,7 +90,7 @@ test('user keeps 39 current-symbol Basic orders untouched even when other symbol
   expect(host.errors).toEqual([]);
 });
 
-test('user automatically clears current-symbol Basic orders at 40 across continuous rounds while keeping conditionals and other symbols', async ({ page }) => {
+test('user automatically clears 40 current-symbol Basic orders across continuous rounds despite a delayed dialog', async ({ page }) => {
   // Given 37 current-symbol Basic orders, one quantity conditional, one closePosition TP/SL, and two other-symbol Basic orders.
   const initialOrders = [
     ...basicOrders(37, CURRENT_SYMBOL, 'cur'),
@@ -105,6 +105,7 @@ test('user automatically clears current-symbol Basic orders at 40 across continu
   const host = await openContinuousCleanupScenario(page, {
     orders: initialOrders,
     host: {
+      dialogRevealDelayMs: 2200,
       submitApiResponses: [
         ...immediateSuccesses(2),
         { outcome: 'success', delivery: 'manual' },

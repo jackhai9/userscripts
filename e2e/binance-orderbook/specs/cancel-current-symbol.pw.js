@@ -404,6 +404,7 @@ test('user leaving the page stops cancellation tracking without changing orders'
 
 test('user sees a clear failure when the native cancellation dialog never appears', async ({ page }) => {
   // Given the native host is configured not to render the requested dialog.
+  await installScenarioClock(page);
   const scenario = createCancelScenario({
     positions: POSITION_SETS.current,
     orders: ORDER_SETS.current,
@@ -414,14 +415,22 @@ test('user sees a clear failure when the native cancellation dialog never appear
 
   // When the user requests current-symbol cancellation.
   await page.getByRole('button', { name: '撤单' }).click();
+  await expect.poll(async () => (await readFixtureState(page)).events.filter(({ type }) => type === 'dialog-missing')).toHaveLength(1);
+  await pauseScenarioClock(page);
+  await page.clock.runFor(2000);
+  // Then the script is still waiting past the old discovery deadline.
+  await expect(page.locator('#jh-binance-dependency-alert')).toBeHidden();
+
+  // When the full five-second window expires.
+  await page.clock.runFor(3000);
   // Then the panel reports the missing confirmation and restores the original order view.
-  await expect(page.getByText('未识别到撤单确认弹窗，无法确认撤单结果，请核对当前委托')).toBeVisible({
-    timeout: 3_000,
-  });
+  await expect(page.getByText('未识别到撤单确认弹窗，无法确认撤单结果，请核对当前委托')).toBeVisible();
   await expect(page.locator('#jh-binance-dependency-alert')).toHaveAttribute('title', /未观察到符合约定的弹窗.*"visibleCandidates":0/);
 
   const state = await readFixtureState(page);
   expect(state.orders).toEqual(ORDER_SETS.current);
+  expect(state.events.filter(({ type }) => type === 'dialog-missing')).toHaveLength(1);
+  expect(state.events.filter(({ type }) => type === 'cancel-requested')).toEqual([]);
   await expectRestoredState(page, scenario);
   expect(errors).toEqual([]);
 });
@@ -555,14 +564,15 @@ test('user is told the Basic list has not finished loading instead of having no 
 test('user does not see cancellation completed while the reloading Basic list still hides a remaining order', async ({ page }) => {
   // Given other-symbol orders keep the tab count non-zero, the symbol filter is on and every Basic list render loads for 2 s.
   test.setTimeout(20_000);
+  await installScenarioClock(page);
   const scenario = createCancelScenario({
     orders: ORDER_SETS.both,
     ui: { accountTab: 'openOrders', openOrdersSubTab: 'basic', hideOtherSymbols: true },
     host: { clearMode: 'none', orderRowsMountDelayMs: 2000 },
   });
   const { errors } = await openUserscriptScenario(page, scenario);
-  await expect.poll(async () => (await readFixtureState(page)).events
-    .filter(({ type }) => type === 'order-rows-mounted').length).toBe(1);
+  await page.clock.runFor(scenario.host.orderRowsMountDelayMs);
+  expect((await readFixtureState(page)).events.filter(({ type }) => type === 'order-rows-mounted')).toHaveLength(1);
 
   // When the user confirms cancellation but the host leaves the current-symbol orders in place.
   await page.getByRole('button', { name: '撤单', exact: true }).click();
@@ -579,14 +589,15 @@ test('user does not see cancellation completed while the reloading Basic list st
 test('user sees cancellation completed once the reloading Basic list commits its empty state', async ({ page }) => {
   // Given other-symbol orders keep the tab count non-zero, the symbol filter is on and every Basic list render loads for 2 s.
   test.setTimeout(20_000);
+  await installScenarioClock(page);
   const scenario = createCancelScenario({
     orders: ORDER_SETS.both,
     ui: { accountTab: 'openOrders', openOrdersSubTab: 'basic', hideOtherSymbols: true },
     host: { orderRowsMountDelayMs: 2000 },
   });
   const { errors } = await openUserscriptScenario(page, scenario);
-  await expect.poll(async () => (await readFixtureState(page)).events
-    .filter(({ type }) => type === 'order-rows-mounted').length).toBe(1);
+  await page.clock.runFor(scenario.host.orderRowsMountDelayMs);
+  expect((await readFixtureState(page)).events.filter(({ type }) => type === 'order-rows-mounted')).toHaveLength(1);
 
   // When the user confirms cancellation and the host removes the current-symbol orders.
   await page.getByRole('button', { name: '撤单', exact: true }).click();

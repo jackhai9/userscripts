@@ -73,6 +73,20 @@ test('user sees the dialog waiting until its confirm button becomes active', asy
   expect(host.errors).toEqual([]);
 });
 
+test('user cancels once when Binance reveals the contract dialog after 2.2 seconds', async ({ page }) => {
+  // Given Binance reveals the current-symbol confirmation only after 2.2 seconds.
+  const host = await openCancel(page, { cancelQuestion: 'counted', dialogRevealDelayMs: 2200 });
+
+  // When the user clicks the panel cancel button once.
+  await page.locator(CANCEL).click();
+
+  // Then the delayed dialog is still auto-confirmed, while another symbol remains untouched.
+  await expect(page.locator(STATUS)).toHaveText('撤单已完成', { timeout: 5000 });
+  expect((await host.requests()).map(({ symbol }) => symbol)).toEqual([CURRENT_SYMBOL]);
+  expect((await readFixtureState(page)).orders.map(({ symbol }) => symbol)).toEqual([OTHER_SYMBOL]);
+  expect(host.errors).toEqual([]);
+});
+
 test('user who still clicks where the confirm button was does not place an order', async ({ page }) => {
   // Given a cancellation that was confirmed automatically and has just completed.
   await installScenarioClock(page);
