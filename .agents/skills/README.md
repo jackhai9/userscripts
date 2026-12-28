@@ -12,7 +12,7 @@ This directory holds **repository-specific** Agent Skills for `userscripts` (rea
 
 ## 2. How Project Skills Pair with Global Skills
 
-Global skills live in `~/.agents/skills/` (symlinked to `~/.claude/skills/` and `~/.codex/skills/`) and work across every repository:
+Global skills live in `~/.agents/skills/` and work across every repository. Claude Code exposes selected global skills through `~/.claude/skills/`. Codex built-in system skills are kept separately under `~/.codex/skills/.system/`:
 
 | Skill | Scope | Core question it answers | When to invoke |
 | :--- | :--- | :--- | :--- |
