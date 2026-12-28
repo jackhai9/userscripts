@@ -639,8 +639,10 @@ dialog is visible before clicking: on 2026-12-03 a programmatic confirm sent
 2 ms after insertion cancelled the order but produced `dialog-not-observed`
 with zero visible candidates.
 
-Unrecognized copy or a missing dialog reaches the existing 1.8-second discovery
-deadline. This means tracking failed, not that Binance failed to cancel orders:
+Panel cancellation and continuous-close cleanup allow five seconds for the first
+recognized dialog to become visible. The deadline does not limit manual confirmation
+once the dialog is recognized. Unrecognized copy or a missing dialog at the
+deadline means tracking failed, not that Binance failed to cancel orders:
 the user may already have confirmed the native dialog. Report an unknown result
 and ask the user to check open orders. Invalid action structure retains the
 existing refusal to handle the dialog. Neither condition retries cancellation,
