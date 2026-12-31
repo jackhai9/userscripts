@@ -65,6 +65,62 @@ test('user starts closing a contract without saved options on the close defaults
   expect(errors).toEqual([]);
 });
 
+test('user starts with the recommended precision when no precision was saved', async ({ page }) => {
+  // Given the current contract has no saved precision and its stored samples recommend the third native option.
+  const scenario = createCancelScenario({
+    ui: { tradeMode: 'OPEN', orderbookPrecision: '0.01' },
+    host: { savedLadderOptions: false, precisionSamples: ['0.1', '0.1', '0.1', '0.1', '0.1'] },
+  });
+  const { errors } = await openUserscriptScenario(page, scenario);
+
+  // When the user opens the close mode after the native precision options finish loading.
+  await page.locator('[data-trade-mode="CLOSE"]').click();
+  // Then the recommended third option is selected instead of the second option.
+  await expectSelected(page, { precision: '0.1' });
+  await expect(page.locator('#futuresOrderbook .tick-content')).toHaveText('0.1');
+  expect((await readFixtureState(page)).events.filter((event) => event.type === 'precision-selected'))
+    .toEqual([expect.objectContaining({ value: '0.1' })]);
+  expect(errors).toEqual([]);
+});
+
+test('user keeps a saved precision when the samples recommend another precision', async ({ page }) => {
+  // Given the close mode has a saved precision that differs from the symbol recommendation.
+  const scenario = createCancelScenario({
+    ui: { tradeMode: 'OPEN', orderbookPrecision: '0.01' },
+    host: { savedLadderOptions: true, precisionSamples: ['0.1', '0.1', '0.1', '0.1', '0.1'] },
+  });
+  const { errors } = await openUserscriptScenario(page, scenario);
+
+  // When the user opens the close mode after the native precision options finish loading.
+  await page.locator('[data-trade-mode="CLOSE"]').click();
+  // Then the saved mode precision remains selected.
+  await expectSelected(page, { precision: '0.01' });
+  await expect(page.locator('#futuresOrderbook .tick-content')).toHaveText('0.01');
+  expect((await readFixtureState(page)).events.filter((event) => event.type === 'precision-selected'))
+    .toEqual([]);
+  expect(errors).toEqual([]);
+});
+
+test('user falls back to the second shortcut when the recommendation is outside the visible shortcuts', async ({ page }) => {
+  // Given Binance offers the recommendation as a native option beyond the four visible shortcuts.
+  const scenario = createCancelScenario({
+    ui: { tradeMode: 'OPEN', orderbookPrecision: '0.1' },
+    host: {
+      savedLadderOptions: false,
+      precisionOptions: ['0.001', '0.01', '0.1', '1', '100'],
+      precisionSamples: ['100', '100', '100', '100', '100'],
+    },
+  });
+  const { errors } = await openUserscriptScenario(page, scenario);
+
+  // When the user opens the close mode after the native precision options finish loading.
+  await page.locator('[data-trade-mode="CLOSE"]').click();
+  // Then the second visible shortcut precision is selected because the recommendation has no shortcut.
+  await expectSelected(page, { precision: '0.01' });
+  await expect(page.locator('#futuresOrderbook .tick-content')).toHaveText('0.01');
+  expect(errors).toEqual([]);
+});
+
 test('user gets the close defaults back once the contract has no position left', async ({ page }) => {
   // Given both directions are held and the user enlarged every close option.
   const { errors, scenario } = await openClose(page, [LONG, SHORT]);
