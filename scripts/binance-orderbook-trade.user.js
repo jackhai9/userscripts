@@ -3,7 +3,7 @@
 // @namespace    binance.orderbook.trade
 // @icon         data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2064%2064%22%3E%3Crect%20width%3D%2264%22%20height%3D%2264%22%20rx%3D%2214%22%20fill%3D%22%23f0b90b%22%2F%3E%3Ctext%20x%3D%2232%22%20y%3D%2249%22%20text-anchor%3D%22middle%22%20font-family%3D%22Arial%2C%20sans-serif%22%20font-size%3D%2242%22%20font-weight%3D%22800%22%20fill%3D%22%23111827%22%3EJ%3C%2Ftext%3E%3C%2Fsvg%3E
 // @icon64       data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2064%2064%22%3E%3Crect%20width%3D%2264%22%20height%3D%2264%22%20rx%3D%2214%22%20fill%3D%22%23f0b90b%22%2F%3E%3Ctext%20x%3D%2232%22%20y%3D%2249%22%20text-anchor%3D%22middle%22%20font-family%3D%22Arial%2C%20sans-serif%22%20font-size%3D%2242%22%20font-weight%3D%22800%22%20fill%3D%22%23111827%22%3EJ%3C%2Ftext%3E%3C%2Fsvg%3E
-// @version      2.7.335
+// @version      2.7.336
 // @author       jackhai9
 // @description  单击订单簿价格，按当前开仓/平仓 tab 自动填数量并执行下单，内置数量倍率面板
 // @match        https://www.binance.com/*/futures/*
@@ -8916,6 +8916,24 @@
   var DOT_OPACITY = 0.8;
   var OrderbookPriceCellError = class extends Error {
   };
+  function normalizeTriggerPrice(value) {
+    if (typeof value !== "string") return null;
+    const raw = value.trim();
+    const normalized = normalizeDecimalString(raw);
+    if (normalized !== null) return normalized;
+    const match = /^(\d+)(?:\.(\d+))?[eE]([+-]?\d+)$/.exec(raw);
+    if (!match) return null;
+    const exponent = Number(match[3]);
+    if (!Number.isSafeInteger(exponent)) return null;
+    const integerPart = match[1];
+    const fractionPart = match[2] ?? "";
+    const digits = integerPart + fractionPart;
+    const decimalPosition = integerPart.length + exponent;
+    const expandedLength = decimalPosition <= 0 ? 2 - decimalPosition + digits.length : Math.max(decimalPosition, digits.length + 1);
+    if (expandedLength > 256) return null;
+    const expanded = decimalPosition <= 0 ? `0.${"0".repeat(-decimalPosition)}${digits}` : decimalPosition >= digits.length ? `${digits}${"0".repeat(decimalPosition - digits.length)}` : `${digits.slice(0, decimalPosition)}.${digits.slice(decimalPosition)}`;
+    return normalizeDecimalString(expanded);
+  }
   function readConditionalTriggerPrices(payload, symbol) {
     if (payload?.success !== true || !Array.isArray(payload.data)) {
       throw new Error("open-algo-order response has no data list");
@@ -8927,7 +8945,7 @@
       }
       if (order.symbol !== symbol || order.algoStatus !== "NEW") continue;
       if (order.orderType === "TRAILING_STOP_MARKET" && order.triggerPrice === null) continue;
-      const price = typeof order.triggerPrice === "string" ? normalizeDecimalString(order.triggerPrice) : null;
+      const price = normalizeTriggerPrice(order.triggerPrice);
       if (!isPositiveDecimalString(price)) {
         throw new Error(`open-algo-order ${order.orderType} has trigger price ${JSON.stringify(order.triggerPrice)}`);
       }
