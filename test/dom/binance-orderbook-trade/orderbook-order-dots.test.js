@@ -47,6 +47,20 @@ test('user gets the trigger prices of the current symbol\'s waiting conditional 
   assert.deepEqual(prices, ['135.2', '134.8']);
 });
 
+test('user gets an exact decimal trigger price when Binance uses scientific notation', () => {
+  // Given Binance returns a small Turbo-style trigger price in scientific notation.
+  const payload = {
+    success: true,
+    data: [order({ symbol: 'TURBOUSDT', triggerPrice: '4.933E-4' })],
+  };
+
+  // When the trigger price is read for its symbol.
+  const prices = readConditionalTriggerPrices(payload, 'TURBOUSDT');
+
+  // Then the exact plain-decimal value is available for order-book matching.
+  assert.deepEqual(prices, ['0.0004933']);
+});
+
 for (const [name, payload, message] of [
   ['no data list', { success: true, data: null }, 'open-algo-order response has no data list'],
   ['a failed answer', { success: false, data: [] }, 'open-algo-order response has no data list'],

@@ -19,6 +19,38 @@ const DOT_OPACITY = 0.8;
 export class OrderbookPriceCellError extends Error {}
 
 /**
+ * Binance's conditional-order API can serialize small trigger prices in exponent form. Expand them as
+ * strings so matching an order-book level never depends on binary floating-point rounding.
+ */
+function normalizeTriggerPrice(value) {
+  if (typeof value !== 'string') return null;
+  const raw = value.trim();
+  const normalized = normalizeDecimalString(raw);
+  if (normalized !== null) return normalized;
+
+  const match = /^(\d+)(?:\.(\d+))?[eE]([+-]?\d+)$/.exec(raw);
+  if (!match) return null;
+  const exponent = Number(match[3]);
+  if (!Number.isSafeInteger(exponent)) return null;
+
+  const integerPart = match[1];
+  const fractionPart = match[2] ?? '';
+  const digits = integerPart + fractionPart;
+  const decimalPosition = integerPart.length + exponent;
+  const expandedLength = decimalPosition <= 0
+    ? 2 - decimalPosition + digits.length
+    : Math.max(decimalPosition, digits.length + 1);
+  if (expandedLength > 256) return null;
+
+  const expanded = decimalPosition <= 0
+    ? `0.${'0'.repeat(-decimalPosition)}${digits}`
+    : decimalPosition >= digits.length
+      ? `${digits}${'0'.repeat(decimalPosition - digits.length)}`
+      : `${digits.slice(0, decimalPosition)}.${digits.slice(decimalPosition)}`;
+  return normalizeDecimalString(expanded);
+}
+
+/**
  * Trigger prices of the symbol's waiting conditional orders, from Binance's `open-algo-order` response
  * (fields observed on 2026-12-19). A trailing stop has no fixed trigger until it activates, so it is left out.
  */
@@ -33,7 +65,7 @@ export function readConditionalTriggerPrices(payload, symbol) {
     }
     if (order.symbol !== symbol || order.algoStatus !== 'NEW') continue;
     if (order.orderType === 'TRAILING_STOP_MARKET' && order.triggerPrice === null) continue;
-    const price = typeof order.triggerPrice === 'string' ? normalizeDecimalString(order.triggerPrice) : null;
+    const price = normalizeTriggerPrice(order.triggerPrice);
     if (!isPositiveDecimalString(price)) {
       throw new Error(`open-algo-order ${order.orderType} has trigger price ${JSON.stringify(order.triggerPrice)}`);
     }
