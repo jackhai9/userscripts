@@ -232,6 +232,8 @@ test('user refreshes precision recommendations from the currently visible trades
   const refresh = panel.locator('[data-orderbook-precision-refresh]');
 
   await expect(refresh).toBeEnabled({ timeout: 8_000 });
+  const selectionCountBefore = (await readFixtureState(page)).events
+    .filter((event) => event.type === 'precision-selected').length;
   await installInteractionProbe(page, '[data-orderbook-precision-refresh]');
   // When the user refreshes the precision recommendation.
   await refresh.click();
@@ -241,11 +243,18 @@ test('user refreshes precision recommendations from the currently visible trades
   await expect(refresh).toHaveAttribute('aria-label', '精度推荐已更新');
   await expect(panel.locator('[data-orderbook-precision-value="0.01"]'))
     .toHaveAttribute('aria-label', '切换价格精度到 0.01，推荐档位');
+  await expect(panel.locator('[data-orderbook-precision-value="0.01"]')).toHaveAttribute('aria-pressed', 'true');
+  await expect(page.locator('#futuresOrderbook .tick-content')).toHaveText('0.01');
   const probe = await finishInteractionProbe(page);
   assertResponsiveInteraction(expect, probe);
   expect(await page.evaluate((symbol) => JSON.parse(
     localStorage.getItem(`jh_binance_orderbook_precision_samples_v3:${symbol}`)
   ), scenario.currentSymbol)).toEqual(['0.01', '0.01', '0.01', '0.01', '0.01']);
+  const state = await readFixtureState(page);
+  expect(state.orderbookPrecision).toBe('0.01');
+  expect(state.events.filter((event) => event.type === 'precision-selected').slice(selectionCountBefore)).toEqual([
+    expect.objectContaining({ value: '0.01' }),
+  ]);
   await expect(refresh).toHaveAttribute('data-orderbook-precision-refresh-state', 'idle', { timeout: 2_000 });
   expect(errors).toEqual([]);
 });
@@ -259,6 +268,8 @@ test('user gets an explicit insufficient-movement result from flat visible trade
   const panel = page.locator(PANEL_SELECTOR);
   const status = panel.locator('#jh-binance-ladder-status');
   const statusBefore = await status.textContent();
+  const selectionCountBefore = (await readFixtureState(page)).events
+    .filter((event) => event.type === 'precision-selected').length;
   await page.locator('.tradew-tradelist .price.emit-price').evaluateAll((nodes) => {
     nodes.forEach((node) => { node.textContent = '81.00'; });
   });
@@ -274,6 +285,8 @@ test('user gets an explicit insufficient-movement result from flat visible trade
   expect(await page.evaluate((symbol) => JSON.parse(
     localStorage.getItem(`jh_binance_orderbook_precision_samples_v3:${symbol}`)
   ), scenario.currentSymbol)).toEqual([]);
+  expect((await readFixtureState(page)).events.filter((event) => event.type === 'precision-selected'))
+    .toHaveLength(selectionCountBefore);
   expect(errors).toEqual([]);
 });
 

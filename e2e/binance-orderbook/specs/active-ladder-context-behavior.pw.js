@@ -157,8 +157,11 @@ async function openPendingLadder(page, { continuous, pendingSequence, nextOrders
 
 async function changeActiveContext(page, change) {
   if (change.group === 'precision') {
-    await page.locator('#futuresOrderbook .bn-select-trigger').click();
-    await page.getByRole('option', { name: change.value, exact: true }).click();
+    await page.locator('.tradew-tradelist .price.emit-price').evaluateAll((nodes) => {
+      nodes.forEach((node, index) => { node.textContent = (81 + index / 100).toFixed(2); });
+    });
+    await page.locator(PANEL).locator('[data-orderbook-precision-refresh]').click();
+    await page.clock.runFor(64);
     await expect(page.locator('#futuresOrderbook .tick-content')).toHaveText(change.value);
     expect((await readFixtureState(page)).orderbookPrecision).toBe(change.value);
   } else {
