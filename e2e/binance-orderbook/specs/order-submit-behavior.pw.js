@@ -361,13 +361,16 @@ for (const changed of ['symbol', 'mode', 'precision', 'direction']) {
   test(`user rejects an in-flight single-order draft when its captured ${changed} changes before native submission`, async ({ page }) => {
     // Given a native state transition is scheduled by the first real controlled-input write.
     const { errors } = await openUserscriptScenario(page, createCancelScenario());
+    if (changed === 'precision') {
+      await page.locator('.tradew-tradelist .price.emit-price').evaluateAll((nodes) => {
+        nodes.forEach((node, index) => { node.textContent = (81 + index / 100).toFixed(2); });
+      });
+    }
     await page.locator('#limitPrice-open').evaluate((input, change) => {
       input.addEventListener('input', () => {
         if (change === 'symbol') window.__BINANCE_FIXTURE__.switchSymbol('BTCUSDT');
         if (change === 'mode') document.querySelector('[data-trade-mode="CLOSE"]').click();
-        if (change === 'precision') window.__BINANCE_FIXTURE__.replacePrecisionControl({
-          scope: 'root', value: '0.01', symbol: 'HYPEUSDT', options: ['0.001', '0.01', '0.1', '1'],
-        });
+        if (change === 'precision') document.querySelector('[data-orderbook-precision-refresh]').click();
         if (change === 'direction') Array.from(document.querySelectorAll('[role="radio"]'))
           .find(radio => radio.textContent.trim() === '开空').click();
         document.body.dataset.singleDraftChanged = change;
@@ -379,6 +382,11 @@ for (const changed of ['symbol', 'mode', 'precision', 'direction']) {
 
     // Then the changed draft fails visibly and no request can use its stale symbol, mode, precision, or direction.
     await expect(page.locator('body')).toHaveAttribute('data-single-draft-changed', changed);
+    if (changed === 'precision') {
+      await expect(page.locator('#futuresOrderbook .tick-content')).toHaveText('0.01');
+      expect((await readFixtureState(page)).events.filter(({ type }) => type === 'precision-selected'))
+        .toContainEqual(expect.objectContaining({ value: '0.01' }));
+    }
     await expect(page.locator(STATUS)).toContainText('失败');
     expect((await readFixtureState(page)).events.filter(({ type }) => type === 'order-submitted')).toEqual([]);
     expect(errors).toEqual([]);

@@ -1314,13 +1314,17 @@ in the click turn cannot be lost while the browser schedules its lock callback.
 The page can also switch contract or precision in that interval. A single ladder
 captures the clicked symbol and precision (and does not start without a recognized
 precision); its first plan refuses either change with `开始前…已变化，已停止`
-before any form write. A continuous session re-checks its clicked symbol
-immediately before each round, with no await in between, and stops with
-`交易对已切换`, because without a visible chart nothing else re-checks the symbol
-before the first round. A single order re-checks its clicked symbol, mode, and precision
-inside the lock before writing the native form and again before submitting; a switch
-during the form write itself (up to two writes across a few frames) can still leave the
-clicked values in the new contract's form, and the pre-submit check refuses the order. Cancel
+before any form write. During an ordinary ladder, a precision change lets the
+already-sent request settle, then stops the old plan before another level is sent.
+A continuous session re-checks its clicked symbol immediately before each round,
+with no await in between, and stops with `交易对已切换`, because without a visible
+chart nothing else re-checks the symbol before the first round. A precision or ladder
+option change during a continuous session lets the current request settle, then skips
+the old remaining levels and rebuilds the next round from the current profile. A
+single order re-checks its clicked symbol, mode, and precision inside the lock before
+writing the native form and again before submitting; a switch during the form write
+itself (up to two writes across a few frames) can still leave the clicked values in
+the new contract's form, and the pre-submit check refuses the order. Cancel
 current-symbol orders captures the observed clicked symbol and, if the page changed
 contract before the grant, refuses with `撤单未执行：交易对已变化…` before switching tabs,
 filters, or opening the native dialog.
@@ -1575,7 +1579,7 @@ SVG action controls need separate treatment from normal buttons. A visible Binan
 
 When orderbook depth is missing, infer missing maker prices from the current displayed orderbook step, not from exchange `tickSize`.
 
-Orderbook precision recommendations must remain non-invasive and on demand. The script may sample latest-trade price movement once when a symbol is first seen, and once again when the user clicks refresh, but it must not keep a background sampling loop alive. Each completed sample round replaces the current symbol's stored sample snapshot; do not merge old sample rounds into a new recommendation. The sample window starts only after latest-trade rows are visible. It must not change precision during ladder or single-order submission. Do not use the current visible orderbook display step as recommendation fallback: that value is already affected by the user's selected Binance precision and can turn a deliberately coarse test setting such as `1` into a false recommendation. Do not pick the smallest observed move directly; map moves to precision buckets and choose the dominant supported bucket. Applying a recommended precision requires an explicit user click.
+Orderbook precision recommendations must remain non-invasive and on demand. The script may sample latest-trade price movement once when a symbol is first seen, and once again when the user clicks refresh, but it must not keep a background sampling loop alive. Each completed sample round replaces the current symbol's stored sample snapshot; do not merge old sample rounds into a new recommendation. The sample window starts only after latest-trade rows are visible. A user-initiated refresh automatically applies its supported recommendation through the native precision control, including while a ladder or single-order draft is active. An ordinary ladder then stops after its in-flight request settles, a continuous ladder rebuilds its next round, and a single-order draft refuses submission if its captured precision changed. Initial/background recommendations remain advisory and never change precision. Do not use the current visible orderbook display step as recommendation fallback: that value is already affected by the user's selected Binance precision and can turn a deliberately coarse test setting such as `1` into a false recommendation. Do not pick the smallest observed move directly; map moves to precision buckets and choose the dominant supported bucket.
 
 The last explicitly selected orderbook precision is stored per contract and trade mode. Both the panel shortcuts and the native precision menu save a choice once the native field confirms it. Entering a contract or switching between OPEN and CLOSE restores that mode’s saved precision if Binance still offers it, including native values outside the shortcut row. With no saved choice, the second native precision is selected. Automatic restoration waits for active order tasks to finish.
 
@@ -1769,8 +1773,8 @@ Run manual checks when behavior touches trading flow, DOM selectors, account ord
 - verify orderbook precision recommendation comes from latest-trade price movement, not from the current orderbook display precision
 - verify the vertical depth profile renders only in Trading View mode, is clipped to the main K-line pane, stays aligned after price movement/zoom/scale-mode changes, does not block chart clicks, and resumes with a fresh symbol-owned session after returning from Basic or native Depth mode
 - switch symbols and hide/show the tab while the profile is active; verify no old-symbol bars or stale status survive
-- verify the manual precision refresh button starts one longer sample round without auto-applying or scheduling background resampling
-- verify the precision apply button changes Binance orderbook precision only after an explicit user click
+- verify the manual precision refresh button starts one longer sample round, applies its supported recommendation, and does not schedule background resampling
+- verify initial/background recommendations remain advisory and do not change Binance orderbook precision
 - verify precision decrease/increase selects the exact native divide-by-10/multiply-by-10 option, restores the corresponding symbol-mode-precision panel profile, and stops at a missing native decade option
 - start ladder order, confirm start buttons are disabled while running
 - with a small position, run a one-round close ladder at taker 20%: the first order is a market order, the rest are Post Only, the order-type tab returns to Post Only, and the `吃单` tooltip shows the fill; run a continuous close at 50% and confirm market orders appear on alternating counts (1, 2, 1, …)
