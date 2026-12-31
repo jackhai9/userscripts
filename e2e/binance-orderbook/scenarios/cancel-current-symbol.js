@@ -90,6 +90,7 @@ export function createCancelScenario(overrides = {}) {
         outcome: 'success', delivery: 'immediate',
       })),
       precisionOptions: ['0.001', '0.01', '0.1', '1'],
+      precisionSamples: ['81.0', '81.01', '81.02', '81.03', '81.04', '81.05'],
       // Saved Post Only options at the displayed precision in both modes; false leaves the ladder defaults.
       savedLadderOptions: true,
       // true delays Binance's first authenticated request until the test calls sendBootstrap().
